@@ -15,8 +15,8 @@ const state = {
             gradient: {
                 angle: 135,
                 stops: [
-                    { color: '#667eea', position: 0 },
-                    { color: '#764ba2', position: 100 }
+                    { color: '#A6B5DB', position: 0 },
+                    { color: '#7C899B', position: 100 }
                 ]
             },
             solid: '#1a1a2e',
@@ -1462,12 +1462,47 @@ function updateProjectSelector() {
     });
 }
 
+// Upgrade gradients that still match the old app default (i.e. never
+// customized by the user) to the new Pantone-toned default, so existing
+// installations pick up the new colors too.
+const LEGACY_DEFAULT_STOPS = [
+    { color: '#667eea', position: 0 },
+    { color: '#764ba2', position: 100 }
+];
+const PANTONE_DEFAULT_STOPS = [
+    { color: '#A6B5DB', position: 0 },
+    { color: '#7C899B', position: 100 }
+];
+
+function isLegacyDefaultGradient(stops) {
+    if (!Array.isArray(stops) || stops.length !== 2) return false;
+    return stops[0]?.color?.toLowerCase() === '#667eea' && stops[0]?.position === 0 &&
+           stops[1]?.color?.toLowerCase() === '#764ba2' && stops[1]?.position === 100;
+}
+
+function migrateLegacyDefaultGradients() {
+    let changed = false;
+    const fix = (bg) => {
+        if (bg?.type === 'gradient' && isLegacyDefaultGradient(bg.gradient?.stops)) {
+            bg.gradient.stops = PANTONE_DEFAULT_STOPS.map(s => ({ ...s }));
+            changed = true;
+        }
+    };
+    fix(state.defaults?.background);
+    state.screenshots?.forEach(s => fix(s.background));
+    if (changed) {
+        saveState();
+        console.log('Migrated legacy default gradient colors to Pantone tones');
+    }
+}
+
 // Initialize
 async function init() {
     try {
         await openDatabase();
         await loadProjectsMeta();
         await loadState();
+        migrateLegacyDefaultGradients();
         syncUIWithState();
         updateCanvas();
     } catch (e) {
@@ -1861,8 +1896,8 @@ function resetStateToDefaults() {
             gradient: {
                 angle: 135,
                 stops: [
-                    { color: '#667eea', position: 0 },
-                    { color: '#764ba2', position: 100 }
+                    { color: '#A6B5DB', position: 0 },
+                    { color: '#7C899B', position: 100 }
                 ]
             },
             solid: '#1a1a2e',
@@ -3998,10 +4033,6 @@ function setupEventListeners() {
     });
 
     // About modal
-    document.getElementById('about-btn').addEventListener('click', () => {
-        document.getElementById('about-modal').classList.add('visible');
-    });
-
     document.getElementById('about-modal-close').addEventListener('click', () => {
         document.getElementById('about-modal').classList.remove('visible');
     });
@@ -4194,6 +4225,56 @@ function setupEventListeners() {
                 m.style.top = '';
             });
         }
+    });
+
+    // ===== Resizable sidebars (drag the edges) =====
+    ['sidebar', 'sidebar-right'].forEach(cls => {
+        const panel = document.querySelector('.' + cls);
+        const handle = document.createElement('div');
+        handle.className = 'resize-handle';
+        handle.dataset.target = cls === 'sidebar' ? 'sidebar' : 'inspector';
+        panel.appendChild(handle);
+    });
+
+    const SIDEBAR_LIMITS = { min: 200, max: 420 };
+    const INSPECTOR_LIMITS = { min: 220, max: 440 };
+
+    ['sidebarWidth', 'inspectorWidth'].forEach(key => {
+        const saved = parseInt(localStorage.getItem(key), 10);
+        if (!saved) return;
+        const limits = key === 'sidebarWidth' ? SIDEBAR_LIMITS : INSPECTOR_LIMITS;
+        const varName = key === 'sidebarWidth' ? '--sidebar-w' : '--inspector-w';
+        document.documentElement.style.setProperty(varName, Math.min(limits.max, Math.max(limits.min, saved)) + 'px');
+    });
+
+    document.querySelectorAll('.resize-handle').forEach(handle => {
+        handle.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            const target = handle.dataset.target;
+            const panel = target === 'sidebar' ? document.querySelector('.sidebar') : document.querySelector('.sidebar-right');
+            const varName = target === 'sidebar' ? '--sidebar-w' : '--inspector-w';
+            const storeKey = target === 'sidebar' ? 'sidebarWidth' : 'inspectorWidth';
+            const limits = target === 'sidebar' ? SIDEBAR_LIMITS : INSPECTOR_LIMITS;
+            const startX = e.clientX;
+            const startW = panel.getBoundingClientRect().width;
+            handle.classList.add('active');
+            document.body.classList.add('resizing');
+            const onMove = (ev) => {
+                const delta = target === 'sidebar' ? ev.clientX - startX : startX - ev.clientX;
+                const w = Math.min(limits.max, Math.max(limits.min, Math.round(startW + delta)));
+                document.documentElement.style.setProperty(varName, w + 'px');
+            };
+            const onUp = () => {
+                handle.classList.remove('active');
+                document.body.classList.remove('resizing');
+                document.removeEventListener('mousemove', onMove);
+                document.removeEventListener('mouseup', onUp);
+                const w = parseInt(panel.getBoundingClientRect().width, 10);
+                localStorage.setItem(storeKey, w);
+            };
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('mouseup', onUp);
+        });
     });
 
     // Escape also dismisses the context menu (standard macOS behavior)
@@ -6502,10 +6583,25 @@ function updateScreenshotList() {
                         m.style.top = '';
                     }
                 });
-                // Reset any positioning left by a previous right-click open
+                const willOpen = !menu.classList.contains('open');
                 menu.classList.remove('context-open');
                 menu.style.left = '';
                 menu.style.top = '';
+                if (willOpen) {
+                    // Fixed coordinates: overlays everything, never clipped
+                    // or covered by the sidebar's later siblings
+                    menu.classList.add('context-open');
+                    const r = menuBtn.getBoundingClientRect();
+                    const menuW = menu.offsetWidth || 210;
+                    const left = Math.max(8, r.right - menuW);
+                    let top = r.bottom + 4;
+                    const h = menu.offsetHeight;
+                    if (top + h > window.innerHeight - 8) {
+                        top = Math.max(8, r.top - h - 4);
+                    }
+                    menu.style.left = left + 'px';
+                    menu.style.top = top + 'px';
+                }
                 menu.classList.toggle('open');
             });
 

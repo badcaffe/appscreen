@@ -28,19 +28,23 @@
                 titlebar.className = 'tauri-titlebar';
                 titlebar.setAttribute('data-tauri-drag-region', '');
                 document.body.insertBefore(titlebar, document.body.firstChild);
-                // Explicitly start window dragging on mousedown — the injected
-                // data-tauri-drag-region handler is not always triggered
-                // reliably in the macOS WKWebView
+                // Titlebar: drag on press, toggle maximize on double-press.
+                // Both are handled in mousedown on purpose — a separate
+                // dblclick listener raced with the native drag session
+                // (double toggle: maximize then immediately restore).
+                let lastTitlebarDown = 0;
                 titlebar.addEventListener('mousedown', (e) => {
-                    if (e.button === 0) {
-                        e.preventDefault();
-                        window.__TAURI__.window.getCurrentWindow().startDragging();
-                    }
-                });
-                // Double-click titlebar toggles maximize
-                titlebar.addEventListener('dblclick', () => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
                     const win = window.__TAURI__.window.getCurrentWindow();
-                    win.toggleMaximize();
+                    const now = Date.now();
+                    if (now - lastTitlebarDown < 400) {
+                        lastTitlebarDown = 0;
+                        win.toggleMaximize();
+                        return;
+                    }
+                    lastTitlebarDown = now;
+                    win.startDragging();
                 });
 
                 // Listen for menu actions from Tauri backend
@@ -60,6 +64,9 @@
                             break;
                         case 'settings':
                             document.getElementById('settings-btn')?.click();
+                            break;
+                        case 'about':
+                            document.getElementById('about-modal').classList.add('visible');
                             break;
                     }
                 });
@@ -121,9 +128,6 @@
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M12 2l2.4 7.4H22l-6 4.6 2.3 7-6.3-4.6L5.7 21l2.3-7-6-4.6h7.6z"/>
                             </svg>
-                        </button>
-                        <button class="settings-btn" id="about-btn" title="About">
-                            <img src="img/info.svg" width="18" height="18" alt="About">
                         </button>
                         <button class="settings-btn" id="settings-btn" title="Settings">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -464,12 +468,12 @@
                         <label class="control-label">Colors</label>
                         <div class="gradient-stops" id="gradient-stops">
                             <div class="gradient-stop">
-                                <input type="color" value="#667eea" data-stop="0">
+                                <input type="color" value="#A6B5DB" data-stop="0">
                                 <input type="number" value="0" min="0" max="100" data-stop="0">
                                 <span>%</span>
                             </div>
                             <div class="gradient-stop">
-                                <input type="color" value="#764ba2" data-stop="1">
+                                <input type="color" value="#7C899B" data-stop="1">
                                 <input type="number" value="100" min="0" max="100" data-stop="1">
                                 <span>%</span>
                             </div>

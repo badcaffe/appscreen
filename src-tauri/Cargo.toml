@@ -1,12 +1,12 @@
 [package]
-name = "yuzu-shot"
+name = "shotsuno"
 version = "1.0.0"
 description = "App Store Screenshot Generator"
 authors = ["YUZUHub"]
 edition = "2021"
 
 [lib]
-name = "yuzu_shot_lib"
+name = "shotsuno_lib"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [build-dependencies]

@@ -16,9 +16,13 @@ pub fn run() {
                 .build(handle)?;
 
             #[cfg(target_os = "macos")]
+            // Custom About item so the menu opens the in-app about modal
+            // (forwarded to the frontend) instead of the empty native panel
+            let about_item =
+                MenuItemBuilder::with_id("about", "About ShotsUno").build(handle)?;
             let app_menu = {
-                SubmenuBuilder::new(handle, "yuzu.shot")
-                    .about(None)
+                SubmenuBuilder::new(handle, "ShotsUno")
+                    .item(&about_item)
                     .separator()
                     .item(&settings_item)
                     .separator()

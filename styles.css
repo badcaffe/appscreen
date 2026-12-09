@@ -1203,7 +1203,6 @@ input[type="range"]::-webkit-slider-thumb {
     right: 0;
     bottom: 0;
     background: var(--overlay-bg);
-    backdrop-filter: blur(4px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -3537,7 +3536,7 @@ input[type="range"]::-webkit-slider-thumb {
 :root {
     color-scheme: dark;
     --separator: rgba(255, 255, 255, 0.1);
-    --panel-bg: rgba(30, 30, 32, 0.86);
+    --panel-bg: #1e1e20;
     --panel-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
     --radius-panel: 10px;
     --radius-control: 6px;
@@ -3547,7 +3546,7 @@ input[type="range"]::-webkit-slider-thumb {
     :root {
         color-scheme: light;
         --separator: rgba(0, 0, 0, 0.1);
-        --panel-bg: rgba(246, 246, 248, 0.9);
+        --panel-bg: #f6f6f8;
         --panel-shadow: 0 12px 40px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
     }
 }
@@ -3555,14 +3554,14 @@ input[type="range"]::-webkit-slider-thumb {
 html[data-theme="light"] {
     color-scheme: light;
     --separator: rgba(0, 0, 0, 0.1);
-    --panel-bg: rgba(246, 246, 248, 0.9);
+    --panel-bg: #f6f6f8;
     --panel-shadow: 0 12px 40px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
 }
 
 html[data-theme="dark"] {
     color-scheme: dark;
     --separator: rgba(255, 255, 255, 0.1);
-    --panel-bg: rgba(30, 30, 32, 0.86);
+    --panel-bg: #1e1e20;
     --panel-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
 }
 
@@ -3644,8 +3643,6 @@ button:focus-visible {
 /* --- ③ Popovers & context menus — macOS panel material ------ */
 .screenshot-menu {
     background: var(--panel-bg);
-    -webkit-backdrop-filter: blur(28px) saturate(180%);
-    backdrop-filter: blur(28px) saturate(180%);
     border: none;
     border-radius: var(--radius-panel);
     box-shadow: var(--panel-shadow);
@@ -3689,6 +3686,8 @@ button:focus-visible {
     position: fixed;
     right: auto;
     margin-top: 0;
+    display: block;
+    z-index: 10000;
 }
 
 /* Same panel material for the other popovers */
@@ -3697,8 +3696,6 @@ button:focus-visible {
 .language-menu,
 .inline-picker {
     background: var(--panel-bg);
-    -webkit-backdrop-filter: blur(28px) saturate(180%);
-    backdrop-filter: blur(28px) saturate(180%);
     border: none;
     border-radius: var(--radius-panel);
     box-shadow: var(--panel-shadow);
@@ -3713,8 +3710,6 @@ button:focus-visible {
 /* Compact frosted alert used by showAppAlert / showAppConfirm */
 .modal.mac-alert {
     background: var(--panel-bg);
-    -webkit-backdrop-filter: blur(36px) saturate(180%);
-    backdrop-filter: blur(36px) saturate(180%);
     border: none;
     border-radius: 14px;
     box-shadow: var(--panel-shadow);
@@ -4041,3 +4036,308 @@ textarea {
     cursor: grabbing !important;
 }
 
+
+
+/* --- Project dropdown menu ------------------------------------ */
+/* Match the trigger width (240px sidebar) instead of the legacy
+   320px-era hardcoded width, and layer above the screenshot list. */
+.project-menu {
+    width: 100%;
+    z-index: 100;
+}
+
+/* --- Unified titlebar ------------------------------------------ */
+/* No dedicated title-bar strip: content extends to the window top and
+   the traffic lights float over the sidebar (Finder/Xcode style). The
+   drag region becomes a transparent 28px overlay that avoids the
+   inspector tabs so they stay clickable. */
+html.tauri-app {
+    --tauri-titlebar-height: 0px;
+}
+
+.tauri-titlebar {
+    height: 28px;
+    background: transparent;
+    right: 270px;
+}
+
+/* Sidebar content starts below the traffic lights */
+html.tauri-app .sidebar:not(.sidebar-right) .sidebar-content {
+    padding-top: 46px;
+}
+
+/* --- Inspector toolbar: Finder-style segmented pill ------------ */
+.sidebar-right .sidebar-header .tabs {
+    height: 48px;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    width: auto;
+    margin: 0 12px;
+    padding: 3px 4px;
+    background: var(--bg-tertiary);
+    border-bottom: none;
+    border-radius: 19px;
+}
+
+.sidebar-right .sidebar-header .tab {
+    flex: 0 0 auto;
+    width: 40px;
+    height: 30px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 15px;
+    border-bottom: none;
+    margin-bottom: 0;
+    color: var(--text-secondary);
+    background: transparent;
+    transition: background 0.15s ease;
+}
+
+.sidebar-right .sidebar-header .tab:hover {
+    background: rgba(120, 120, 128, 0.16);
+    color: var(--text-primary);
+}
+
+.sidebar-right .sidebar-header .tab.active {
+    background: #454548;
+    border-bottom: none;
+    color: var(--text-primary);
+}
+
+@media (prefers-color-scheme: light) {
+    .sidebar-right .sidebar-header .tab.active {
+        background: #d7d7db;
+    }
+}
+
+html[data-theme="light"] .sidebar-right .sidebar-header .tab.active {
+    background: #d7d7db;
+}
+
+html[data-theme="dark"] .sidebar-right .sidebar-header .tab.active {
+    background: #454548;
+}
+
+/* --- Inspector toolbar pill: match Finder reference ------------ */
+.sidebar-right .sidebar-header .tabs {
+    height: 34px;
+    gap: 0;
+    padding: 2px;
+    margin: 0 auto;
+    background: transparent;
+    border: 1px solid var(--separator);
+    border-bottom: 1px solid var(--separator);
+    border-radius: 17px;
+}
+
+.sidebar-right .sidebar-header .tab {
+    position: relative;
+    flex: 0 0 auto;
+    width: 42px;
+    height: 28px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 14px;
+    border-bottom: none;
+    margin-bottom: 0;
+    color: var(--text-secondary);
+    background: transparent;
+}
+
+/* Hairline separators between segments, hidden around the active one */
+.sidebar-right .sidebar-header .tab + .tab::before {
+    content: '';
+    position: absolute;
+    left: -1px;
+    top: 6px;
+    bottom: 6px;
+    width: 1px;
+    background: var(--separator);
+}
+
+.sidebar-right .sidebar-header .tab.active::before,
+.sidebar-right .sidebar-header .tab.active + .tab::before {
+    display: none;
+}
+
+/* --- Resizable sidebars ---------------------------------------- */
+/* Column widths are CSS variables driven by the edge handles. */
+.app-container {
+    grid-template-columns: var(--sidebar-w, 240px) 1fr var(--inspector-w, 270px);
+}
+
+.resize-handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 7px;
+    cursor: col-resize;
+    z-index: 500;
+}
+
+.sidebar .resize-handle {
+    right: -4px;
+}
+
+.sidebar-right .resize-handle {
+    left: -4px;
+}
+
+.resize-handle:hover,
+.resize-handle.active {
+    background: var(--accent);
+    opacity: 0.35;
+}
+
+body.resizing,
+body.resizing * {
+    cursor: col-resize !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+}
+
+.resize-handle {
+    cursor: col-resize !important;
+}
+
+/* Pill toolbar: small top offset, right-aligned like the panel content */
+.sidebar-right .sidebar-header .tabs {
+    margin: 6px 14px 0 auto;
+}
+
+/* --- Native interaction: no text selection / no image dragging --- */
+* {
+    -webkit-user-select: none !important;
+    user-select: none !important;
+}
+
+img,
+canvas {
+    -webkit-user-drag: none !important;
+}
+
+/* Text fields stay selectable, like in native macOS apps */
+input,
+textarea {
+    -webkit-user-select: auto !important;
+    user-select: text !important;
+}
+
+/* Resize handles anchor to their own panel, not a distant ancestor */
+.sidebar,
+.sidebar-right {
+    position: relative;
+}
+
+/* --- Canvas toolbar band ----------------------------------------- */
+/* A band across the canvas column, same background as the side
+   panels, ending in a hairline that runs from the left sidebar's
+   right edge to the inspector's left edge. Canvas content and the
+   device status line sit relative to it. */
+.canvas-area::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 46px;
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--separator);
+}
+
+.canvas-area {
+    padding-top: 78px; /* 46px band + the original 32px */
+}
+
+.canvas-statusbar {
+    top: 0;
+    bottom: auto;
+    height: 46px;
+}
+
+/* The toolbar band continues across the inspector column: same
+   hairline under the pill, with the header content above it */
+.sidebar-right::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 46px;
+    border-bottom: 1px solid var(--separator);
+    pointer-events: none;
+}
+
+.sidebar-right .sidebar-header {
+    position: relative;
+    z-index: 1;
+}
+
+/* The inspector's left border exists only below the toolbar band, so
+   the band is one continuous surface. */
+.sidebar-right {
+    border-left: none;
+}
+
+.sidebar-right::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 46px;
+    bottom: 0;
+    width: 1px;
+    background: var(--border-color);
+}
+
+/* Resize grips live below the toolbar band */
+.resize-handle {
+    top: 46px;
+}
+
+/* Device title in the toolbar band — Finder window-title style,
+   left-aligned next to the canvas edge */
+.canvas-statusbar {
+    justify-content: flex-start;
+    padding-left: 32px;
+}
+
+#statusbar-device {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+#statusbar-dims {
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+/* --- Sidebar resize / empty-state refinements ------------------ */
+/* The left sidebar grip spans the full window height; the inspector
+   grip stays below the toolbar band. */
+.sidebar .resize-handle {
+    top: 0;
+}
+
+.sidebar-right .resize-handle {
+    top: 46px;
+}
+
+/* Empty state: only the inspector's property area greys out — the
+   toolbar tabs stay interactive and the width grip keeps working */
+.sidebar-right.disabled {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.sidebar-right.disabled .sidebar-content {
+    opacity: 0.4;
+    pointer-events: none;
+}
+
+/* Settings are reachable via the app menu (Settings… / ⌘,); the
+   sidebar gear button stays hidden. */
+#settings-btn {
+    display: none;
+}

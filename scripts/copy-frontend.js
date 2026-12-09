@@ -28,6 +28,17 @@ if (fs.existsSync(dest)) {
 }
 copyDir(src, dest);
 
+// Clean stale dmg staging files left by failed runs — they make the
+// next dmg bundling fail.
+const dmgDir = path.join(src, 'src-tauri', 'target', 'release', 'bundle', 'dmg');
+if (fs.existsSync(dmgDir)) {
+    for (const f of fs.readdirSync(dmgDir)) {
+        if (f.startsWith('rw.') && f.endsWith('.dmg')) {
+            fs.rmSync(path.join(dmgDir, f), { force: true });
+        }
+    }
+}
+
 // Force a rebuild of the app crate so Tauri re-embeds the frontend assets.
 // Incremental cargo builds otherwise *randomly* keep serving stale embedded
 // assets, which renders as a blank window (observed repeatedly). Cleaning
@@ -42,8 +53,8 @@ const cargoCandidates = [
 const cargo = cargoCandidates.find(c => c && fs.existsSync(c));
 if (cargo) {
     try {
-        execSync(`"${cargo}" clean -p yuzu-shot --manifest-path "${path.join(src, 'src-tauri', 'Cargo.toml')}"`, { stdio: 'ignore' });
-        console.log('Cleaned yuzu-shot crate to force asset re-embedding');
+        execSync(`"${cargo}" clean -p shotsuno --manifest-path "${path.join(src, 'src-tauri', 'Cargo.toml')}"`, { stdio: 'ignore' });
+        console.log('Cleaned shotsuno crate to force asset re-embedding');
     } catch (e) {
         console.warn('cargo clean -p failed, falling back to touching build.rs:', e.message);
         fs.utimesSync(path.join(src, 'src-tauri', 'build.rs'), new Date(), new Date());
