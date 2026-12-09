@@ -378,6 +378,12 @@ const lucideSVGCache = new Map(); // name -> raw SVG text
 
 async function fetchLucideSVG(name) {
     if (lucideSVGCache.has(name)) return lucideSVGCache.get(name);
+    // Prefer the locally bundled SVGs (lucide-svgs.js) so the app works offline
+    if (typeof LUCIDE_SVGS !== 'undefined' && LUCIDE_SVGS[name]) {
+        lucideSVGCache.set(name, LUCIDE_SVGS[name]);
+        return LUCIDE_SVGS[name];
+    }
+    // Fallback to CDN for icons missing from the local bundle (needs network)
     const url = `https://unpkg.com/lucide-static@latest/icons/${name}.svg`;
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`Failed to fetch icon: ${name}`);
@@ -3799,11 +3805,7 @@ function setupEventListeners() {
             }
             const json = JSON.stringify(dump, null, 2);
             const blob = new Blob([json], { type: 'application/json' });
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(blob);
-            a.download = 'appscreen-backup-' + new Date().toISOString().slice(0, 10) + '.json';
-            a.click();
-            URL.revokeObjectURL(a.href);
+            await saveBlob(blob, 'appscreen-backup-' + new Date().toISOString().slice(0, 10) + '.json');
         } catch (e) {
             console.error('Export failed:', e);
             alert('Export failed: ' + e.message);
@@ -8078,6 +8080,35 @@ function hexToRgba(hex, alpha) {
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+// Save a blob to disk. In the desktop app (Tauri) this opens the native save
+// dialog and writes the file directly — the WKWebView used on macOS does not
+// support <a download>. In the browser it falls back to a normal download.
+async function saveBlob(blob, filename) {
+    if (window.__TAURI__ && window.__TAURI__.dialog && window.__TAURI__.fs) {
+        try {
+            const ext = (filename.split('.').pop() || '').toLowerCase();
+            const path = await window.__TAURI__.dialog.save({
+                defaultPath: filename,
+                filters: ext ? [{ name: ext.toUpperCase(), extensions: [ext] }] : []
+            });
+            if (!path) return false; // user cancelled the dialog
+            const data = new Uint8Array(await blob.arrayBuffer());
+            await window.__TAURI__.fs.writeFile(path, data);
+            return true;
+        } catch (e) {
+            console.error('Native save failed:', e);
+            await showAppAlert('Save failed: ' + e.message, 'error');
+            return false;
+        }
+    }
+    const link = document.createElement('a');
+    link.download = filename;
+    link.href = URL.createObjectURL(blob);
+    link.click();
+    URL.revokeObjectURL(link.href);
+    return true;
+}
+
 async function exportCurrent() {
     if (state.screenshots.length === 0) {
         await showAppAlert('Please upload a screenshot first', 'info');
@@ -8087,10 +8118,9 @@ async function exportCurrent() {
     // Ensure canvas is up-to-date (especially important for 3D mode)
     updateCanvas();
 
-    const link = document.createElement('a');
-    link.download = `screenshot-${state.selectedIndex + 1}.png`;
-    link.href = canvas.toDataURL('image/png');
-    link.click();
+    const dataUrl = canvas.toDataURL('image/png');
+    const blob = await (await fetch(dataUrl)).blob();
+    await saveBlob(blob, `screenshot-${state.selectedIndex + 1}.png`);
 }
 
 async function exportAll() {
@@ -8194,11 +8224,7 @@ async function exportAllForLanguage(lang) {
     await new Promise(resolve => setTimeout(resolve, 1500));
     hideExportProgress();
 
-    const link = document.createElement('a');
-    link.download = `screenshots_${state.outputDevice}_${lang}.zip`;
-    link.href = URL.createObjectURL(content);
-    link.click();
-    URL.revokeObjectURL(link.href);
+    await saveBlob(content, `screenshots_${state.outputDevice}_${lang}.zip`);
 }
 
 // Export all screenshots for all languages (separate folders)
@@ -8268,11 +8294,7 @@ async function exportAllLanguages() {
     await new Promise(resolve => setTimeout(resolve, 1500));
     hideExportProgress();
 
-    const link = document.createElement('a');
-    link.download = `screenshots_${state.outputDevice}_all-languages.zip`;
-    link.href = URL.createObjectURL(content);
-    link.click();
-    URL.revokeObjectURL(link.href);
+    await saveBlob(content, `screenshots_${state.outputDevice}_all-languages.zip`);
 }
 
 // ===== Emoji Picker (inline dropdown) =====
