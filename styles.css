@@ -3527,3 +3527,517 @@ input[type="range"]::-webkit-slider-thumb {
     font-size: 18px;
     line-height: 1;
 }
+/* ============================================================
+   Apple Native UI Refactor — macOS-look layer
+   Appended as a single block; overrides earlier generic styles.
+   ① tokens ② native controls ③ popovers & context menus ④ alerts
+   ============================================================ */
+
+/* --- ① HIG tokens & color-scheme ---------------------------- */
+:root {
+    color-scheme: dark;
+    --separator: rgba(255, 255, 255, 0.1);
+    --panel-bg: rgba(30, 30, 32, 0.86);
+    --panel-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+    --radius-panel: 10px;
+    --radius-control: 6px;
+}
+
+@media (prefers-color-scheme: light) {
+    :root {
+        color-scheme: light;
+        --separator: rgba(0, 0, 0, 0.1);
+        --panel-bg: rgba(246, 246, 248, 0.9);
+        --panel-shadow: 0 12px 40px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+    }
+}
+
+html[data-theme="light"] {
+    color-scheme: light;
+    --separator: rgba(0, 0, 0, 0.1);
+    --panel-bg: rgba(246, 246, 248, 0.9);
+    --panel-shadow: 0 12px 40px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+}
+
+html[data-theme="dark"] {
+    color-scheme: dark;
+    --separator: rgba(255, 255, 255, 0.1);
+    --panel-bg: rgba(30, 30, 32, 0.86);
+    --panel-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+}
+
+/* --- ② Native-looking controls ------------------------------ */
+/* Range sliders — NSSlider look: thin track, white knob */
+input[type="range"]::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 0 0 0.5px rgba(0, 0, 0, 0.15);
+    transition: transform 0.15s ease;
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+    transform: scale(1.05);
+}
+
+input[type="range"]:active::-webkit-slider-thumb {
+    transform: scale(0.95);
+}
+
+/* Keep the compact accent knob inside the text style bar */
+.text-style-bar input[type="range"]::-webkit-slider-thumb {
+    background: var(--accent);
+    box-shadow: none;
+    transform: none;
+}
+
+/* Selects — pop-up button look with the macOS double chevron */
+select {
+    -webkit-appearance: none;
+    appearance: none;
+    padding: 6px 30px 6px 10px;
+    font-size: 13px;
+    border-radius: var(--radius-control);
+    background-image: url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='14' viewBox='0 0 10 14' fill='none' stroke='%23a1a1a6' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 5l3-3 3 3'/%3E%3Cpath d='M2 9l3 3 3-3'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 9px center;
+}
+
+@media (prefers-color-scheme: light) {
+    select {
+        background-image: url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='14' viewBox='0 0 10 14' fill='none' stroke='%236e6e73' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 5l3-3 3 3'/%3E%3Cpath d='M2 9l3 3 3-3'/%3E%3C/svg%3E");
+    }
+}
+
+html[data-theme="light"] select {
+    background-image: url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='14' viewBox='0 0 10 14' fill='none' stroke='%236e6e73' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 5l3-3 3 3'/%3E%3Cpath d='M2 9l3 3 3-3'/%3E%3C/svg%3E");
+}
+
+html[data-theme="dark"] select {
+    background-image: url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='14' viewBox='0 0 10 14' fill='none' stroke='%23a1a1a6' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 5l3-3 3 3'/%3E%3Cpath d='M2 9l3 3 3-3'/%3E%3C/svg%3E");
+}
+
+/* Color wells — inset swatch with hairline border */
+input[type="color"] {
+    -webkit-appearance: none;
+    appearance: none;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+}
+
+input[type="color"]::-webkit-color-swatch-wrapper {
+    padding: 2px;
+}
+
+input[type="color"]::-webkit-color-swatch {
+    border: 0.5px solid var(--separator);
+    border-radius: 6px;
+}
+
+/* Keyboard focus ring for buttons (inputs keep their custom focus) */
+button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+/* --- ③ Popovers & context menus — macOS panel material ------ */
+.screenshot-menu {
+    background: var(--panel-bg);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
+    border: none;
+    border-radius: var(--radius-panel);
+    box-shadow: var(--panel-shadow);
+    padding: 5px;
+}
+
+.screenshot-menu-item {
+    padding: 6px 10px;
+    font-size: 13px;
+    line-height: 1.2;
+    border-radius: 5px;
+}
+
+.screenshot-menu-item:hover {
+    background: var(--accent);
+    color: #ffffff;
+}
+
+.screenshot-menu-item:hover svg {
+    opacity: 1;
+}
+
+.screenshot-menu-item.danger {
+    color: #ff453a;
+}
+
+.screenshot-menu-item.danger:hover {
+    background: var(--accent);
+    color: #ffffff;
+}
+
+/* Separator before the destructive item, like NSMenu */
+.screenshot-menu-item.screenshot-delete {
+    margin-top: 3px;
+    border-top: 0.5px solid var(--separator);
+    padding-top: 6px;
+}
+
+/* Fixed positioning mode when opened via right-click (set from JS) */
+.screenshot-menu.context-open {
+    position: fixed;
+    right: auto;
+    margin-top: 0;
+}
+
+/* Same panel material for the other popovers */
+.font-picker-dropdown,
+.project-dropdown,
+.language-menu,
+.inline-picker {
+    background: var(--panel-bg);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
+    border: none;
+    border-radius: var(--radius-panel);
+    box-shadow: var(--panel-shadow);
+}
+
+/* --- ④ macOS-style dialogs ---------------------------------- */
+.modal {
+    border-radius: 12px;
+    box-shadow: 0 20px 60px var(--shadow-heavy), 0 0 0 0.5px var(--separator);
+}
+
+/* Compact frosted alert used by showAppAlert / showAppConfirm */
+.modal.mac-alert {
+    background: var(--panel-bg);
+    -webkit-backdrop-filter: blur(36px) saturate(180%);
+    backdrop-filter: blur(36px) saturate(180%);
+    border: none;
+    border-radius: 14px;
+    box-shadow: var(--panel-shadow);
+    padding: 24px;
+    max-width: 320px;
+}
+
+.modal.mac-alert .modal-icon {
+    width: 44px;
+    height: 44px;
+    margin-bottom: 14px;
+}
+
+.modal.mac-alert .modal-icon svg {
+    width: 22px;
+    height: 22px;
+}
+
+.modal.mac-alert .modal-message {
+    font-size: 13px;
+    margin-bottom: 18px;
+}
+
+.modal.mac-alert .modal-buttons {
+    gap: 8px;
+}
+
+.modal.mac-alert .modal-btn {
+    padding: 7px 16px;
+    border-radius: var(--radius-control);
+    font-size: 13px;
+    font-weight: 500;
+}
+
+/* ============================================================
+   Apple Native UI v2 — professional tool layout
+   (Finder/Xcode/Preview reference; appended block wins over v1)
+   ============================================================ */
+
+/* --- Layout: compact professional proportions ---------------- */
+.app-container {
+    grid-template-columns: 240px 1fr 270px;
+}
+
+/* Prevent stray horizontal scrollbars in the narrow sidebar */
+.sidebar-content {
+    overflow-x: hidden;
+}
+
+/* --- Left sidebar: Finder-style hierarchy -------------------- */
+.sidebar-content {
+    padding: 12px 12px 0;
+}
+
+/* Section headers: quiet 11px system labels, no tracking/uppercase */
+.sidebar h2 {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text-secondary);
+    margin-bottom: 8px;
+}
+
+/* Icon buttons: borderless, uniform, hover-highlight */
+.project-btn,
+.settings-btn {
+    background: transparent;
+    border: none;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+}
+
+.project-btn:hover,
+.settings-btn:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+.sidebar-header-buttons {
+    gap: 4px;
+}
+
+/* Project selector: a Finder row, not a card */
+.project-trigger {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 6px 8px;
+}
+
+.project-trigger:hover {
+    background: var(--bg-tertiary);
+}
+
+.project-trigger-name {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.project-trigger-meta {
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+/* Sidebar list rows: consistent compact height */
+.screenshot-item {
+    padding: 4px 6px;
+}
+
+/* Add buttons: solid quiet controls instead of dashed cards */
+.add-btn {
+    border: none;
+    background: var(--bg-tertiary);
+    border-radius: 6px;
+    padding: 7px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+
+.add-btn:hover {
+    background: var(--border-color);
+    color: var(--text-primary);
+}
+
+/* Divider between project area and screenshots list */
+.sidebar .divider {
+    margin: 10px 0;
+    height: 1px;
+    background: var(--separator);
+}
+
+/* --- Canvas: the visual center ------------------------------- */
+.canvas-area {
+    padding: 32px 32px 52px;
+}
+
+
+/* Status bar: quiet canvas context line */
+.canvas-statusbar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    pointer-events: none;
+}
+
+.canvas-statusbar-sep {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--text-secondary);
+    opacity: 0.6;
+}
+
+/* --- Right inspector: Xcode-style panel ---------------------- */
+/* Icon-only inspector tabs, 44px header */
+.sidebar-right .sidebar-header .tabs {
+    height: 44px;
+    align-items: center;
+    justify-content: space-evenly;
+}
+
+.sidebar-right .tab {
+    width: 40px;
+    height: 32px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 6px;
+    color: var(--text-secondary);
+}
+
+.sidebar-right .tab span {
+    display: none;
+}
+
+.sidebar-right .tab.active {
+    color: var(--accent);
+    background: var(--accent-subtle);
+}
+
+.sidebar-right .tab.active::after {
+    display: none;
+}
+
+/* Labels: 11px secondary; values: primary and tabular */
+.control-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+}
+
+.range-value {
+    font-size: 12px;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Inputs: uniform 28px control height, readable fill */
+input[type="text"],
+input[type="number"],
+select,
+textarea {
+    font-size: 13px;
+    padding: 5px 10px;
+}
+
+select {
+    padding: 4px 26px 4px 9px;
+}
+
+input[type="text"],
+input[type="number"],
+select {
+    height: 28px;
+}
+
+textarea {
+    min-height: 0;
+}
+
+/* Slider track: Apple systemFill; knob stays white */
+input[type="range"] {
+    background: rgba(120, 120, 128, 0.32);
+}
+
+/* Segmented controls: system style (raised selection, no capsule) */
+.btn-group {
+    padding: 2px;
+    gap: 2px;
+    border-radius: 7px;
+}
+
+.btn-group button {
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    border-radius: 5px;
+}
+
+.btn-group button.active {
+    background: var(--bg-secondary);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14), 0 0 0 0.5px var(--separator);
+}
+
+/* Toggle switches: NSSwitch proportions (32×18), accent blue */
+.toggle {
+    width: 32px;
+    height: 18px;
+    border-radius: 9px;
+    flex-shrink: 0;
+}
+
+.toggle::after {
+    width: 14px;
+    height: 14px;
+    top: 2px;
+    left: 2px;
+}
+
+.toggle.active::after {
+    left: 16px;
+}
+
+/* Toggle rows: comfortable 28px hit target */
+.toggle-row {
+    padding: 6px 0;
+}
+
+/* Compact section spacing inside the inspector */
+.sidebar-right .control-group {
+    margin-bottom: 14px;
+}
+
+.sidebar-right .sidebar-content {
+    padding: 12px 14px;
+}
+
+/* --- Native cursor behavior ---------------------------------- */
+/* macOS native apps keep the arrow cursor over clickable controls;
+   the hand pointer reads as a web page. Text inputs keep the I-beam
+   and drag handles keep their grab cursors. */
+* {
+    cursor: auto !important;
+}
+
+input[type="text"],
+input[type="number"],
+input[type="email"],
+input[type="password"],
+input:not([type]),
+textarea {
+    cursor: text !important;
+}
+
+.drag-handle {
+    cursor: grab !important;
+}
+
+.screenshot-item:active .drag-handle {
+    cursor: grabbing !important;
+}
+
+.canvas-wrapper.element-hover {
+    cursor: grab !important;
+}
+
+.canvas-wrapper.element-dragging {
+    cursor: grabbing !important;
+}
+

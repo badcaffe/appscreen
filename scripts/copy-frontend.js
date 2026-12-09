@@ -27,4 +27,28 @@ if (fs.existsSync(dest)) {
     fs.rmSync(dest, { recursive: true });
 }
 copyDir(src, dest);
+
+// Force a rebuild of the app crate so Tauri re-embeds the frontend assets.
+// Incremental cargo builds otherwise *randomly* keep serving stale embedded
+// assets, which renders as a blank window (observed repeatedly). Cleaning
+// only the app crate keeps all dependency caches, so this adds ~1 min.
+const { execSync } = require('child_process');
+const os = require('os');
+const cargoCandidates = [
+    process.env.CARGO,
+    path.join(os.homedir(), '.cargo', 'bin', 'cargo'),
+    path.join(os.homedir(), '.rustup', 'toolchains', 'stable-aarch64-apple-darwin', 'bin', 'cargo'),
+];
+const cargo = cargoCandidates.find(c => c && fs.existsSync(c));
+if (cargo) {
+    try {
+        execSync(`"${cargo}" clean -p yuzu-shot --manifest-path "${path.join(src, 'src-tauri', 'Cargo.toml')}"`, { stdio: 'ignore' });
+        console.log('Cleaned yuzu-shot crate to force asset re-embedding');
+    } catch (e) {
+        console.warn('cargo clean -p failed, falling back to touching build.rs:', e.message);
+        fs.utimesSync(path.join(src, 'src-tauri', 'build.rs'), new Date(), new Date());
+    }
+} else {
+    console.warn('cargo not found — run npm run tauri:build with cargo on PATH');
+}
 console.log('Frontend assets copied to frontend-dist/');

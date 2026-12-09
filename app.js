@@ -4188,7 +4188,22 @@ function setupEventListeners() {
     // Close screenshot menus when clicking outside
     document.addEventListener('click', (e) => {
         if (!e.target.closest('.screenshot-menu-wrapper')) {
-            document.querySelectorAll('.screenshot-menu.open').forEach(m => m.classList.remove('open'));
+            document.querySelectorAll('.screenshot-menu.open').forEach(m => {
+                m.classList.remove('open', 'context-open');
+                m.style.left = '';
+                m.style.top = '';
+            });
+        }
+    });
+
+    // Escape also dismisses the context menu (standard macOS behavior)
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            document.querySelectorAll('.screenshot-menu.open').forEach(m => {
+                m.classList.remove('open', 'context-open');
+                m.style.left = '';
+                m.style.top = '';
+            });
         }
     });
 
@@ -5276,7 +5291,7 @@ function showAppAlert(message, type = 'info') {
         const overlay = document.createElement('div');
         overlay.className = 'modal-overlay visible';
         overlay.innerHTML = `
-            <div class="modal">
+            <div class="modal mac-alert">
                 <div class="modal-icon" style="background: ${iconBg};">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: ${iconColor};">
                         ${iconPath}
@@ -5308,7 +5323,7 @@ function showAppConfirm(message, confirmText = 'Confirm', cancelText = 'Cancel')
         const overlay = document.createElement('div');
         overlay.className = 'modal-overlay visible';
         overlay.innerHTML = `
-            <div class="modal">
+            <div class="modal mac-alert">
                 <div class="modal-icon" style="background: rgba(10, 132, 255, 0.2);">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--accent);">
                         <path d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
@@ -6481,9 +6496,38 @@ function updateScreenshotList() {
                 e.stopPropagation();
                 // Close all other menus first
                 document.querySelectorAll('.screenshot-menu.open').forEach(m => {
-                    if (m !== menu) m.classList.remove('open');
+                    if (m !== menu) {
+                        m.classList.remove('open', 'context-open');
+                        m.style.left = '';
+                        m.style.top = '';
+                    }
                 });
+                // Reset any positioning left by a previous right-click open
+                menu.classList.remove('context-open');
+                menu.style.left = '';
+                menu.style.top = '';
                 menu.classList.toggle('open');
+            });
+
+            // Right-click opens the same menu as a macOS context menu at the cursor
+            item.addEventListener('contextmenu', (e) => {
+                if (isTransferMode || !menu) return;
+                e.preventDefault();
+                // Close all other menus first
+                document.querySelectorAll('.screenshot-menu.open').forEach(m => {
+                    if (m !== menu) {
+                        m.classList.remove('open', 'context-open');
+                        m.style.left = '';
+                        m.style.top = '';
+                    }
+                });
+                menu.classList.add('context-open');
+                // Position at the cursor, clamped to the viewport
+                const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 228));
+                const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 210));
+                menu.style.left = x + 'px';
+                menu.style.top = y + 'px';
+                menu.classList.add('open');
             });
         }
 
@@ -6804,6 +6848,16 @@ function updateCanvas() {
     const dims = getCanvasDimensions();
     canvas.width = dims.width;
     canvas.height = dims.height;
+
+    // Keep the canvas status bar (device · size) in sync
+    const statusDevice = document.getElementById('statusbar-device');
+    const statusDims = document.getElementById('statusbar-dims');
+    if (statusDevice && statusDims) {
+        const deviceEl = document.getElementById('output-size-name');
+        const dimsEl = document.getElementById('output-size-dims');
+        statusDevice.textContent = deviceEl ? deviceEl.textContent : '';
+        statusDims.textContent = dimsEl ? `${dimsEl.textContent} px` : `${dims.width} × ${dims.height} px`;
+    }
 
     // Scale for preview
     const maxPreviewWidth = 400;
@@ -8083,8 +8137,7 @@ function hexToRgba(hex, alpha) {
 // Save a blob to disk. In the desktop app (Tauri) this opens the native save
 // dialog and writes the file directly — the WKWebView used on macOS does not
 // support <a download>. In the browser it falls back to a normal download.
-async function saveBlob(blob, filename) {
-    if (window.__TAURI__ && window.__TAURI__.dialog && window.__TAURI__.fs) {
+async function saveBlob(blob, filename) {    if (window.__TAURI__ && window.__TAURI__.dialog && window.__TAURI__.fs) {
         try {
             const ext = (filename.split('.').pop() || '').toLowerCase();
             const path = await window.__TAURI__.dialog.save({
