@@ -1455,6 +1455,16 @@ async function loadProjectsMeta() {
                 if (!projects.some(p => p.id === currentProjectId)) {
                     currentProjectId = projects[0]?.id || null;
                 }
+                // One-time cleanup: legacy names carried an "(Imported)"
+                // suffix from the old dedupe logic
+                let renamed = false;
+                projects.forEach(p => {
+                    if (typeof p.name === 'string' && /\s*\(Imported\)$/.test(p.name)) {
+                        p.name = p.name.replace(/\s*\(Imported\)$/, '');
+                        renamed = true;
+                    }
+                });
+                if (renamed) saveProjectsMeta();
                 updateProjectSelector();
                 resolve();
             };
