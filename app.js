@@ -1744,6 +1744,11 @@ async function renderLibraryList() {
             e.dataTransfer.effectAllowed = 'copy';
             e.dataTransfer.setData('application/x-shotsuno-file', f.path);
             e.dataTransfer.setData('text/plain', f.path);
+            window.__libraryDragPath = f.path;
+        });
+        item.addEventListener('dragend', () => {
+            window.__libraryDragPath = null;
+            document.getElementById('canvas-wrapper')?.classList.remove('library-drop-active');
         });
 
         list.appendChild(item);
@@ -4822,12 +4827,12 @@ function setupEventListeners() {
         const wrapper = document.getElementById('canvas-wrapper');
         if (wrapper) {
             const hasFile = (e) => Array.from(e.dataTransfer?.types || []).includes('application/x-shotsuno-file');
-            const canvasEl = document.getElementById('preview-canvas');
             const setDropHighlight = (on) => {
-                if (canvasEl) canvasEl.classList.toggle('library-drop-active', on);
+                wrapper.classList.toggle('library-drop-active', on);
             };
             wrapper.addEventListener('dragover', (e) => {
-                if (!hasFile(e) || state.screenshots.length === 0) return;
+                if (!window.__libraryDragPath && !hasFile(e)) return;
+                if (state.screenshots.length === 0) return;
                 e.preventDefault();
                 e.stopPropagation();
                 e.dataTransfer.dropEffect = 'copy';
@@ -4838,10 +4843,11 @@ function setupEventListeners() {
             });
             wrapper.addEventListener('drop', async (e) => {
                 setDropHighlight(false);
+                window.__libraryDragPath = null;
                 if (!hasFile(e)) return;
                 e.preventDefault();
                 e.stopPropagation();
-                const path = e.dataTransfer.getData('application/x-shotsuno-file');
+                const path = e.dataTransfer.getData('application/x-shotsuno-file') || window.__libraryDragPath;
                 if (!path) return;
                 try {
                     const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path });
