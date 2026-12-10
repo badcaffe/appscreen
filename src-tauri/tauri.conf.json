@@ -44,7 +44,18 @@
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
       }
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "shotsuno"
+        ],
+        "name": "ShotsUno Project",
+        "description": "ShotsUno project file",
+        "role": "Editor",
+        "mimeType": "application/x-shotsuno"
+      }
+    ]
   },
   "plugins": {}
 }

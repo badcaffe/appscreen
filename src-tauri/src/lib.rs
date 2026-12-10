@@ -45,6 +45,23 @@ struct WatchState {
     watcher: std::sync::Mutex<Option<notify::RecommendedWatcher>>,
 }
 
+/// Tracks whether the frontend is ready to receive open-file events.
+/// Files opened before that are queued and collected via a command.
+struct OpenState {
+    ready: std::sync::atomic::AtomicBool,
+    pending: std::sync::Mutex<Option<String>>,
+}
+
+#[tauri::command]
+fn frontend_ready(state: tauri::State<'_, OpenState>) {
+    state.ready.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn take_pending_open_file(state: tauri::State<'_, OpenState>) -> Option<String> {
+    state.pending.lock().unwrap().take()
+}
+
 #[tauri::command]
 fn get_default_watch_dir() -> Option<String> {
     std::env::var_os("HOME").map(|h| {
@@ -221,8 +238,12 @@ fn get_system_accent_color() -> Result<std::collections::HashMap<&'static str, S
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(WatchState { watcher: std::sync::Mutex::new(None) })
+        .manage(OpenState {
+            ready: std::sync::atomic::AtomicBool::new(false),
+            pending: std::sync::Mutex::new(None),
+        })
         .invoke_handler(tauri::generate_handler![
             get_system_accent_color,
             get_storefront_country,
@@ -231,7 +252,9 @@ pub fn run() {
             open_new_project_window,
             get_default_watch_dir,
             set_watch_dir,
-            read_binary_file
+            read_binary_file,
+            frontend_ready,
+            take_pending_open_file
         ])
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -455,6 +478,36 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        // macOS: a .shotsuno file was double-clicked or dropped on the app
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = &event {
+            use tauri::Manager;
+            for url in urls {
+                if let Ok(path) = url.to_file_path() {
+                    let path_str = path.to_string_lossy().into_owned();
+                    if let Some(w) = app_handle.get_webview_window("main") {
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    }
+                    let open_state = app_handle.state::<OpenState>();
+                    if open_state.ready.load(std::sync::atomic::Ordering::SeqCst) {
+                        if let Some(w) = app_handle.get_webview_window("main") {
+                            let _ = w.emit(
+                                "open-project-file",
+                                serde_json::json!({ "path": path_str }),
+                            );
+                        }
+                    } else {
+                        *open_state.pending.lock().unwrap() = Some(path_str);
+                    }
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (&app_handle, &event);
+    });
 }

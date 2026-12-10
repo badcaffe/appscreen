@@ -1568,13 +1568,17 @@ async function createProjectFromFile(name, filePath, duplicateFromId, createdAt,
 
 // Open an existing .shotsuno file as a new project
 async function openProjectFromFile() {
+    const selected = await window.__TAURI__.dialog.open({
+        multiple: false,
+        filters: [{ name: 'ShotsUno Project', extensions: ['shotsuno'] }]
+    });
+    if (!selected) return;
+    const filePath = Array.isArray(selected) ? selected[0] : selected;
+    await openProjectAtPath(filePath);
+}
+
+async function openProjectAtPath(filePath) {
     try {
-        const selected = await window.__TAURI__.dialog.open({
-            multiple: false,
-            filters: [{ name: 'ShotsUno Project', extensions: ['shotsuno'] }]
-        });
-        if (!selected) return;
-        const filePath = Array.isArray(selected) ? selected[0] : selected;
         const text = await window.__TAURI__.core.invoke('read_project_file', { path: filePath });
         let parsed;
         try { parsed = JSON.parse(text); } catch (e) {
@@ -2083,6 +2087,23 @@ async function init() {
             const p = e.payload?.path;
             if (p) handleWatchedScreenshot(p);
         });
+        // A .shotsuno file was opened from Finder / double-clicked
+        window.__TAURI__?.event.listen('open-project-file', (e) => {
+            const p = e.payload?.path;
+            if (p) openProjectAtPath(p);
+        });
+        // Tell the backend we can receive events, then pick up any file
+        // that was opened while the app was still starting
+        (async () => {
+            try {
+                if (!window.__TAURI__) return;
+                await window.__TAURI__.core.invoke('frontend_ready');
+                const pending = await window.__TAURI__.core.invoke('take_pending_open_file');
+                if (pending) await openProjectAtPath(pending);
+            } catch (e) {
+                console.warn('Pending open file check failed:', e);
+            }
+        })();
         startProjectWatching();
     } catch (e) {
         console.error('Initialization error:', e);
