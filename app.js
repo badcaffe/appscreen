@@ -1,5 +1,8 @@
 // State management
 const state = {
+    // Per-device-group screenshot sets. state.screenshots always refs the
+    // active group's array, so the rest of the codebase stays untouched.
+    deviceGroups: { 'iphone-6.9': { screenshots: [] } },
     screenshots: [],
     selectedIndex: 0,
     transferTarget: null, // Index of screenshot waiting to receive style transfer
@@ -1499,6 +1502,7 @@ function migrateLegacyDefaultGradients() {
 // Initialize
 async function init() {
     try {
+        applySystemAccent();
         await openDatabase();
         await loadProjectsMeta();
         await loadState();
@@ -1531,7 +1535,7 @@ function saveState() {
     if (!db) return;
 
     // Convert screenshots to base64 for storage, including per-screenshot settings and localized images
-    const screenshotsToSave = state.screenshots.map(s => {
+    const serializeScreenshots = (list) => list.map(s => {
         // Save localized images (without Image objects, just src/name)
         const localizedImages = {};
         if (s.localizedImages) {
@@ -1563,10 +1567,16 @@ function saveState() {
         };
     });
 
+    const deviceGroupsToSave = {};
+    Object.keys(state.deviceGroups).forEach(dev => {
+        deviceGroupsToSave[dev] = { screenshots: serializeScreenshots(state.deviceGroups[dev].screenshots) };
+    });
+
     const stateToSave = {
         id: currentProjectId,
-        formatVersion: 2, // Version 2: new 3D positioning formula
-        screenshots: screenshotsToSave,
+        formatVersion: 3, // Version 3: per-device screenshot groups
+        deviceGroups: deviceGroupsToSave,
+        activeDevice: state.outputDevice,
         selectedIndex: state.selectedIndex,
         outputDevice: state.outputDevice,
         customWidth: state.customWidth,
@@ -1646,6 +1656,23 @@ function loadState() {
             request.onsuccess = () => {
                 const parsed = request.result;
                 if (parsed) {
+                    // Normalize pre-v3 records into device groups (v3)
+                    if (!parsed.deviceGroups && Array.isArray(parsed.screenshots)) {
+                        const dev = parsed.outputDevice || 'iphone-6.9';
+                        parsed.deviceGroups = { [dev]: { screenshots: parsed.screenshots } };
+                        parsed.outputDevice = dev;
+                    }
+                    if (parsed.deviceGroups) {
+                        state.deviceGroups = parsed.deviceGroups;
+                        state.activeDevice = parsed.outputDevice || Object.keys(parsed.deviceGroups)[0];
+                        if (!state.deviceGroups[state.activeDevice]) {
+                            state.deviceGroups[state.activeDevice] = { screenshots: [] };
+                        }
+                        // The legacy loading path below fills this array —
+                        // it IS the active group's array (shared reference)
+                        parsed.screenshots = state.deviceGroups[state.activeDevice].screenshots;
+                        parsed.selectedIndex = 0;
+                    }
                     // Check if this is an old-style project (no per-screenshot settings)
                     const isOldFormat = !parsed.defaults && (parsed.background || parsed.screenshot || parsed.text);
                     const hasScreenshotsWithoutSettings = parsed.screenshots?.some(s => !s.background && !s.screenshot && !s.text);
@@ -1655,7 +1682,7 @@ function loadState() {
                     const needs3DMigration = !parsed.formatVersion || parsed.formatVersion < 2;
 
                     // Load screenshots with their per-screenshot settings
-                    state.screenshots = [];
+                    state.screenshots = parsed.screenshots;
 
                     // Build migrated settings from old format if needed
                     let migratedBackground = state.defaults.background;
@@ -1816,6 +1843,7 @@ function loadState() {
                         }
                     } else {
                         // No screenshots - still need to update UI
+                        state.screenshots = parsed.screenshots;
                         updateScreenshotList();
                         syncUIWithState();
                         updateGradientStopsUI();
@@ -1823,7 +1851,8 @@ function loadState() {
                     }
 
                     state.selectedIndex = parsed.selectedIndex || 0;
-                    state.outputDevice = parsed.outputDevice || 'iphone-6.9';
+                    state.outputDevice = parsed.outputDevice || state.activeDevice || 'iphone-6.9';
+                    state.activeDevice = state.outputDevice;
                     state.customWidth = parsed.customWidth || 1320;
                     state.customHeight = parsed.customHeight || 2868;
 
@@ -1883,7 +1912,8 @@ function convertProject() {
 
 // Reset state to defaults (without clearing storage)
 function resetStateToDefaults() {
-    state.screenshots = [];
+    state.deviceGroups = { 'iphone-6.9': { screenshots: [] } };
+    state.screenshots = state.deviceGroups['iphone-6.9'].screenshots;
     state.selectedIndex = 0;
     state.outputDevice = 'iphone-6.9';
     state.customWidth = 1320;
@@ -3828,19 +3858,7 @@ function setupEventListeners() {
     document.getElementById('export-project-btn').addEventListener('click', async () => {
         if (!db) return;
         try {
-            const dump = {};
-            for (const name of db.objectStoreNames) {
-                const tx = db.transaction(name, 'readonly');
-                const store = tx.objectStore(name);
-                dump[name] = await new Promise((resolve) => {
-                    const req = store.getAll();
-                    req.onsuccess = () => resolve(req.result);
-                    req.onerror = () => resolve([]);
-                });
-            }
-            const json = JSON.stringify(dump, null, 2);
-            const blob = new Blob([json], { type: 'application/json' });
-            await saveBlob(blob, 'appscreen-backup-' + new Date().toISOString().slice(0, 10) + '.json');
+            await exportCurrentProject();
         } catch (e) {
             console.error('Export failed:', e);
             alert('Export failed: ' + e.message);
@@ -3857,21 +3875,8 @@ function setupEventListeners() {
         if (!file || !db) return;
         try {
             const text = await file.text();
-            const dump = JSON.parse(text);
-            for (const storeName of Object.keys(dump)) {
-                if (!db.objectStoreNames.contains(storeName)) continue;
-                const tx = db.transaction(storeName, 'readwrite');
-                const store = tx.objectStore(storeName);
-                for (const record of dump[storeName]) {
-                    store.put(record);
-                }
-                await new Promise((resolve, reject) => {
-                    tx.oncomplete = resolve;
-                    tx.onerror = () => reject(tx.error);
-                });
-            }
-            alert('Import complete! Reloading...');
-            location.reload();
+            const name = await importProjectBackup(text);
+            await showAppAlert('Project "' + name + '" imported and opened.', 'success');
         } catch (e) {
             console.error('Import failed:', e);
             alert('Import failed: ' + e.message);
@@ -4056,14 +4061,19 @@ function setupEventListeners() {
         document.getElementById('settings-modal').classList.remove('visible');
     });
 
+    // Settings category navigation
+    document.querySelectorAll('#settings-nav .settings-nav-item').forEach(item => {
+        item.addEventListener('click', () => activateSettingsCategory(item.dataset.cat));
+    });
+
     document.getElementById('settings-modal-save').addEventListener('click', () => {
         saveSettings();
     });
 
     // Theme selector buttons
-    document.querySelectorAll('#theme-selector button').forEach(btn => {
+    document.querySelectorAll('#theme-selector .theme-card').forEach(btn => {
         btn.addEventListener('click', () => {
-            document.querySelectorAll('#theme-selector button').forEach(b => b.classList.remove('active'));
+            document.querySelectorAll('#theme-selector .theme-card').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
             applyTheme(btn.dataset.theme);
         });
@@ -4117,7 +4127,9 @@ function setupEventListeners() {
             e.stopPropagation();
             document.querySelectorAll('.output-size-menu .device-option').forEach(o => o.classList.remove('selected'));
             opt.classList.add('selected');
-            state.outputDevice = opt.dataset.device;
+
+            // Switching the output device switches the device group
+            switchDeviceGroup(opt.dataset.device);
 
             // Update trigger text
             document.getElementById('output-size-name').textContent = opt.querySelector('.device-option-name').textContent;
@@ -4131,7 +4143,6 @@ function setupEventListeners() {
                 customInputs.classList.remove('visible');
                 outputDropdown.classList.remove('open');
             }
-            updateCanvas();
         });
     });
 
@@ -5307,6 +5318,8 @@ Translate to these language codes: ${targetLangs.join(', ')}`;
             responseText = await translateWithOpenAI(apiKey, prompt);
         } else if (provider === 'google') {
             responseText = await translateWithGoogle(apiKey, prompt);
+        } else {
+            responseText = await translateWithOpenAICompatible(apiKey, prompt);
         }
 
         // Clean up response - remove markdown code blocks if present
@@ -5703,6 +5716,8 @@ Translate to these language codes: ${targetLangs.join(', ')}`;
             responseText = await translateWithOpenAI(apiKey, prompt);
         } else if (provider === 'google') {
             responseText = await translateWithGoogle(apiKey, prompt);
+        } else {
+            responseText = await translateWithOpenAICompatible(apiKey, prompt);
         }
 
         updateStatus('Processing response...', 'Parsing translations');
@@ -5778,6 +5793,42 @@ Translate to these language codes: ${targetLangs.join(', ')}`;
 }
 
 // Provider-specific translation functions
+// OpenAI-compatible chat completions for DeepSeek / Z.ai / BigModel.cn /
+// Qwen / MiniMax / Custom providers — they all share the same wire format.
+async function translateWithOpenAICompatible(apiKey, prompt) {
+    const provider = getSelectedProvider();
+    const config = llmProviders[provider];
+    const model = getSelectedModel(provider);
+    const baseUrl = (provider === 'custom'
+        ? (localStorage.getItem(config.baseUrlStorageKey) || '').replace(/\/+$/, '')
+        : config.baseUrl);
+    if (!baseUrl) throw new Error('AI_UNAVAILABLE');
+
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+            model: model,
+            max_tokens: 16384,
+            messages: [{ role: 'user', content: prompt }]
+        })
+    });
+
+    if (!response.ok) {
+        const status = response.status;
+        const errorBody = await response.json().catch(() => ({}));
+        console.error('LLM API Error:', { status, model, error: errorBody });
+        if (status === 401 || status === 403) throw new Error('AI_UNAVAILABLE');
+        throw new Error(`API request failed: ${status} - ${errorBody.error?.message || errorBody.message || 'Unknown error'}`);
+    }
+
+    const data = await response.json();
+    return data.choices?.[0]?.message?.content || '';
+}
+
 async function translateWithAnthropic(apiKey, prompt) {
     const model = getSelectedModel('anthropic');
     const response = await fetch("https://api.anthropic.com/v1/messages", {
@@ -5867,6 +5918,47 @@ function setTranslateStatus(message, type) {
 // Settings modal functions
 // LLM configuration is in llm.js (llmProviders, getSelectedModel, getSelectedProvider)
 
+// ===== macOS system accent color ==================================
+// Buttons follow the user's System Settings highlight color; blue as
+// the fallback. Applied per app theme (light/dark variants differ).
+let SYSTEM_ACCENT = null; // { light, dark } hex
+
+function lightenHex(hex, amt = 0.14) {
+    const n = parseInt(hex.slice(1), 16);
+    const ch = (v) => Math.min(255, Math.round(v + 255 * amt));
+    const r = ch((n >> 16) & 255);
+    const g = ch((n >> 8) & 255);
+    const b = ch(n & 255);
+    return '#' + ((r << 16) | (g << 8) | b).toString(16).padStart(6, '0');
+}
+
+function hexToRgba(hex, alpha) {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+function updateAccentForTheme() {
+    if (!SYSTEM_ACCENT) return;
+    const theme = document.documentElement.dataset.theme ||
+        (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+    const hex = theme === 'light' ? SYSTEM_ACCENT.light : SYSTEM_ACCENT.dark;
+    const root = document.documentElement.style;
+    root.setProperty('--accent', hex);
+    root.setProperty('--accent-hover', lightenHex(hex));
+    root.setProperty('--accent-subtle', hexToRgba(hex, 0.1));
+    root.setProperty('--accent-subtle-strong', hexToRgba(hex, 0.18));
+}
+
+async function applySystemAccent() {
+    try {
+        if (!window.__TAURI__) return;
+        SYSTEM_ACCENT = await window.__TAURI__.core.invoke('get_system_accent_color');
+        updateAccentForTheme();
+    } catch (e) {
+        console.warn('System accent unavailable, keeping default blue:', e);
+    }
+}
+
 // Theme management
 function applyTheme(preference) {
     if (preference === 'light' || preference === 'dark') {
@@ -5874,6 +5966,7 @@ function applyTheme(preference) {
     } else {
         delete document.documentElement.dataset.theme;
     }
+    updateAccentForTheme();
 }
 
 function initTheme() {
@@ -5884,12 +5977,62 @@ function initTheme() {
 // Apply theme immediately (before async init)
 initTheme();
 
+function renderProviderSections() {
+    const container = document.getElementById('settings-provider-sections');
+    if (!container) return;
+    const keyIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>';
+    const linkIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3"/></svg>';
+    const eyeIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+
+    container.innerHTML = Object.entries(llmProviders).map(([provider, config]) => {
+        const modelField = config.custom
+            ? `<input type="text" id="settings-model-${provider}" class="settings-model-select" placeholder="e.g. gpt-4o, deepseek-chat..." />`
+            : `<select id="settings-model-${provider}" class="settings-model-select"><!-- populated --></select>`;
+        const keyLink = config.keyUrl
+            ? `<a href="${config.keyUrl}" target="_blank" class="settings-link">${linkIcon} Get your API key from ${config.name}</a>`
+            : '';
+        const baseUrlField = config.custom
+            ? `<div class="settings-input-group" style="margin-bottom: 10px;">
+                   <input type="text" id="settings-baseurl-${provider}" placeholder="Base URL, e.g. https://api.example.com/v1" />
+               </div>`
+            : '';
+        return `
+            <div class="settings-section settings-api-section" id="settings-${provider}" data-provider="${provider}" style="display: none;">
+                <h4 class="settings-section-title">${keyIcon} ${config.name} API Key</h4>
+                ${baseUrlField}
+                <div class="settings-input-group">
+                    <input type="password" id="settings-api-key-${provider}" placeholder="${config.custom ? 'sk-...' : (config.keyPrefix || '') + '...'}" />
+                    <button class="settings-show-key" data-target="settings-api-key-${provider}" title="Show/hide key">${eyeIcon}</button>
+                </div>
+                <div class="settings-key-status" id="settings-key-status-${provider}"></div>
+                <div class="settings-model-group">
+                    <label class="settings-model-label">Model</label>
+                    ${modelField}
+                </div>
+                ${keyLink}
+            </div>`;
+    }).join('\n');
+
+    container.querySelectorAll('.settings-show-key').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const input = document.getElementById(btn.dataset.target);
+            if (input) input.type = input.type === 'password' ? 'text' : 'password';
+        });
+    });
+}
+
 function openSettingsModal() {
+    renderProviderSections();
+    activateSettingsCategory('general');
+
     // Load saved provider
     const savedProvider = getSelectedProvider();
-    document.querySelectorAll('input[name="ai-provider"]').forEach(radio => {
-        radio.checked = radio.value === savedProvider;
-    });
+    const providerSelect = document.getElementById('ai-provider-select');
+    providerSelect.innerHTML = Object.entries(llmProviders)
+        .map(([key, config]) => `<option value="${key}">${config.name}</option>`)
+        .join('\n');
+    providerSelect.value = savedProvider;
+    providerSelect.onchange = () => updateProviderSection(providerSelect.value);
 
     // Show the correct API section
     updateProviderSection(savedProvider);
@@ -5917,19 +6060,30 @@ function openSettingsModal() {
         // Populate and load saved model selection
         const modelSelect = document.getElementById(`settings-model-${provider}`);
         if (modelSelect) {
-            // Populate options from llm.js config
-            modelSelect.innerHTML = generateModelOptions(provider);
-            // Set saved value
-            const savedModel = localStorage.getItem(config.modelStorageKey) || config.defaultModel;
-            modelSelect.value = savedModel;
+            if (config.custom) {
+                modelSelect.value = localStorage.getItem(config.modelStorageKey) || '';
+            } else {
+                modelSelect.innerHTML = generateModelOptions(provider);
+                modelSelect.value = localStorage.getItem(config.modelStorageKey) || config.defaultModel;
+            }
+        }
+        if (config.custom) {
+            const baseUrlInput = document.getElementById(`settings-baseurl-${provider}`);
+            if (baseUrlInput) baseUrlInput.value = localStorage.getItem(config.baseUrlStorageKey) || '';
         }
     });
 
-    // Load saved theme preference
+    // Load saved theme preference (card style)
     const savedTheme = localStorage.getItem('themePreference') || 'auto';
-    document.querySelectorAll('#theme-selector button').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.theme === savedTheme);
+    document.querySelectorAll('#theme-selector .theme-card').forEach(card => {
+        card.classList.toggle('active', card.dataset.theme === savedTheme);
     });
+
+    // Load language and default font size
+    const langSel = document.getElementById('settings-language');
+    if (langSel) langSel.value = localStorage.getItem('appLanguage') || 'en';
+    const fontSizeSel = document.getElementById('settings-font-size');
+    if (fontSizeSel) fontSizeSel.value = String(state.defaults?.text?.headlineSize || 100);
 
     document.getElementById('settings-modal').classList.add('visible');
 }
@@ -5942,14 +6096,24 @@ function updateProviderSection(provider) {
 
 function saveSettings() {
     // Save theme preference
-    const activeThemeBtn = document.querySelector('#theme-selector button.active');
+    const activeThemeBtn = document.querySelector('#theme-selector .theme-card.active');
     const themePreference = activeThemeBtn ? activeThemeBtn.dataset.theme : 'auto';
     localStorage.setItem('themePreference', themePreference);
     applyTheme(themePreference);
 
     // Save selected provider
-    const selectedProvider = document.querySelector('input[name="ai-provider"]:checked').value;
+    const selectedProvider = document.getElementById('ai-provider-select').value;
     localStorage.setItem('aiProvider', selectedProvider);
+
+    // Save language + default headline font size
+    const langSel = document.getElementById('settings-language');
+    if (langSel) localStorage.setItem('appLanguage', langSel.value);
+    const fontSizeSel = document.getElementById('settings-font-size');
+    if (fontSizeSel && state.defaults?.text) {
+        const size = parseInt(fontSizeSel.value, 10) || 100;
+        state.defaults.text.headlineSize = size;
+        saveState();
+    }
 
     // Save all API keys and models
     let allValid = true;
@@ -6316,6 +6480,12 @@ let draggedScreenshotIndex = null;
 
 function updateScreenshotList() {
     screenshotList.innerHTML = '';
+    // Group-aware list title, e.g. "Screenshots · iPad 12.9""
+    const titleEl = document.getElementById('screenshots-title');
+    if (titleEl) {
+        const devName = document.getElementById('output-size-name')?.textContent || '';
+        titleEl.textContent = devName ? 'Screenshots · ' + devName : 'Screenshots';
+    }
     const isEmpty = state.screenshots.length === 0;
     noScreenshot.style.display = isEmpty ? 'block' : 'none';
 
@@ -8228,6 +8398,124 @@ function hexToRgba(hex, alpha) {
     const g = parseInt(hex.slice(3, 5), 16);
     const b = parseInt(hex.slice(5, 7), 16);
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+// ===== Settings categories ========================================
+function activateSettingsCategory(cat) {
+    document.querySelectorAll('#settings-nav .settings-nav-item').forEach(b =>
+        b.classList.toggle('active', b.dataset.cat === cat));
+    document.querySelectorAll('.settings-panel').forEach(p =>
+        p.style.display = p.id === 'settings-panel-' + cat ? 'block' : 'none');
+}
+
+// ===== Device groups ==============================================
+// A project holds one screenshot set per output device type. Switching
+// the output device switches the set; state.screenshots always refs the
+// active set so the rest of the code keeps working unchanged.
+function switchDeviceGroup(device) {
+    if (!device || device === state.outputDevice) return;
+    saveState();
+    state.outputDevice = device;
+    if (!state.deviceGroups[device]) {
+        state.deviceGroups[device] = { screenshots: [] };
+    }
+    state.screenshots = state.deviceGroups[device].screenshots;
+    state.selectedIndex = 0;
+    rebuildScreenshotImages();
+    syncUIWithState();
+    updateScreenshotList();
+    updateGradientStopsUI();
+    updateCanvas();
+}
+
+// Rebuild in-memory Image objects from data URLs after switching groups
+function rebuildScreenshotImages() {
+    state.screenshots.forEach((s, idx) => {
+        if (s.localizedImages && Object.keys(s.localizedImages).length > 0) {
+            Object.keys(s.localizedImages).forEach(lang => {
+                const d = s.localizedImages[lang];
+                if (d?.src) {
+                    const img = new Image();
+                    img.onload = () => { if (lang === state.currentLanguage) updateCanvas(); };
+                    img.src = d.src;
+                    d.image = img;
+                }
+            });
+        } else if (s.src) {
+            const img = new Image();
+            img.onload = () => { if (idx === state.selectedIndex) updateCanvas(); };
+            img.src = s.src;
+            s.image = img;
+        } else {
+            s.image = null;
+        }
+        if (s.elements?.length) s.elements = reconstructElementImages(s.elements);
+        if (s.popouts?.length) s.popouts.forEach(p => {
+            if (p.src && (!p.image || p.image.src !== p.src)) {
+                const img = new Image();
+                img.onload = () => updateCanvas();
+                img.src = p.src;
+                p.image = img;
+            }
+        });
+    });
+}
+
+// ===== Per-project export/import ==================================
+// Export writes only the current project in a shotsuno-project format
+// envelope; import creates a new project from it and opens it.
+async function exportCurrentProject() {
+    const record = await new Promise((resolve) => {
+        const tx = db.transaction([PROJECTS_STORE], 'readonly');
+        const req = tx.objectStore(PROJECTS_STORE).get(currentProjectId);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+    });
+    if (!record) {
+        await showAppAlert('Nothing to export yet — save the project first.', 'info');
+        return null;
+    }
+    const meta = projects.find(p => p.id === currentProjectId);
+    const projectName = meta?.name || 'Project';
+    const payload = {
+        format: 'shotsuno-project',
+        exportedAt: new Date().toISOString(),
+        projectName: projectName,
+        project: record
+    };
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const safeName = projectName.replace(/[\\/:*?"<>|]/g, '-');
+    await saveBlob(blob, safeName + '.json');
+    return payload;
+}
+
+async function importProjectBackup(text) {
+    const parsed = JSON.parse(text);
+    if (parsed.format !== 'shotsuno-project' || !parsed.project) {
+        throw new Error('This file is not a project exported from ShotsUno.');
+    }
+    const record = parsed.project;
+    const newId = 'project_' + Date.now();
+    let name = parsed.projectName || record.name || 'Imported Project';
+    if (projects.some(p => p.name === name)) {
+        name = name + ' (Imported)';
+    }
+    record.id = newId;
+    record.name = name;
+
+    const tx = db.transaction([PROJECTS_STORE], 'readwrite');
+    tx.objectStore(PROJECTS_STORE).put(record);
+    await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+    });
+
+    projects.push({ id: newId, name: name, screenshotCount: record.screenshots?.length || 0 });
+    saveProjectsMeta();
+    await switchProject(newId);
+    updateProjectSelector();
+    return name;
 }
 
 // Save a blob to disk. In the desktop app (Tauri) this opens the native save

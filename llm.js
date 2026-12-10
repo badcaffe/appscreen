@@ -39,6 +39,78 @@ const llmProviders = {
             { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro ($$$)' }
         ],
         defaultModel: 'gemini-2.5-flash'
+    },
+    deepseek: {
+        name: 'DeepSeek',
+        keyPrefix: 'sk-',
+        storageKey: 'deepseekApiKey',
+        modelStorageKey: 'deepseekModel',
+        baseUrl: 'https://api.deepseek.com',
+        keyUrl: 'https://platform.deepseek.com/api_keys',
+        models: [
+            { id: 'deepseek-chat', name: 'DeepSeek Chat ($)' },
+            { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner ($$)' }
+        ],
+        defaultModel: 'deepseek-chat'
+    },
+    zai: {
+        name: 'Z.ai (GLM)',
+        storageKey: 'zaiApiKey',
+        modelStorageKey: 'zaiModel',
+        baseUrl: 'https://api.z.ai/api/paas/v4',
+        keyUrl: 'https://z.ai/manage-apikey/apikey-list',
+        models: [
+            { id: 'glm-4.6', name: 'GLM-4.6 ($$)' },
+            { id: 'glm-4.5', name: 'GLM-4.5 ($$)' },
+            { id: 'glm-4.5-air', name: 'GLM-4.5-Air ($)' }
+        ],
+        defaultModel: 'glm-4.6'
+    },
+    bigmodel: {
+        name: 'BigModel.cn (GLM)',
+        storageKey: 'bigmodelApiKey',
+        modelStorageKey: 'bigmodelModel',
+        baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+        keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
+        models: [
+            { id: 'glm-4.6', name: 'GLM-4.6 ($$)' },
+            { id: 'glm-4.5', name: 'GLM-4.5 ($$)' },
+            { id: 'glm-4.5-flash', name: 'GLM-4.5-Flash (Free)' },
+            { id: 'glm-4.5-air', name: 'GLM-4.5-Air ($)' }
+        ],
+        defaultModel: 'glm-4.5-flash'
+    },
+    qwen: {
+        name: 'Qwen (DashScope)',
+        storageKey: 'qwenApiKey',
+        modelStorageKey: 'qwenModel',
+        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        keyUrl: 'https://bailian.console.aliyun.com/?apiKey=1',
+        models: [
+            { id: 'qwen-max', name: 'Qwen Max ($$$)' },
+            { id: 'qwen-plus', name: 'Qwen Plus ($$)' },
+            { id: 'qwen-turbo', name: 'Qwen Turbo ($)' }
+        ],
+        defaultModel: 'qwen-plus'
+    },
+    minimax: {
+        name: 'MiniMax',
+        storageKey: 'minimaxApiKey',
+        modelStorageKey: 'minimaxModel',
+        baseUrl: 'https://api.minimax.chat/v1',
+        keyUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key',
+        models: [
+            { id: 'MiniMax-M2', name: 'MiniMax M2 ($$)' },
+            { id: 'MiniMax-Text-01', name: 'MiniMax Text-01 ($$)' }
+        ],
+        defaultModel: 'MiniMax-M2'
+    },
+    custom: {
+        name: 'Custom (OpenAI-compatible)',
+        storageKey: 'customApiKey',
+        modelStorageKey: 'customModel',
+        baseUrlStorageKey: 'customBaseUrl',
+        custom: true
     }
 };
 
@@ -81,6 +153,7 @@ function getApiKey(provider) {
 function validateApiKeyFormat(provider, key) {
     const config = llmProviders[provider];
     if (!config) return false;
+    if (config.custom) return true;
     return key.startsWith(config.keyPrefix);
 }
 

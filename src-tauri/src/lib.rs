@@ -1,8 +1,43 @@
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{Emitter, Manager};
 
+// Read the macOS system accent color (System Settings -> Appearance).
+// AppleAccentColor: 0 red, 1 orange, 2 yellow, 3 green, 4 blue,
+// 5 purple, 6 pink, -1 graphite; unset = blue.
+#[tauri::command]
+fn get_system_accent_color() -> Result<std::collections::HashMap<&'static str, String>, String> {
+    let read_default = |key: &str| -> Option<String> {
+        std::process::Command::new("defaults")
+            .args(["read", "-g", key])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+
+    let accent_key = read_default("AppleAccentColor").unwrap_or_else(|| "unset".into());
+    let dark = read_default("AppleInterfaceStyle").as_deref() == Some("Dark");
+
+    let (light, dark_color) = match accent_key.as_str() {
+        "-1" => ("#7C7C80", "#98989D"),
+        "0" => ("#FF3B30", "#FF453A"),
+        "1" => ("#FF9500", "#FF9F0A"),
+        "2" => ("#FFCC00", "#FFD60A"),
+        "3" => ("#34C759", "#30D158"),
+        "5" => ("#AF52DE", "#BF5AF2"),
+        "6" => ("#FF2D55", "#FF375F"),
+        _ => ("#007AFF", "#0A84FF"), // unset and "4" are both blue
+    };
+
+    let mut map = std::collections::HashMap::new();
+    map.insert("light", light.to_string());
+    map.insert("dark", dark_color.to_string());
+    Ok(map)
+}
+
 pub fn run() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![get_system_accent_color])
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
