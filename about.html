@@ -23,6 +23,24 @@
                 --bg-list: rgba(255, 255, 255, 0.04);
             }
         }
+        html[data-theme="dark"] {
+            --text-primary: #ffffff;
+            --text-secondary: #a1a1a6;
+            --text-tertiary: #6e6e73;
+            --separator: rgba(255, 255, 255, 0.1);
+            --accent: #0a84ff;
+            --bg-list: rgba(255, 255, 255, 0.04);
+        }
+        html[data-theme="light"] {
+            --text-primary: #1d1d1f;
+            --text-secondary: #6e6e73;
+            --text-tertiary: #a1a1a6;
+            --separator: rgba(0, 0, 0, 0.08);
+            --accent: #007aff;
+            --bg-list: rgba(0, 0, 0, 0.03);
+        }
+        html[data-theme="dark"] body { background: #1e1e20; }
+        html[data-theme="light"] body { background: #f6f6f8; }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         html, body { height: 100%; }
         body {
@@ -168,6 +186,17 @@
     </div>
 
     <script>
+        (function () {
+            const stored = localStorage.getItem('effectiveTheme');
+            const pref = localStorage.getItem('themePreference') || 'auto';
+            let theme = stored || pref;
+            if (theme !== 'light' && theme !== 'dark') {
+                theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            document.documentElement.dataset.theme = theme;
+            document.documentElement.style.colorScheme = theme;
+        })();
+
         function closeWindow() {
             try {
                 if (window.__TAURI__) { window.__TAURI__.window.getCurrentWindow().close(); return; }

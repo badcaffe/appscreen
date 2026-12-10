@@ -18,6 +18,18 @@
                 --bg-control: rgba(255,255,255,0.09);
                 --text-primary: #fff; --text-secondary: #a1a1a6; }
         }
+        html[data-theme="dark"] { --accent: #0a84ff; --accent-hover: #409cff;
+            --separator: rgba(255,255,255,0.12);
+            --bg-panel: rgba(255,255,255,0.06);
+            --bg-control: rgba(255,255,255,0.09);
+            --text-primary: #fff; --text-secondary: #a1a1a6; }
+        html[data-theme="light"] { --accent: #007aff; --accent-hover: #0071e3;
+            --separator: rgba(0,0,0,0.1);
+            --bg-panel: rgba(0,0,0,0.045);
+            --bg-control: rgba(0,0,0,0.06);
+            --text-primary: #1d1d1f; --text-secondary: #6e6e73; }
+        html[data-theme="dark"] body { background: #1e1e20; }
+        html[data-theme="light"] body { background: #f6f6f8; }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
@@ -141,15 +153,22 @@
     </div>
     <div class="footer">
         <button class="btn btn-cancel" id="cancel-btn">Cancel</button>
-        <button class="btn btn-save" id="save-btn">Apply</button>
+        <button class="btn btn-save" id="save-btn">Apply &amp; Close</button>
     </div>
 
     <script src="llm.js"></script>
     <script>
         (function () {
+            // prefers-color-scheme is unreliable inside child WKWebViews,
+            // so use the computed theme persisted by the main window
+            const stored = localStorage.getItem('effectiveTheme');
             const pref = localStorage.getItem('themePreference') || 'auto';
-            const dark = pref === 'dark' || (pref !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-            document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+            let theme = stored || pref;
+            if (theme !== 'light' && theme !== 'dark') {
+                theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            document.documentElement.dataset.theme = theme;
+            document.documentElement.style.colorScheme = theme;
         })();
 
         const eyeIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -276,15 +295,7 @@
             localStorage.setItem('themePreference',
                 (document.querySelector('#theme-selector .theme-card.active') || { dataset: {} }).dataset.theme || 'auto');
 
-            // Apply semantics: keep the window open and confirm briefly
-            const btn = document.getElementById('save-btn');
-            const original = btn.textContent;
-            btn.textContent = '✓ Applied';
-            btn.disabled = true;
-            setTimeout(() => {
-                btn.textContent = original;
-                btn.disabled = false;
-            }, 1200);
+            closeWindow();
         });
 
         function closeWindow() {

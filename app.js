@@ -5923,6 +5923,11 @@ function applyTheme(preference) {
         delete document.documentElement.dataset.theme;
     }
     updateAccentForTheme();
+    // Persist the *computed* theme: child windows (Settings/About) cannot
+    // rely on prefers-color-scheme inside their WKWebView, so they read this
+    const effective = document.documentElement.dataset.theme ||
+        (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    localStorage.setItem('effectiveTheme', effective);
 }
 
 function initTheme() {
