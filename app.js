@@ -2127,13 +2127,6 @@ async function init() {
         await loadProjectsMeta();
         await loadState();
         migrateLegacyDefaultGradients();
-        // Global default headline size set from the Settings window
-        {
-            const globalSize = parseInt(localStorage.getItem('defaultHeadlineSize'), 10);
-            if (globalSize && state.defaults?.text) {
-                state.defaults.text.headlineSize = globalSize;
-            }
-        }
         syncUIWithState();
         updateCanvas();
         // Watched folder changes only refresh the library list; the left
@@ -4684,11 +4677,7 @@ function setupEventListeners() {
     function syncWindowPrefs() {
         const theme = localStorage.getItem('themePreference');
         if (theme) applyTheme(theme);
-        const size = parseInt(localStorage.getItem('defaultHeadlineSize'), 10);
-        if (size && state.defaults?.text && state.defaults.text.headlineSize !== size) {
-            state.defaults.text.headlineSize = size;
-            updateCanvas();
-        }
+        applyStoredUiFontScale();
     }
     window.addEventListener('blur', () => {
         clearTimeout(_stateSaveTimer);
@@ -6757,6 +6746,20 @@ function applyTheme(preference) {
         (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     localStorage.setItem('effectiveTheme', effective);
 }
+
+// ===== App-wide UI font scale =====================================
+const UI_FONT_SCALES = { small: 1, medium: 1.1, large: 1.25 };
+
+function applyUiFontScale(level) {
+    const scale = UI_FONT_SCALES[level] || 1;
+    document.documentElement.style.zoom = scale;
+}
+
+function applyStoredUiFontScale() {
+    applyUiFontScale(localStorage.getItem('uiFontScale') || 'small');
+}
+
+applyStoredUiFontScale();
 
 function initTheme() {
     const saved = localStorage.getItem('themePreference') || 'auto';

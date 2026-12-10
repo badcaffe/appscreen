@@ -69,6 +69,30 @@
         .theme-card.active { background: var(--bg-control); border-color: var(--separator); color: var(--text-primary); }
         .theme-card svg { width: 20px; height: 20px; }
         .unit { font-size: 12px; color: var(--text-secondary); }
+
+        .seg {
+            display: flex;
+            background: var(--bg-control);
+            border-radius: 7px;
+            padding: 2px;
+            gap: 2px;
+        }
+
+        .seg button {
+            padding: 5px 12px;
+            font-size: 12px;
+            border: none;
+            border-radius: 5px;
+            background: transparent;
+            color: var(--text-secondary);
+            cursor: pointer;
+        }
+
+        .seg button.active {
+            background: var(--bg-panel);
+            color: var(--text-primary);
+            box-shadow: 0 1px 2px rgba(0,0,0,0.15);
+        }
         .api-section { background: var(--bg-panel); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
         .api-section h4 { display: flex; align-items: center; gap: 6px; }
         .input-group { display: flex; gap: 8px; margin: 10px 0; }
@@ -130,14 +154,11 @@
                 <hr class="group-sep">
                 <div class="row">
                     <div><div class="row-title">Font size</div>
-                        <span class="row-desc">Default headline size for new screenshots</span></div>
-                    <div class="row-control">
-                        <select id="settings-font-size" style="min-width: 90px;">
-                            <option value="60">60</option><option value="80">80</option>
-                            <option value="100" selected>100</option><option value="120">120</option>
-                            <option value="150">150</option><option value="200">200</option>
-                        </select>
-                        <span class="unit">px</span>
+                        <span class="row-desc">Text size across the app</span></div>
+                    <div class="seg" id="ui-font-size">
+                        <button data-level="small" class="active">Small</button>
+                        <button data-level="medium">Medium</button>
+                        <button data-level="large">Large</button>
                     </div>
                 </div>
             </div>
@@ -159,6 +180,11 @@
 
     <script src="llm.js"></script>
     <script>
+        const UI_FONT_SCALES = { small: 1, medium: 1.1, large: 1.25 };
+        function applyUiFontScale(level) {
+            document.documentElement.style.zoom = UI_FONT_SCALES[level] || 1;
+        }
+
         (function () {
             // prefers-color-scheme is unreliable inside child WKWebViews,
             // so use the computed theme persisted by the main window
@@ -246,7 +272,10 @@
             });
 
             document.getElementById('settings-language').value = localStorage.getItem('appLanguage') || 'en';
-            document.getElementById('settings-font-size').value = localStorage.getItem('defaultHeadlineSize') || '100';
+            const uiLevel = localStorage.getItem('uiFontScale') || 'small';
+            document.querySelectorAll('#ui-font-size button').forEach(b =>
+                b.classList.toggle('active', b.dataset.level === uiLevel));
+            applyUiFontScale(uiLevel);
             const savedTheme = localStorage.getItem('themePreference') || 'auto';
             document.querySelectorAll('#theme-selector .theme-card').forEach(c =>
                 c.classList.toggle('active', c.dataset.theme === savedTheme));
@@ -307,7 +336,8 @@
             if (customBase) localStorage.setItem('customBaseUrl', customBase.value.trim());
 
             localStorage.setItem('appLanguage', document.getElementById('settings-language').value);
-            localStorage.setItem('defaultHeadlineSize', document.getElementById('settings-font-size').value);
+            localStorage.setItem('uiFontScale',
+                document.querySelector('#ui-font-size button.active')?.dataset.level || 'small');
             localStorage.setItem('themePreference',
                 (document.querySelector('#theme-selector .theme-card.active') || { dataset: {} }).dataset.theme || 'auto');
 
@@ -387,6 +417,14 @@
             }
         }
         applyRegionPolicy();
+
+        document.querySelectorAll('#ui-font-size button').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('#ui-font-size button').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                applyUiFontScale(btn.dataset.level);
+            });
+        });
         // Re-check whenever this window regains focus (storefront may change)
         window.addEventListener('focus', () => applyRegionPolicy());
     </script>
