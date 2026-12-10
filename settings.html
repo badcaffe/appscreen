@@ -275,12 +275,27 @@
                 const keyInput = document.getElementById('settings-api-key-' + provider);
                 if (!keyInput) return;
                 const key = keyInput.value.trim();
+                const statusEl = document.getElementById('settings-key-status-' + provider);
                 if (key) {
-                    if (config.custom || key.startsWith(config.keyPrefix)) {
+                    // Providers without a known prefix (Z.ai/BigModel/Qwen/
+                    // MiniMax/custom) accept any key; only validate when a
+                    // prefix is defined
+                    if (config.custom || !config.keyPrefix || key.startsWith(config.keyPrefix)) {
                         localStorage.setItem(config.storageKey, key);
+                        if (statusEl) {
+                            statusEl.textContent = '✓ API key saved';
+                            statusEl.className = 'status success';
+                        }
+                    } else if (statusEl) {
+                        statusEl.textContent = 'Key should start with ' + config.keyPrefix;
+                        statusEl.className = 'status error';
                     }
                 } else {
                     localStorage.removeItem(config.storageKey);
+                    if (statusEl) {
+                        statusEl.textContent = '';
+                        statusEl.className = 'status';
+                    }
                 }
                 const modelField = document.getElementById('settings-model-' + provider);
                 if (modelField && modelField.value.trim()) {
