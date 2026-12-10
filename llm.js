@@ -47,6 +47,7 @@ const llmProviders = {
         modelStorageKey: 'deepseekModel',
         baseUrl: 'https://api.deepseek.com',
         keyUrl: 'https://platform.deepseek.com/api_keys',
+        vision: false, // text-only API: unusable for image analysis
         models: [
             { id: 'deepseek-chat', name: 'DeepSeek Chat ($)' },
             { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner ($$)' }
@@ -59,6 +60,7 @@ const llmProviders = {
         modelStorageKey: 'zaiModel',
         baseUrl: 'https://api.z.ai/api/paas/v4',
         keyUrl: 'https://z.ai/manage-apikey/apikey-list',
+        visionModel: 'glm-4.5v',
         models: [
             { id: 'glm-4.6', name: 'GLM-4.6 ($$)' },
             { id: 'glm-4.5', name: 'GLM-4.5 ($$)' },
@@ -72,6 +74,7 @@ const llmProviders = {
         modelStorageKey: 'bigmodelModel',
         baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
         keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
+        visionModel: 'glm-4.5v',
         models: [
             { id: 'glm-4.6', name: 'GLM-4.6 ($$)' },
             { id: 'glm-4.5', name: 'GLM-4.5 ($$)' },
@@ -86,6 +89,7 @@ const llmProviders = {
         modelStorageKey: 'qwenModel',
         baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
         keyUrl: 'https://bailian.console.aliyun.com/?apiKey=1',
+        visionModel: 'qwen-vl-max',
         models: [
             { id: 'qwen-max', name: 'Qwen Max ($$$)' },
             { id: 'qwen-plus', name: 'Qwen Plus ($$)' },
