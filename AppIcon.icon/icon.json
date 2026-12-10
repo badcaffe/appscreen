@@ -7,15 +7,8 @@
       "hidden" : false,
       "layers" : [
         {
-          "image-name" : "appscreen 2.png",
-          "name" : "appscreen 2",
-          "position" : {
-            "scale" : 0.8,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
+          "image-name" : "appscreen 4.png",
+          "name" : "appscreen 4"
         }
       ],
       "shadow" : {

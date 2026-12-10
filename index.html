@@ -96,62 +96,24 @@
         <!-- Left Sidebar - Screenshots -->
         <div class="sidebar">
             <div class="sidebar-content">
-                <div class="project-controls">
-                    <div class="project-dropdown" id="project-dropdown">
-                        <button class="project-trigger" id="project-trigger">
-                            <div class="project-trigger-info">
-                                <span class="project-trigger-name" id="project-trigger-name">Default Project</span>
-                            </div>
-                            <svg class="dropdown-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <polyline points="6 9 12 15 18 9"/>
-                            </svg>
-                        </button>
-                        <div class="project-menu" id="project-menu">
-                            <!-- Projects will be added here dynamically -->
-                        </div>
-                    </div>
-                    <div class="project-buttons">
-                        <button class="project-btn" id="new-project-btn" title="New Project">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M12 5v14M5 12h14"/>
-                            </svg>
-                        </button>
-                        <button class="project-btn" id="rename-project-btn" title="Rename Project">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M17 3a2.828 2.828 0 114 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>
-                            </svg>
-                        </button>
-                        <button class="project-btn danger" id="delete-project-btn" title="Delete Project">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <polyline points="3,6 5,6 21,6"/>
-                                <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/>
-                            </svg>
-                        </button>
-                        <button class="project-btn" id="export-project-btn" title="Export Project Backup">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
-                                <polyline points="7 10 12 15 17 10"/>
-                                <line x1="12" y1="15" x2="12" y2="3"/>
-                            </svg>
-                        </button>
-                        <button class="project-btn" id="import-project-btn" title="Import Project Backup">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
-                                <polyline points="17 8 12 3 7 8"/>
-                                <line x1="12" y1="3" x2="12" y2="15"/>
-                            </svg>
-                        </button>
-                        <input type="file" id="import-project-input" accept=".json" hidden>
-                    </div>
+                <div class="project-toolbar">
+                    <button class="project-btn project-new-btn" id="new-project-btn" title="New Project">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 5v14M5 12h14"/>
+                        </svg>
+                    </button>
                 </div>
 
-                <div class="divider"></div>
+                <div class="project-accordion" id="project-accordion">
+                    <!-- Project rows rendered by JS -->
+                </div>
 
-                <h2 id="screenshots-title">Screenshots</h2>
-
-                <input type="file" id="file-input" multiple accept="image/*" hidden>
-                <div class="screenshot-list" id="screenshot-list">
-                    <!-- Screenshots will be added here dynamically -->
+                <div id="screenshot-section">
+                    <h2 id="screenshots-title">Screenshots</h2>
+                    <input type="file" id="file-input" multiple accept="image/*" hidden>
+                    <div class="screenshot-list" id="screenshot-list">
+                        <!-- Screenshots will be added here dynamically -->
+                    </div>
                 </div>
             </div>
 

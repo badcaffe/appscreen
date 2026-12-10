@@ -1631,42 +1631,80 @@ function saveProjectsMeta() {
 
 // Update project selector dropdown
 function updateProjectSelector() {
-    const menu = document.getElementById('project-menu');
-    menu.innerHTML = '';
+    const container = document.getElementById('project-accordion');
+    if (!container) return;
+    const section = document.getElementById('screenshot-section');
+    container.innerHTML = '';
 
-    // Find current project
-    const currentProject = projects.find(p => p.id === currentProjectId) || projects[0];
-
-    // Update trigger display - always use actual state for current project
-    document.getElementById('project-trigger-name').textContent = currentProject.name;
-    const count = state.screenshots.length;
-    const metaEl = document.getElementById('project-trigger-meta');
-    if (metaEl) metaEl.textContent = `${count} screenshot${count !== 1 ? 's' : ''}`;
-
-    // Build menu options
     projects.forEach(project => {
-        const option = document.createElement('div');
-        option.className = 'project-option' + (project.id === currentProjectId ? ' selected' : '');
-        option.dataset.projectId = project.id;
+        const isExpanded = project.id === currentProjectId;
+        const row = document.createElement('div');
+        row.className = 'project-row' + (isExpanded ? ' expanded' : '');
+        row.dataset.projectId = project.id;
 
-        const screenshotCount = project.id === currentProjectId ? state.screenshots.length : (project.screenshotCount || 0);
+        const name = document.createElement('span');
+        name.className = 'project-row-name';
+        name.textContent = project.name;
+        row.appendChild(name);
 
-        option.innerHTML = `
-            <span class="project-option-name">${project.name}</span>
-            <span class="project-option-meta">${screenshotCount} screenshot${screenshotCount !== 1 ? 's' : ''}</span>
-        `;
+        // "..." actions menu
+        const wrap = document.createElement('div');
+        wrap.className = 'project-row-menu-wrap';
+        wrap.innerHTML = `
+            <button class="project-row-menu-btn" title="Project actions">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                    <circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>
+                </svg>
+            </button>
+            <div class="project-row-menu">
+                <button class="project-row-menu-item" data-action="rename">Rename…</button>
+                <button class="project-row-menu-item danger" data-action="delete">Delete</button>
+            </div>`;
+        row.appendChild(wrap);
 
-        option.addEventListener('click', (e) => {
+        const menuBtn = wrap.querySelector('.project-row-menu-btn');
+        const menu = wrap.querySelector('.project-row-menu');
+        menuBtn.addEventListener('click', (e) => {
             e.stopPropagation();
-            if (project.id !== currentProjectId) {
-                switchProject(project.id);
-            }
-            document.getElementById('project-dropdown').classList.remove('open');
+            document.querySelectorAll('.project-row-menu.open').forEach(m => {
+                if (m !== menu) m.classList.remove('open');
+            });
+            menu.classList.toggle('open');
+        });
+        wrap.querySelector('[data-action="rename"]').addEventListener('click', (e) => {
+            e.stopPropagation();
+            menu.classList.remove('open');
+            openRenameProjectModal(project.id);
+        });
+        wrap.querySelector('[data-action="delete"]').addEventListener('click', (e) => {
+            e.stopPropagation();
+            menu.classList.remove('open');
+            openDeleteProjectModal(project.id);
         });
 
-        menu.appendChild(option);
+        // Click on the row expands it (accordion: only one open at a time)
+        if (!isExpanded) {
+            row.addEventListener('click', () => {
+                switchProject(project.id);
+            });
+        } else {
+            name.addEventListener('click', () => {}); // expanded, no toggle
+        }
+
+        container.appendChild(row);
+
+        // Expanded project: the screenshot section follows its row
+        if (isExpanded && section) {
+            container.appendChild(section);
+            section.style.display = 'block';
+        }
     });
 }
+
+// Close project row menus when clicking elsewhere
+document.addEventListener('click', () => {
+    document.querySelectorAll('.project-row-menu.open').forEach(m => m.classList.remove('open'));
+});
 
 // Upgrade gradients that still match the old app default (i.e. never
 // customized by the user) to the new Pantone-toned default, so existing
@@ -2244,9 +2282,9 @@ async function createProject(name) {
     updateProjectSelector();
 }
 
-// Rename current project
-function renameProject(newName) {
-    const project = projects.find(p => p.id === currentProjectId);
+// Rename a project (defaults to the current one)
+function renameProject(newName, projectId = currentProjectId) {
+    const project = projects.find(p => p.id === projectId);
     if (project) {
         project.name = newName;
         saveProjectsMeta();
@@ -2254,15 +2292,41 @@ function renameProject(newName) {
     }
 }
 
+let _pendingProjectActionId = null;
+
+function openRenameProjectModal(projectId = currentProjectId) {
+    const project = projects.find(p => p.id === projectId);
+    _pendingProjectActionId = projectId;
+    document.getElementById('project-modal-title').textContent = 'Rename Project';
+    document.getElementById('project-name-input').value = project ? project.name : '';
+    document.getElementById('project-modal-confirm').textContent = 'Rename';
+    document.getElementById('project-modal').dataset.mode = 'rename';
+    document.getElementById('duplicate-from-group').style.display = 'none';
+    document.getElementById('project-modal').classList.add('visible');
+    document.getElementById('project-name-input').focus();
+}
+
+async function openDeleteProjectModal(projectId = currentProjectId) {
+    if (projects.length <= 1) {
+        await showAppAlert('Cannot delete the only project', 'info');
+        return;
+    }
+    const project = projects.find(p => p.id === projectId);
+    _pendingProjectActionId = projectId;
+    document.getElementById('delete-project-message').textContent =
+        `Are you sure you want to delete "${project ? project.name : 'this project'}"? This cannot be undone.`;
+    document.getElementById('delete-project-modal').classList.add('visible');
+}
+
 // Delete current project
-async function deleteProject() {
+async function deleteProject(projectId = currentProjectId) {
     if (projects.length <= 1) {
         await showAppAlert('Cannot delete the only project', 'info');
         return;
     }
 
     // Remove from projects list
-    const index = projects.findIndex(p => p.id === currentProjectId);
+    const index = projects.findIndex(p => p.id === projectId);
     if (index > -1) {
         projects.splice(index, 1);
     }
@@ -2271,13 +2335,15 @@ async function deleteProject() {
     if (db) {
         const transaction = db.transaction([PROJECTS_STORE], 'readwrite');
         const store = transaction.objectStore(PROJECTS_STORE);
-        store.delete(currentProjectId);
+        store.delete(projectId);
     }
 
-    // Switch to first available project
     saveProjectsMeta();
-    await switchProject(projects[0].id);
-    updateProjectSelector();
+    if (projectId === currentProjectId) {
+        await switchProject(projects[0].id);
+    } else {
+        updateProjectSelector();
+    }
 }
 
 async function duplicateProject(sourceProjectId, customName) {
@@ -3947,24 +4013,6 @@ function setupEventListeners() {
     //     }, 1500);
     // });
 
-    // Project dropdown
-    const projectDropdown = document.getElementById('project-dropdown');
-    const projectTrigger = document.getElementById('project-trigger');
-
-    projectTrigger.addEventListener('click', (e) => {
-        e.stopPropagation();
-        projectDropdown.classList.toggle('open');
-        // Close output size dropdown if open
-        document.getElementById('output-size-dropdown').classList.remove('open');
-    });
-
-    // Close project dropdown when clicking outside
-    document.addEventListener('click', (e) => {
-        if (!projectDropdown.contains(e.target)) {
-            projectDropdown.classList.remove('open');
-        }
-    });
-
     document.getElementById('new-project-btn').addEventListener('click', () => {
         if (window.__TAURI__) {
             window.__TAURI__.core.invoke('open_new_project_window');
@@ -4006,27 +4054,6 @@ function setupEventListeners() {
         }
     });
 
-    document.getElementById('rename-project-btn').addEventListener('click', () => {
-        const project = projects.find(p => p.id === currentProjectId);
-        document.getElementById('project-modal-title').textContent = 'Rename Project';
-        document.getElementById('project-name-input').value = project ? project.name : '';
-        document.getElementById('project-modal-confirm').textContent = 'Rename';
-        document.getElementById('project-modal').dataset.mode = 'rename';
-        document.getElementById('duplicate-from-group').style.display = 'none';
-        document.getElementById('project-modal').classList.add('visible');
-        document.getElementById('project-name-input').focus();
-    });
-
-    document.getElementById('delete-project-btn').addEventListener('click', async () => {
-        if (projects.length <= 1) {
-            await showAppAlert('Cannot delete the only project', 'info');
-            return;
-        }
-        const project = projects.find(p => p.id === currentProjectId);
-        document.getElementById('delete-project-message').textContent =
-            `Are you sure you want to delete "${project ? project.name : 'this project'}"? This cannot be undone.`;
-        document.getElementById('delete-project-modal').classList.add('visible');
-    });
 
     // Project modal buttons
     document.getElementById('project-modal-cancel').addEventListener('click', () => {
@@ -4049,7 +4076,7 @@ function setupEventListeners() {
                 createProject(name);
             }
         } else if (mode === 'rename') {
-            renameProject(name);
+            renameProject(name, _pendingProjectActionId || currentProjectId);
         }
 
         document.getElementById('project-modal').classList.remove('visible');
@@ -4067,40 +4094,11 @@ function setupEventListeners() {
     });
 
     document.getElementById('delete-project-confirm').addEventListener('click', () => {
-        deleteProject();
+        deleteProject(_pendingProjectActionId || currentProjectId);
         document.getElementById('delete-project-modal').classList.remove('visible');
     });
 
     // Export project backup
-    document.getElementById('export-project-btn').addEventListener('click', async () => {
-        if (!db) return;
-        try {
-            await exportCurrentProject();
-        } catch (e) {
-            console.error('Export failed:', e);
-            alert('Export failed: ' + e.message);
-        }
-    });
-
-    // Import project backup
-    const importInput = document.getElementById('import-project-input');
-    document.getElementById('import-project-btn').addEventListener('click', () => {
-        importInput.click();
-    });
-    importInput.addEventListener('change', async (e) => {
-        const file = e.target.files[0];
-        if (!file || !db) return;
-        try {
-            const text = await file.text();
-            const name = await importProjectBackup(text);
-            await showAppAlert('Project "' + name + '" imported and opened.', 'success');
-        } catch (e) {
-            console.error('Import failed:', e);
-            alert('Import failed: ' + e.message);
-        }
-        importInput.value = '';
-    });
-
     // Apply style to all modal buttons
     document.getElementById('apply-style-cancel').addEventListener('click', () => {
         document.getElementById('apply-style-modal').classList.remove('visible');
@@ -4319,7 +4317,8 @@ function setupEventListeners() {
         e.stopPropagation();
         outputDropdown.classList.toggle('open');
         // Close project dropdown if open
-        document.getElementById('project-dropdown').classList.remove('open');
+        const pd = document.getElementById('project-dropdown');
+        if (pd) pd.classList.remove('open');
     });
 
     // Close dropdown when clicking outside
@@ -8574,60 +8573,6 @@ function rebuildScreenshotImages() {
 // ===== Per-project export/import ==================================
 // Export writes only the current project in a shotsuno-project format
 // envelope; import creates a new project from it and opens it.
-async function exportCurrentProject() {
-    const record = await new Promise((resolve) => {
-        const tx = db.transaction([PROJECTS_STORE], 'readonly');
-        const req = tx.objectStore(PROJECTS_STORE).get(currentProjectId);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
-    });
-    if (!record) {
-        await showAppAlert('Nothing to export yet — save the project first.', 'info');
-        return null;
-    }
-    const meta = projects.find(p => p.id === currentProjectId);
-    const projectName = meta?.name || 'Project';
-    const payload = {
-        format: 'shotsuno-project',
-        exportedAt: new Date().toISOString(),
-        projectName: projectName,
-        project: record
-    };
-    const json = JSON.stringify(payload, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const safeName = projectName.replace(/[\\/:*?"<>|]/g, '-');
-    await saveBlob(blob, safeName + '.json');
-    return payload;
-}
-
-async function importProjectBackup(text) {
-    const parsed = JSON.parse(text);
-    if (parsed.format !== 'shotsuno-project' || !parsed.project) {
-        throw new Error('This file is not a project exported from ShotsUno.');
-    }
-    const record = parsed.project;
-    const newId = 'project_' + Date.now();
-    let name = parsed.projectName || record.name || 'Imported Project';
-    if (projects.some(p => p.name === name)) {
-        name = name + ' (Imported)';
-    }
-    record.id = newId;
-    record.name = name;
-
-    const tx = db.transaction([PROJECTS_STORE], 'readwrite');
-    tx.objectStore(PROJECTS_STORE).put(record);
-    await new Promise((resolve, reject) => {
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error);
-    });
-
-    projects.push({ id: newId, name: name, screenshotCount: record.screenshots?.length || 0 });
-    saveProjectsMeta();
-    await switchProject(newId);
-    updateProjectSelector();
-    return name;
-}
-
 // Save a blob to disk. In the desktop app (Tauri) this opens the native save
 // dialog and writes the file directly — the WKWebView used on macOS does not
 // support <a download>. In the browser it falls back to a normal download.
