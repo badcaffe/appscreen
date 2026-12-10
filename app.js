@@ -1610,7 +1610,8 @@ function updateProjectSelector() {
     // Update trigger display - always use actual state for current project
     document.getElementById('project-trigger-name').textContent = currentProject.name;
     const count = state.screenshots.length;
-    document.getElementById('project-trigger-meta').textContent = `${count} screenshot${count !== 1 ? 's' : ''}`;
+    const metaEl = document.getElementById('project-trigger-meta');
+    if (metaEl) metaEl.textContent = `${count} screenshot${count !== 1 ? 's' : ''}`;
 
     // Build menu options
     projects.forEach(project => {
