@@ -4751,11 +4751,13 @@ function setupEventListeners() {
         if (wrapper) {
             const hasFile = (e) => Array.from(e.dataTransfer?.types || []).includes('application/x-shotsuno-file');
             const setDropHighlight = (on) => {
-                wrapper.classList.toggle('library-drop-active', on);
+                const empty = state.screenshots.length === 0;
+                wrapper.classList.toggle('library-drop-active', on && !empty);
+                document.getElementById('device-placeholder')
+                    ?.classList.toggle('drop-active', on && empty);
             };
             wrapper.addEventListener('dragover', (e) => {
                 if (!window.__libraryDragPath && !hasFile(e)) return;
-                if (state.screenshots.length === 0) return;
                 e.preventDefault();
                 e.stopPropagation();
                 e.dataTransfer.dropEffect = 'copy';
@@ -4782,9 +4784,17 @@ function setupEventListeners() {
                         reader.readAsDataURL(new Blob([view]));
                     });
                     const name = path.split(/[\\/]/).pop();
-                    await replaceCurrentScreenshotWith(dataUrl, name);
+                    if (state.screenshots.length === 0) {
+                        const img = await loadImageFromDataUrl(dataUrl);
+                        createNewScreenshot(img, dataUrl, name, state.currentLanguage, 'iPhone');
+                        state.selectedIndex = 0;
+                        updateScreenshotList();
+                        updateCanvas();
+                    } else {
+                        await replaceCurrentScreenshotWith(dataUrl, name);
+                    }
                 } catch (err) {
-                    console.warn('Library replace failed:', err);
+                    console.warn('Library drop failed:', err);
                 }
             });
         }
@@ -7794,6 +7804,8 @@ function updateCanvas() {
     // Elements above text
     drawElements(ctx, dims, 'above-text');
 
+    updateDevicePlaceholder();
+
     // Update side previews once per frame
     if (!updateCanvas._previewScheduled) {
         updateCanvas._previewScheduled = true;
@@ -7802,6 +7814,35 @@ function updateCanvas() {
             updateSidePreviews();
         });
     }
+}
+
+// Dashed placeholder showing where the screenshot would sit when the
+// current group has none: same scale/position math as drawScreenshot.
+function updateDevicePlaceholder() {
+    const el = document.getElementById('device-placeholder');
+    const host = document.getElementById('no-screenshot');
+    if (!el || !host) return;
+    if (state.screenshots.length > 0) {
+        host.style.display = 'none';
+        return;
+    }
+    host.style.display = 'block';
+
+    const previewW = parseFloat(canvas.style.width) || 0;
+    const previewH = parseFloat(canvas.style.height) || 0;
+    if (!previewW || !previewH) return;
+
+    const ss = state.defaults?.screenshot || { scale: 70, x: 0, y: 0 };
+    const scale = (ss.scale || 70) / 100;
+    const w = previewW * scale;
+    const h = previewH * scale;
+    const left = (previewW - w) / 2 + ((ss.x || 0) / 100) * ((previewW + w) / 2);
+    const top = (previewH - h) / 2 + ((ss.y || 0) / 100) * ((previewH + h) / 2);
+
+    el.style.left = left + 'px';
+    el.style.top = top + 'px';
+    el.style.width = w + 'px';
+    el.style.height = h + 'px';
 }
 
 function updateSidePreviews() {

@@ -5171,3 +5171,43 @@ body.lang-menu-open .resize-handle.active {
 }
 
 
+
+/* --- Empty device placeholder (dashed drop target) ---------------- */
+.no-screenshot {
+    top: 0;
+    left: 0;
+    transform: none;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.device-placeholder {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 2px dashed var(--separator);
+    border-radius: 10px;
+    color: var(--text-secondary);
+    text-align: center;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.device-placeholder svg {
+    width: 34px;
+    height: 34px;
+    opacity: 0.45;
+}
+
+.device-placeholder p {
+    font-size: 12px;
+    opacity: 0.8;
+}
+
+.device-placeholder.drop-active {
+    border-color: var(--accent);
+    background: var(--accent-subtle);
+}
