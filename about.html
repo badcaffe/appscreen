@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>About ShotsUno</title>
+    <style>
+        :root { color-scheme: light dark; }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+            color: #1d1d1f;
+            min-height: 100vh;
+            display: flex; align-items: center; justify-content: center;
+            padding: 26px; user-select: none; cursor: default;
+        }
+        @media (prefers-color-scheme: dark) {
+            body { background: #1e1e20; color: #fff; }
+            .desc, .license, .version { color: #a1a1a6; }
+            .card { border-color: rgba(255,255,255,0.12); }
+        }
+        .card {
+            width: 100%; border: 1px solid rgba(0,0,0,0.1);
+            border-radius: 14px; padding: 26px 22px; text-align: center;
+        }
+        .icon { width: 60px; height: 60px; margin: 0 auto 14px; border-radius: 14px;
+                background: url("img/icon.png") center/contain no-repeat; }
+        h1 { font-size: 19px; font-weight: 700; margin-bottom: 10px; }
+        .desc { font-size: 13px; line-height: 1.55; color: #6e6e73; margin-bottom: 14px; }
+        .author { font-size: 13px; margin-bottom: 12px; }
+        .author a { color: #007aff; text-decoration: none; }
+        .author a:hover { text-decoration: underline; }
+        .license { font-size: 12px; color: #6e6e73; margin-bottom: 16px; }
+        .links { font-size: 13px; margin-bottom: 20px; }
+        .links a { color: #007aff; text-decoration: none; margin: 0 3px; }
+        .links a:hover { text-decoration: underline; }
+        .sep { color: #a1a1a6; margin: 0 3px; }
+        .close-btn {
+            width: 100%; padding: 9px 16px; background: #007aff; color: #fff;
+            border: none; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer;
+        }
+        .close-btn:hover { background: #0071e3; }
+        .version { font-size: 11px; color: #a1a1a6; margin-top: 10px; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <div class="icon"></div>
+        <h1>ShotsUno</h1>
+        <p class="desc">A free vibe coded tool for creating beautiful App Store screenshots with customizable backgrounds, text overlays, and device frames.</p>
+        <p class="author">Created by <a href="https://yuzuhub.com/en" target="_blank">Stefan from yuzuhub.com</a></p>
+        <p class="license">This project is free and open source under the MIT License.</p>
+        <div class="links">
+            <a href="https://yuzu-hub.github.io/appscreen/" target="_blank">Live Version</a><span class="sep">·</span><a href="https://github.com/YUZU-Hub/appscreen" target="_blank">GitHub Repo</a>
+        </div>
+        <button class="close-btn" onclick="closeWindow()">Close</button>
+    <script>
+        function closeWindow() {
+            try {
+                if (window.__TAURI__) { window.__TAURI__.window.getCurrentWindow().close(); return; }
+            } catch (e) {}
+            window.close();
+        }
+    </script>
+        <p class="version">ShotsUno 1.0.0</p>
+    </div>
+</body>
+</html>

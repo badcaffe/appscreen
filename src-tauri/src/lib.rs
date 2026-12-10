@@ -44,6 +44,23 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle();
 
+            // Purge the WebKit *HTTP cache* on every launch. WKWebView keeps
+            // stale responses for the tauri:// scheme, which serves an old
+            // index.html after an update (symptom: blank window). We only
+            // delete the Caches subdirectory — IndexedDB/localStorage live
+            // under ~/Library/WebKit and are never touched.
+            #[cfg(target_os = "macos")]
+            {
+                let bundle_id = app.config().identifier.clone();
+                if let Some(home) = std::env::var_os("HOME") {
+                    let cache_dir = std::path::PathBuf::from(home)
+                        .join("Library")
+                        .join("Caches")
+                        .join(bundle_id);
+                    let _ = std::fs::remove_dir_all(&cache_dir);
+                }
+            }
+
             // Build macOS app menu with standard items
             #[cfg(target_os = "macos")]
             let settings_item = MenuItemBuilder::with_id("settings", "Settings...")
@@ -159,6 +176,45 @@ pub fn run() {
             app.on_menu_event(move |app_handle, event| {
                 let id = event.id().0.as_str();
                 match id {
+                    // Settings & About open dedicated independent windows
+                    "settings" => {
+                        if let Some(w) = app_handle.get_webview_window("settings") {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        } else {
+                            let _ = tauri::WebviewWindowBuilder::new(
+                                app_handle,
+                                "settings",
+                                tauri::WebviewUrl::App("settings.html".into()),
+                            )
+                            .title("Settings")
+                            .inner_size(720.0, 640.0)
+                            .resizable(false)
+                            .minimizable(false)
+                            .maximizable(false)
+                            .center()
+                            .build();
+                        }
+                    }
+                    "about" => {
+                        if let Some(w) = app_handle.get_webview_window("about") {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        } else {
+                            let _ = tauri::WebviewWindowBuilder::new(
+                                app_handle,
+                                "about",
+                                tauri::WebviewUrl::App("about.html".into()),
+                            )
+                            .title("About ShotsUno")
+                            .inner_size(420.0, 540.0)
+                            .resizable(false)
+                            .minimizable(false)
+                            .maximizable(false)
+                            .center()
+                            .build();
+                        }
+                    }
                     // Help links open directly in system browser
                     "documentation" => {
                         let _ = tauri_plugin_opener::open_url(

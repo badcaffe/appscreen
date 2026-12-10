@@ -2,7 +2,11 @@
   "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-utils/schema/capability.json",
   "identifier": "default",
   "description": "Default capabilities for ShotsUno",
-  "windows": ["main"],
+  "windows": [
+    "main",
+    "settings",
+    "about"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
@@ -12,14 +16,21 @@
     {
       "identifier": "fs:allow-read-file",
       "allow": [
-        { "path": "**/*" }
+        {
+          "path": "**/*"
+        }
       ]
     },
     {
       "identifier": "fs:allow-write-file",
       "allow": [
-        { "path": "**/*" }
+        {
+          "path": "**/*"
+        }
       ]
-    }
+    },
+    "core:window:allow-close",
+    "core:window:allow-show",
+    "core:window:allow-set-focus"
   ]
 }

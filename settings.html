@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Settings</title>
+    <style>
+        :root { color-scheme: light dark;
+            --accent: #007aff; --accent-hover: #0071e3;
+            --separator: rgba(0,0,0,0.1);
+            --bg-panel: rgba(0,0,0,0.045);
+            --bg-control: rgba(0,0,0,0.06);
+            --text-primary: #1d1d1f; --text-secondary: #6e6e73;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root { --accent: #0a84ff; --accent-hover: #409cff;
+                --separator: rgba(255,255,255,0.12);
+                --bg-panel: rgba(255,255,255,0.06);
+                --bg-control: rgba(255,255,255,0.09);
+                --text-primary: #fff; --text-secondary: #a1a1a6; }
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+            color: var(--text-primary); height: 100vh; display: flex; flex-direction: column;
+            overflow: hidden; user-select: none; cursor: default;
+        }
+        .layout { display: flex; flex: 1; min-height: 0; }
+        .nav { width: 150px; flex-shrink: 0; display: flex; flex-direction: column; gap: 4px;
+               border-right: 1px solid var(--separator); padding: 16px 14px; }
+        .nav-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+                    border: none; background: transparent; border-radius: 6px;
+                    color: var(--text-primary); font-size: 13px; text-align: left; cursor: pointer; }
+        .nav-item:hover { background: var(--bg-control); }
+        .nav-item.active { background: rgba(10,132,255,0.15); color: var(--accent); font-weight: 600; }
+        .panels { flex: 1; min-width: 0; overflow-y: auto; padding: 16px 20px; }
+        .panel { display: none; }
+        .panel.active { display: block; }
+        h4 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+        .desc { font-size: 12px; color: var(--text-secondary); line-height: 1.5; margin-bottom: 12px; }
+        select, input[type="text"], input[type="password"] {
+            width: 100%; padding: 7px 10px; background: var(--bg-control);
+            color: var(--text-primary); border: 1px solid var(--separator);
+            border-radius: 6px; font-size: 13px; outline: none;
+        }
+        select:focus, input:focus { border-color: var(--accent); }
+        .section { background: var(--bg-panel); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+        .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; }
+        .row-title { font-size: 13px; font-weight: 600; }
+        .row-desc { display: block; font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
+        .row-control { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+        .theme-cards { display: flex; gap: 10px; }
+        .theme-card { width: 100px; padding: 12px 8px; display: flex; flex-direction: column;
+                      align-items: center; gap: 7px; background: transparent;
+                      border: 1px solid var(--separator); border-radius: 10px;
+                      color: var(--text-secondary); font-size: 13px; cursor: pointer; }
+        .theme-card:hover { border-color: var(--accent); }
+        .theme-card.active { background: var(--bg-control); border-color: var(--separator); color: var(--text-primary); }
+        .theme-card svg { width: 20px; height: 20px; }
+        .unit { font-size: 12px; color: var(--text-secondary); }
+        .api-section { background: var(--bg-panel); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+        .api-section h4 { display: flex; align-items: center; gap: 6px; }
+        .input-group { display: flex; gap: 8px; margin: 10px 0; }
+        .input-group input { flex: 1; }
+        .show-key { padding: 7px 10px; background: var(--bg-control); color: var(--text-secondary);
+                    border: 1px solid var(--separator); border-radius: 6px; cursor: pointer; }
+        .status { font-size: 11px; min-height: 14px; margin-bottom: 8px; }
+        .status.success { color: #34c759; }
+        .model-group { margin-bottom: 10px; }
+        .model-label { font-size: 12px; color: var(--text-secondary); display: block; margin-bottom: 5px; }
+        .key-link { font-size: 12px; color: var(--accent); text-decoration: none;
+                    display: inline-flex; align-items: center; gap: 5px; }
+        .key-link:hover { text-decoration: underline; }
+        .footer { flex-shrink: 0; display: flex; justify-content: flex-end; gap: 10px;
+                  padding: 14px 20px; border-top: 1px solid var(--separator); }
+        .btn { padding: 8px 18px; border-radius: 8px; font-size: 13px; font-weight: 500;
+               cursor: pointer; border: none; }
+        .btn-cancel { background: var(--bg-control); color: var(--text-primary); }
+        .btn-save { background: var(--accent); color: white; }
+        .btn-save:hover { background: var(--accent-hover); }
+        .group-sep { border: none; border-top: 1px solid var(--separator); margin: 14px 0; }
+    </style>
+</head>
+<body>
+    <div class="layout">
+        <div class="nav" id="settings-nav">
+            <button class="nav-item active" data-cat="general">General</button>
+            <button class="nav-item" data-cat="ai">AI Models</button>
+        </div>
+        <div class="panels">
+            <div class="panel active" id="panel-general">
+                <div class="row">
+                    <div><div class="row-title">Language</div></div>
+                    <div class="row-control">
+                        <select id="settings-language" style="min-width: 150px;">
+                            <option value="en" selected>English</option>
+                        </select>
+                    </div>
+                </div>
+                <hr class="group-sep">
+                <div class="row" style="align-items: flex-start;">
+                    <div><div class="row-title">Appearance</div>
+                        <span class="row-desc">System follows your macOS appearance.</span></div>
+                    <div class="theme-cards" id="theme-selector">
+                        <button data-theme="light" class="theme-card">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+                            <span>Light</span>
+                        </button>
+                        <button data-theme="dark" class="theme-card">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+                            <span>Dark</span>
+                        </button>
+                        <button data-theme="auto" class="theme-card">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                            <span>System</span>
+                        </button>
+                    </div>
+                </div>
+                <hr class="group-sep">
+                <div class="row">
+                    <div><div class="row-title">Font size</div>
+                        <span class="row-desc">Default headline size for new screenshots</span></div>
+                    <div class="row-control">
+                        <select id="settings-font-size" style="min-width: 90px;">
+                            <option value="60">60</option><option value="80">80</option>
+                            <option value="100" selected>100</option><option value="120">120</option>
+                            <option value="150">150</option><option value="200">200</option>
+                        </select>
+                        <span class="unit">px</span>
+                    </div>
+                </div>
+            </div>
+            <div class="panel" id="panel-ai">
+                <div class="section">
+                    <h4>AI Translation Provider</h4>
+                    <p class="desc">Choose which AI provider to use for translations. API keys are stored locally on your machine.</p>
+                    <select id="ai-provider-select"></select>
+                </div>
+                <div id="provider-sections"></div>
+            </div>
+        </div>
+    </div>
+    <div class="footer">
+        <button class="btn btn-cancel" id="cancel-btn">Cancel</button>
+        <button class="btn btn-save" id="save-btn">Save Settings</button>
+    </div>
+
+    <script src="llm.js"></script>
+    <script>
+        (function () {
+            const pref = localStorage.getItem('themePreference') || 'auto';
+            const dark = pref === 'dark' || (pref !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+            document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+        })();
+
+        const eyeIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+        const keyIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>';
+        const linkIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3"/></svg>';
+
+        function renderProviderSections() {
+            const container = document.getElementById('provider-sections');
+            container.innerHTML = Object.entries(llmProviders).map(([provider, config]) => {
+                const modelField = config.custom
+                    ? '<input type="text" id="settings-model-' + provider + '" placeholder="e.g. gpt-4o, deepseek-chat..." />'
+                    : '<select id="settings-model-' + provider + '"></select>';
+                const keyLink = config.keyUrl
+                    ? '<a href="' + config.keyUrl + '" target="_blank" class="key-link">' + linkIcon + ' Get your API key from ' + config.name + '</a>'
+                    : '';
+                const baseUrlField = config.custom
+                    ? '<div class="input-group"><input type="text" id="settings-baseurl-' + provider + '" placeholder="Base URL, e.g. https://api.example.com/v1" /></div>'
+                    : '';
+                return '<div class="api-section" id="settings-' + provider + '" style="display: none;">' +
+                    '<h4>' + keyIcon + ' ' + config.name + ' API Key</h4>' + baseUrlField +
+                    '<div class="input-group">' +
+                    '<input type="password" id="settings-api-key-' + provider + '" placeholder="' + (config.custom ? 'sk-...' : (config.keyPrefix || '') + '...') + '" />' +
+                    '<button class="show-key" data-target="settings-api-key-' + provider + '">' + eyeIcon + '</button>' +
+                    '</div>' +
+                    '<div class="status" id="settings-key-status-' + provider + '"></div>' +
+                    '<div class="model-group"><label class="model-label">Model</label>' + modelField + '</div>' +
+                    keyLink + '</div>';
+            }).join('\n');
+            container.querySelectorAll('.show-key').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const input = document.getElementById(btn.dataset.target);
+                    if (input) input.type = input.type === 'password' ? 'text' : 'password';
+                });
+            });
+        }
+
+        function updateProviderSection(provider) {
+            document.querySelectorAll('#provider-sections .api-section').forEach(s => {
+                s.style.display = s.id === 'settings-' + provider ? 'block' : 'none';
+            });
+        }
+
+        function loadSettingsIntoForm() {
+            const savedProvider = localStorage.getItem('aiProvider') || 'anthropic';
+            const sel = document.getElementById('ai-provider-select');
+            sel.innerHTML = Object.entries(llmProviders)
+                .map(([k, c]) => '<option value="' + k + '">' + c.name + '</option>').join('\n');
+            sel.value = savedProvider;
+            sel.onchange = () => updateProviderSection(sel.value);
+            updateProviderSection(savedProvider);
+
+            Object.entries(llmProviders).forEach(([provider, config]) => {
+                const keyInput = document.getElementById('settings-api-key-' + provider);
+                if (keyInput) keyInput.value = localStorage.getItem(config.storageKey) || '';
+                const status = document.getElementById('settings-key-status-' + provider);
+                if (status) {
+                    const saved = localStorage.getItem(config.storageKey);
+                    status.textContent = saved ? '✓ API key is saved' : '';
+                    status.className = 'status' + (saved ? ' success' : '');
+                }
+                const modelField = document.getElementById('settings-model-' + provider);
+                if (modelField) {
+                    if (config.custom) {
+                        modelField.value = localStorage.getItem(config.modelStorageKey) || '';
+                    } else {
+                        modelField.innerHTML = generateModelOptions(provider);
+                        modelField.value = localStorage.getItem(config.modelStorageKey) || config.defaultModel;
+                    }
+                }
+                if (config.custom) {
+                    const b = document.getElementById('settings-baseurl-' + provider);
+                    if (b) b.value = localStorage.getItem(config.baseUrlStorageKey) || '';
+                }
+            });
+
+            document.getElementById('settings-language').value = localStorage.getItem('appLanguage') || 'en';
+            document.getElementById('settings-font-size').value = localStorage.getItem('defaultHeadlineSize') || '100';
+            const savedTheme = localStorage.getItem('themePreference') || 'auto';
+            document.querySelectorAll('#theme-selector .theme-card').forEach(c =>
+                c.classList.toggle('active', c.dataset.theme === savedTheme));
+        }
+
+        document.querySelectorAll('#settings-nav .nav-item').forEach(item => {
+            item.addEventListener('click', () => {
+                document.querySelectorAll('#settings-nav .nav-item').forEach(b => b.classList.remove('active'));
+                item.classList.add('active');
+                document.querySelectorAll('.panel').forEach(p => p.style.display = 'none');
+                document.getElementById('panel-' + item.dataset.cat).style.display = 'block';
+            });
+        });
+
+        document.querySelectorAll('#theme-selector .theme-card').forEach(card => {
+            card.addEventListener('click', () => {
+                document.querySelectorAll('#theme-selector .theme-card').forEach(c => c.classList.remove('active'));
+                card.classList.add('active');
+            });
+        });
+
+        document.getElementById('save-btn').addEventListener('click', () => {
+            localStorage.setItem('aiProvider', document.getElementById('ai-provider-select').value);
+
+            Object.entries(llmProviders).forEach(([provider, config]) => {
+                const keyInput = document.getElementById('settings-api-key-' + provider);
+                if (!keyInput) return;
+                const key = keyInput.value.trim();
+                if (key) {
+                    if (config.custom || key.startsWith(config.keyPrefix)) {
+                        localStorage.setItem(config.storageKey, key);
+                    }
+                } else {
+                    localStorage.removeItem(config.storageKey);
+                }
+                const modelField = document.getElementById('settings-model-' + provider);
+                if (modelField && modelField.value.trim()) {
+                    localStorage.setItem(config.modelStorageKey, modelField.value.trim());
+                }
+            });
+
+            const customBase = document.getElementById('settings-baseurl-custom');
+            if (customBase) localStorage.setItem('customBaseUrl', customBase.value.trim());
+
+            localStorage.setItem('appLanguage', document.getElementById('settings-language').value);
+            localStorage.setItem('defaultHeadlineSize', document.getElementById('settings-font-size').value);
+            localStorage.setItem('themePreference',
+                (document.querySelector('#theme-selector .theme-card.active') || { dataset: {} }).dataset.theme || 'auto');
+
+            closeWindow();
+        });
+
+        function closeWindow() {
+            try {
+                if (window.__TAURI__) { window.__TAURI__.window.getCurrentWindow().close(); return; }
+            } catch (e) {}
+            window.close();
+        }
+        document.getElementById('cancel-btn').addEventListener('click', closeWindow);
+
+        renderProviderSections();
+        loadSettingsIntoForm();
+    </script>
+</body>
+</html>

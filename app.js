@@ -1507,6 +1507,13 @@ async function init() {
         await loadProjectsMeta();
         await loadState();
         migrateLegacyDefaultGradients();
+        // Global default headline size set from the Settings window
+        {
+            const globalSize = parseInt(localStorage.getItem('defaultHeadlineSize'), 10);
+            if (globalSize && state.defaults?.text) {
+                state.defaults.text.headlineSize = globalSize;
+            }
+        }
         syncUIWithState();
         updateCanvas();
     } catch (e) {
@@ -4037,71 +4044,20 @@ function setupEventListeners() {
         }
     });
 
-    // About modal
-    document.getElementById('about-modal-close').addEventListener('click', () => {
-        document.getElementById('about-modal').classList.remove('visible');
-    });
-
-    document.getElementById('about-modal').addEventListener('click', (e) => {
-        if (e.target.id === 'about-modal') {
-            document.getElementById('about-modal').classList.remove('visible');
+    // Settings lives in an independent window; sync the preferences it
+    // writes to localStorage. storage events are not guaranteed across
+    // separate WKWebViews, so also re-read when this window regains focus.
+    function syncWindowPrefs() {
+        const theme = localStorage.getItem('themePreference');
+        if (theme) applyTheme(theme);
+        const size = parseInt(localStorage.getItem('defaultHeadlineSize'), 10);
+        if (size && state.defaults?.text && state.defaults.text.headlineSize !== size) {
+            state.defaults.text.headlineSize = size;
+            updateCanvas();
         }
-    });
-
-    // Settings modal
-    document.getElementById('settings-btn').addEventListener('click', () => {
-        openSettingsModal();
-    });
-
-    document.getElementById('settings-modal-close').addEventListener('click', () => {
-        document.getElementById('settings-modal').classList.remove('visible');
-    });
-
-    document.getElementById('settings-modal-cancel').addEventListener('click', () => {
-        document.getElementById('settings-modal').classList.remove('visible');
-    });
-
-    // Settings category navigation
-    document.querySelectorAll('#settings-nav .settings-nav-item').forEach(item => {
-        item.addEventListener('click', () => activateSettingsCategory(item.dataset.cat));
-    });
-
-    document.getElementById('settings-modal-save').addEventListener('click', () => {
-        saveSettings();
-    });
-
-    // Theme selector buttons
-    document.querySelectorAll('#theme-selector .theme-card').forEach(btn => {
-        btn.addEventListener('click', () => {
-            document.querySelectorAll('#theme-selector .theme-card').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            applyTheme(btn.dataset.theme);
-        });
-    });
-
-    // Provider radio buttons
-    document.querySelectorAll('input[name="ai-provider"]').forEach(radio => {
-        radio.addEventListener('change', (e) => {
-            updateProviderSection(e.target.value);
-        });
-    });
-
-    // Show/hide key buttons for all providers
-    document.querySelectorAll('.settings-show-key').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const targetId = btn.dataset.target;
-            const input = document.getElementById(targetId);
-            if (input) {
-                input.type = input.type === 'password' ? 'text' : 'password';
-            }
-        });
-    });
-
-    document.getElementById('settings-modal').addEventListener('click', (e) => {
-        if (e.target.id === 'settings-modal') {
-            document.getElementById('settings-modal').classList.remove('visible');
-        }
-    });
+    }
+    window.addEventListener('storage', syncWindowPrefs);
+    window.addEventListener('focus', syncWindowPrefs);
 
     // Output size dropdown
     const outputDropdown = document.getElementById('output-size-dropdown');
@@ -5977,185 +5933,6 @@ function initTheme() {
 // Apply theme immediately (before async init)
 initTheme();
 
-function renderProviderSections() {
-    const container = document.getElementById('settings-provider-sections');
-    if (!container) return;
-    const keyIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>';
-    const linkIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3"/></svg>';
-    const eyeIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
-
-    container.innerHTML = Object.entries(llmProviders).map(([provider, config]) => {
-        const modelField = config.custom
-            ? `<input type="text" id="settings-model-${provider}" class="settings-model-select" placeholder="e.g. gpt-4o, deepseek-chat..." />`
-            : `<select id="settings-model-${provider}" class="settings-model-select"><!-- populated --></select>`;
-        const keyLink = config.keyUrl
-            ? `<a href="${config.keyUrl}" target="_blank" class="settings-link">${linkIcon} Get your API key from ${config.name}</a>`
-            : '';
-        const baseUrlField = config.custom
-            ? `<div class="settings-input-group" style="margin-bottom: 10px;">
-                   <input type="text" id="settings-baseurl-${provider}" placeholder="Base URL, e.g. https://api.example.com/v1" />
-               </div>`
-            : '';
-        return `
-            <div class="settings-section settings-api-section" id="settings-${provider}" data-provider="${provider}" style="display: none;">
-                <h4 class="settings-section-title">${keyIcon} ${config.name} API Key</h4>
-                ${baseUrlField}
-                <div class="settings-input-group">
-                    <input type="password" id="settings-api-key-${provider}" placeholder="${config.custom ? 'sk-...' : (config.keyPrefix || '') + '...'}" />
-                    <button class="settings-show-key" data-target="settings-api-key-${provider}" title="Show/hide key">${eyeIcon}</button>
-                </div>
-                <div class="settings-key-status" id="settings-key-status-${provider}"></div>
-                <div class="settings-model-group">
-                    <label class="settings-model-label">Model</label>
-                    ${modelField}
-                </div>
-                ${keyLink}
-            </div>`;
-    }).join('\n');
-
-    container.querySelectorAll('.settings-show-key').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const input = document.getElementById(btn.dataset.target);
-            if (input) input.type = input.type === 'password' ? 'text' : 'password';
-        });
-    });
-}
-
-function openSettingsModal() {
-    renderProviderSections();
-    activateSettingsCategory('general');
-
-    // Load saved provider
-    const savedProvider = getSelectedProvider();
-    const providerSelect = document.getElementById('ai-provider-select');
-    providerSelect.innerHTML = Object.entries(llmProviders)
-        .map(([key, config]) => `<option value="${key}">${config.name}</option>`)
-        .join('\n');
-    providerSelect.value = savedProvider;
-    providerSelect.onchange = () => updateProviderSection(providerSelect.value);
-
-    // Show the correct API section
-    updateProviderSection(savedProvider);
-
-    // Load all saved API keys and models
-    Object.entries(llmProviders).forEach(([provider, config]) => {
-        const savedKey = localStorage.getItem(config.storageKey);
-        const input = document.getElementById(`settings-api-key-${provider}`);
-        if (input) {
-            input.value = savedKey || '';
-            input.type = 'password';
-        }
-
-        const status = document.getElementById(`settings-key-status-${provider}`);
-        if (status) {
-            if (savedKey) {
-                status.textContent = '✓ API key is saved';
-                status.className = 'settings-key-status success';
-            } else {
-                status.textContent = '';
-                status.className = 'settings-key-status';
-            }
-        }
-
-        // Populate and load saved model selection
-        const modelSelect = document.getElementById(`settings-model-${provider}`);
-        if (modelSelect) {
-            if (config.custom) {
-                modelSelect.value = localStorage.getItem(config.modelStorageKey) || '';
-            } else {
-                modelSelect.innerHTML = generateModelOptions(provider);
-                modelSelect.value = localStorage.getItem(config.modelStorageKey) || config.defaultModel;
-            }
-        }
-        if (config.custom) {
-            const baseUrlInput = document.getElementById(`settings-baseurl-${provider}`);
-            if (baseUrlInput) baseUrlInput.value = localStorage.getItem(config.baseUrlStorageKey) || '';
-        }
-    });
-
-    // Load saved theme preference (card style)
-    const savedTheme = localStorage.getItem('themePreference') || 'auto';
-    document.querySelectorAll('#theme-selector .theme-card').forEach(card => {
-        card.classList.toggle('active', card.dataset.theme === savedTheme);
-    });
-
-    // Load language and default font size
-    const langSel = document.getElementById('settings-language');
-    if (langSel) langSel.value = localStorage.getItem('appLanguage') || 'en';
-    const fontSizeSel = document.getElementById('settings-font-size');
-    if (fontSizeSel) fontSizeSel.value = String(state.defaults?.text?.headlineSize || 100);
-
-    document.getElementById('settings-modal').classList.add('visible');
-}
-
-function updateProviderSection(provider) {
-    document.querySelectorAll('.settings-api-section').forEach(section => {
-        section.style.display = section.dataset.provider === provider ? 'block' : 'none';
-    });
-}
-
-function saveSettings() {
-    // Save theme preference
-    const activeThemeBtn = document.querySelector('#theme-selector .theme-card.active');
-    const themePreference = activeThemeBtn ? activeThemeBtn.dataset.theme : 'auto';
-    localStorage.setItem('themePreference', themePreference);
-    applyTheme(themePreference);
-
-    // Save selected provider
-    const selectedProvider = document.getElementById('ai-provider-select').value;
-    localStorage.setItem('aiProvider', selectedProvider);
-
-    // Save language + default headline font size
-    const langSel = document.getElementById('settings-language');
-    if (langSel) localStorage.setItem('appLanguage', langSel.value);
-    const fontSizeSel = document.getElementById('settings-font-size');
-    if (fontSizeSel && state.defaults?.text) {
-        const size = parseInt(fontSizeSel.value, 10) || 100;
-        state.defaults.text.headlineSize = size;
-        saveState();
-    }
-
-    // Save all API keys and models
-    let allValid = true;
-    Object.entries(llmProviders).forEach(([provider, config]) => {
-        const input = document.getElementById(`settings-api-key-${provider}`);
-        const status = document.getElementById(`settings-key-status-${provider}`);
-        if (!input || !status) return;
-
-        const key = input.value.trim();
-
-        if (key) {
-            // Validate key format
-            if (key.startsWith(config.keyPrefix)) {
-                localStorage.setItem(config.storageKey, key);
-                status.textContent = '✓ API key saved';
-                status.className = 'settings-key-status success';
-            } else {
-                status.textContent = `Invalid format. Should start with ${config.keyPrefix}...`;
-                status.className = 'settings-key-status error';
-                if (provider === selectedProvider) allValid = false;
-            }
-        } else {
-            localStorage.removeItem(config.storageKey);
-            status.textContent = '';
-            status.className = 'settings-key-status';
-        }
-
-        // Save model selection
-        const modelSelect = document.getElementById(`settings-model-${provider}`);
-        if (modelSelect) {
-            localStorage.setItem(config.modelStorageKey, modelSelect.value);
-        }
-    });
-
-    if (allValid) {
-        setTimeout(() => {
-            document.getElementById('settings-modal').classList.remove('visible');
-        }, 500);
-    }
-}
-
-// Helper function to set text value for current screenshot
 function setTextValue(key, value) {
     setTextSetting(key, value);
 }
@@ -8398,14 +8175,6 @@ function hexToRgba(hex, alpha) {
     const g = parseInt(hex.slice(3, 5), 16);
     const b = parseInt(hex.slice(5, 7), 16);
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
-// ===== Settings categories ========================================
-function activateSettingsCategory(cat) {
-    document.querySelectorAll('#settings-nav .settings-nav-item').forEach(b =>
-        b.classList.toggle('active', b.dataset.cat === cat));
-    document.querySelectorAll('.settings-panel').forEach(p =>
-        p.style.display = p.id === 'settings-panel-' + cat ? 'block' : 'none');
 }
 
 // ===== Device groups ==============================================

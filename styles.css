@@ -4342,12 +4342,6 @@ textarea {
     pointer-events: none;
 }
 
-/* Settings are reachable via the app menu (Settings… / ⌘,); the
-   sidebar gear button stays hidden. */
-#settings-btn {
-    display: none;
-}
-
 /* --- Settings two-pane layout ----------------------------------- */
 .modal.settings-modal {
     max-width: 660px;

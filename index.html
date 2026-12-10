@@ -62,12 +62,6 @@
                         case 'export-all':
                             exportAll();
                             break;
-                        case 'settings':
-                            document.getElementById('settings-btn')?.click();
-                            break;
-                        case 'about':
-                            document.getElementById('about-modal').classList.add('visible');
-                            break;
                     }
                 });
 
@@ -127,12 +121,6 @@
                         <button class="settings-btn" id="magical-titles-btn" title="Magical Titles - AI-generated headlines">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M12 2l2.4 7.4H22l-6 4.6 2.3 7-6.3-4.6L5.7 21l2.3-7-6-4.6h7.6z"/>
-                            </svg>
-                        </button>
-                        <button class="settings-btn" id="settings-btn" title="Settings">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <circle cx="12" cy="12" r="3"/>
-                                <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/>
                             </svg>
                         </button>
                     </div>
@@ -1648,141 +1636,6 @@
             <div class="modal-buttons">
                 <button class="modal-btn modal-btn-cancel" id="translate-modal-cancel">Cancel</button>
                 <button class="modal-btn modal-btn-confirm" id="translate-modal-apply" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);">Apply Translations</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Settings Modal -->
-    <div class="modal-overlay" id="settings-modal">
-        <div class="modal settings-modal">
-            <div class="modal-header">
-                <h3 class="modal-title">Settings</h3>
-                <button class="modal-close" id="settings-modal-close">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M18 6L6 18M6 6l12 12"/>
-                    </svg>
-                </button>
-            </div>
-
-            <div class="settings-layout">
-                <div class="settings-nav" id="settings-nav">
-                    <button class="settings-nav-item active" data-cat="general">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <circle cx="12" cy="12" r="3"/>
-                            <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/>
-                        </svg>
-                        General
-                    </button>
-                    <button class="settings-nav-item" data-cat="ai">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
-                        </svg>
-                        AI Models
-                    </button>
-                </div>
-
-                <div class="settings-panels">
-                    <div class="settings-panel active" id="settings-panel-general">
-                        <div class="settings-row">
-                            <div class="settings-row-label">
-                                <span class="settings-row-title">Language</span>
-                            </div>
-                            <div class="settings-row-control">
-                                <select id="settings-language" style="min-width: 150px; margin-bottom: 0;">
-                                    <option value="en" selected>English</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <div class="settings-section" style="padding: 14px 0;">
-                            <h4 class="settings-section-title">Appearance</h4>
-                            <div class="theme-cards" id="theme-selector">
-                                <button data-theme="light" class="theme-card">
-                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                        <circle cx="12" cy="12" r="4"/>
-                                        <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
-                                    </svg>
-                                    <span>Light</span>
-                                </button>
-                                <button data-theme="dark" class="theme-card">
-                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                        <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
-                                    </svg>
-                                    <span>Dark</span>
-                                </button>
-                                <button data-theme="auto" class="theme-card">
-                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                        <rect x="2" y="3" width="20" height="14" rx="2"/>
-                                        <line x1="8" y1="21" x2="16" y2="21"/>
-                                        <line x1="12" y1="17" x2="12" y2="21"/>
-                                    </svg>
-                                    <span>System</span>
-                                </button>
-                            </div>
-                        </div>
-
-                        <div class="settings-row">
-                            <div class="settings-row-label">
-                                <span class="settings-row-title">Font size</span>
-                                <span class="settings-row-desc">Default headline size for new screenshots</span>
-                            </div>
-                            <div class="settings-row-control">
-                                <select id="settings-font-size" style="min-width: 90px; margin-bottom: 0;">
-                                    <option value="60">60</option>
-                                    <option value="80">80</option>
-                                    <option value="100" selected>100</option>
-                                    <option value="120">120</option>
-                                    <option value="150">150</option>
-                                    <option value="200">200</option>
-                                </select>
-                                <span class="settings-unit">px</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="settings-panel" id="settings-panel-ai" style="display: none;">
-                        <div class="settings-section">
-                            <h4 class="settings-section-title">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
-                                </svg>
-                                AI Translation Provider
-                            </h4>
-                            <p class="settings-description">Choose which AI provider to use for translations. API keys are stored locally on your machine.</p>
-                            <select id="ai-provider-select" style="margin-bottom: 0;">
-                                <!-- Populated dynamically from llm.js -->
-                            </select>
-                        </div>
-                        <div id="settings-provider-sections">
-                            <!-- API sections are generated dynamically from llm.js -->
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="modal-buttons">
-                <button class="modal-btn modal-btn-cancel" id="settings-modal-cancel">Cancel</button>
-                <button class="modal-btn modal-btn-confirm" id="settings-modal-save">Save Settings</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- About Modal -->
-    <div class="modal-overlay" id="about-modal">
-        <div class="modal">
-            <div class="modal-icon" style="background: linear-gradient(135deg, rgba(102, 126, 234, 0.2) 0%, rgba(118, 75, 162, 0.2) 100%);">
-                <img src="img/info.svg" width="32" height="32" alt="Info" style="filter: invert(0.5) sepia(1) saturate(5) hue-rotate(200deg);">
-            </div>
-            <h3 class="modal-title">App Store Screenshot Generator</h3>
-            <p class="modal-message" style="margin-bottom: 16px;">A free vibe coded tool for creating beautiful App Store screenshots with customizable backgrounds, text overlays, and device frames.</p>
-            <p class="modal-message" style="margin-bottom: 16px;">Created by <a href="https://yuzuhub.com/en" target="_blank" style="color: var(--accent);">Stefan from yuzuhub.com</a></p>
-            <p class="modal-message" style="margin-bottom: 16px;">This project is free and open source under the MIT License.</p>
-            <p class="modal-message" style="margin-bottom: 8px;">
-                <a href="https://yuzu-hub.github.io/appscreen/" target="_blank" style="color: var(--accent);">Live Version</a> ·
-                <a href="https://github.com/YUZU-Hub/appscreen" target="_blank" style="color: var(--accent);">GitHub Repo</a>
-            </p>
-            <div class="modal-buttons">
-                <button class="modal-btn modal-btn-confirm" id="about-modal-close" style="background: var(--accent);">Close</button>
             </div>
         </div>
     </div>
