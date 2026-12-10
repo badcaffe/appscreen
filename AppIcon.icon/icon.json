@@ -7,8 +7,15 @@
       "hidden" : false,
       "layers" : [
         {
-          "image-name" : "appscreen 4.png",
-          "name" : "appscreen 4"
+          "image-name" : "ShotsUnoInternal.png",
+          "name" : "ShotsUnoInternal 5",
+          "position" : {
+            "scale" : 0.8,
+            "translation-in-points" : [
+              0,
+              0
+            ]
+          }
         }
       ],
       "shadow" : {
