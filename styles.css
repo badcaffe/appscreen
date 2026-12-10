@@ -4554,3 +4554,43 @@ textarea {
     background: var(--bg-tertiary);
     box-shadow: 0 0 0 1.5px var(--accent);
 }
+
+/* --- Relocated header controls ---------------------------------- */
+/* Language picker: floating at the canvas top-right, below the band */
+.canvas-language-picker {
+    position: absolute;
+    top: 56px;
+    right: 18px;
+    z-index: 50;
+}
+
+.canvas-language-picker .language-btn {
+    background: var(--bg-secondary);
+    border: 1px solid var(--separator);
+    border-radius: 8px;
+    padding: 4px 8px;
+}
+
+.canvas-language-picker .language-btn:hover {
+    background: var(--bg-tertiary);
+}
+
+/* Add-buttons column: two side-by-side, AI titles full-width below */
+.sidebar-add-buttons {
+    flex-wrap: wrap;
+}
+
+.sidebar-add-buttons .add-btn:not(.ai-titles-btn) {
+    flex: 1 1 calc(50% - 4px);
+}
+
+.ai-titles-btn {
+    flex: 1 1 100%;
+    color: var(--text-secondary);
+}
+
+.ai-titles-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-subtle);
+}
