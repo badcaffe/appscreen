@@ -187,6 +187,12 @@
 
     <script>
         (function () {
+            const UI_FONT_SCALES = { small: 1, medium: 1.1, large: 1.25 };
+            const level = localStorage.getItem('uiFontScale') || 'small';
+            const scale = UI_FONT_SCALES[level] || 1;
+            document.documentElement.style.zoom = scale;
+            document.documentElement.style.setProperty('--ui-zoom', scale);
+
             const stored = localStorage.getItem('effectiveTheme');
             const pref = localStorage.getItem('themePreference') || 'auto';
             let theme = stored || pref;

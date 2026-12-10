@@ -6783,6 +6783,9 @@ const UI_FONT_SCALES = { small: 1, medium: 1.1, large: 1.25 };
 function applyUiFontScale(level) {
     const scale = UI_FONT_SCALES[level] || 1;
     document.documentElement.style.zoom = scale;
+    // Zoomed layout makes 100vh overflow the window; expose the factor so
+    // full-height containers can divide by it
+    document.documentElement.style.setProperty('--ui-zoom', scale);
 }
 
 function applyStoredUiFontScale() {

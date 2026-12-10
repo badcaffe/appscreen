@@ -33,7 +33,7 @@
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
-            color: var(--text-primary); height: 100vh;
+            color: var(--text-primary); height: calc(100vh / var(--ui-zoom, 1));
             display: flex; flex-direction: column;
             user-select: none; cursor: default; overflow: hidden;
             padding: 24px 28px 20px;
@@ -141,6 +141,12 @@
 
     <script>
         (function () {
+            const UI_FONT_SCALES = { small: 1, medium: 1.1, large: 1.25 };
+            const level = localStorage.getItem('uiFontScale') || 'small';
+            const scale = UI_FONT_SCALES[level] || 1;
+            document.documentElement.style.zoom = scale;
+            document.documentElement.style.setProperty('--ui-zoom', scale);
+
             const stored = localStorage.getItem('effectiveTheme');
             const pref = localStorage.getItem('themePreference') || 'auto';
             let theme = stored || pref;
