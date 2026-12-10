@@ -37,6 +37,51 @@ fn read_storefront_country_code() -> Option<String> {
     })
 }
 
+/// Write a .shotsuno project file atomically (temp file + rename).
+#[tauri::command]
+fn save_project_file(path: String, contents: String) -> Result<(), String> {
+    let p = std::path::Path::new(&path);
+    let tmp = p.with_extension("shotsuno.tmp");
+    std::fs::write(&tmp, contents.as_bytes()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, p).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })?;
+    Ok(())
+}
+
+/// Read a .shotsuno project file.
+#[tauri::command]
+fn read_project_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| e.to_string())
+}
+
+/// Create (or focus) the New Project window.
+fn show_new_project_window(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("new-project") {
+        let _ = w.show();
+        let _ = w.set_focus();
+    } else {
+        let _ = tauri::WebviewWindowBuilder::new(
+            app,
+            "new-project",
+            tauri::WebviewUrl::App("new-project.html".into()),
+        )
+        .title("New Project")
+        .inner_size(560.0, 520.0)
+        .resizable(false)
+        .minimizable(false)
+        .maximizable(false)
+        .center()
+        .build();
+    }
+}
+
+#[tauri::command]
+fn open_new_project_window(app: tauri::AppHandle) {
+    show_new_project_window(&app);
+}
+
 /// Returns the App Store storefront country code (ISO 3166-1 alpha-3),
 /// e.g. "CHN", "USA", "DEU". None when unavailable (fail-closed for AI).
 #[tauri::command]
@@ -101,7 +146,13 @@ fn get_system_accent_color() -> Result<std::collections::HashMap<&'static str, S
 
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_system_accent_color, get_storefront_country])
+        .invoke_handler(tauri::generate_handler![
+            get_system_accent_color,
+            get_storefront_country,
+            save_project_file,
+            read_project_file,
+            open_new_project_window
+        ])
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
@@ -160,6 +211,10 @@ pub fn run() {
                 MenuItemBuilder::with_id("import-screenshots", "Import Screenshots...")
                     .accelerator("CmdOrCtrl+O")
                     .build(handle)?;
+            let open_project =
+                MenuItemBuilder::with_id("open-project", "Open Project...")
+                    .accelerator("CmdOrCtrl+Shift+O")
+                    .build(handle)?;
             let export_current = MenuItemBuilder::with_id("export-current", "Export Current")
                 .accelerator("CmdOrCtrl+E")
                 .build(handle)?;
@@ -169,6 +224,7 @@ pub fn run() {
 
             let file_menu = SubmenuBuilder::new(handle, "File")
                 .item(&new_project)
+                .item(&open_project)
                 .separator()
                 .item(&import_screenshots)
                 .separator()
@@ -240,6 +296,11 @@ pub fn run() {
             app.on_menu_event(move |app_handle, event| {
                 let id = event.id().0.as_str();
                 match id {
+                    // New Project uses its own window (name / duplicate /
+                    // save location)
+                    "new-project" => {
+                        show_new_project_window(app_handle);
+                    }
                     // Settings & About open dedicated independent windows
                     "settings" => {
                         if let Some(w) = app_handle.get_webview_window("settings") {

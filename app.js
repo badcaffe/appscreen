@@ -1459,6 +1459,128 @@ async function loadProjectsMeta() {
 }
 
 // Save project list and current project
+// ===== File-backed projects (.shotsuno) ==========================
+// A project bound to a file keeps the file as the source of truth: every
+// saveState() schedules an atomic write of the full project envelope.
+const SHOTSUNO_FORMAT = 'shotsuno';
+const SHOTSUNO_VERSION = 1;
+const PROJECT_FILE_EXT = '.shotsuno';
+
+function getProjectMeta(id = currentProjectId) {
+    return projects.find(p => p.id === id) || null;
+}
+
+function buildProjectFileJson(record, meta) {
+    return JSON.stringify({
+        format: SHOTSUNO_FORMAT,
+        version: SHOTSUNO_VERSION,
+        metadata: {
+            createdAt: meta?.fileCreatedAt || new Date().toISOString(),
+            modifiedAt: new Date().toISOString()
+        },
+        project: Object.assign({}, record, { name: meta?.name || record.name || 'Project' })
+    }, null, 2);
+}
+
+let _fileSaveTimer = null;
+function scheduleProjectFileSave() {
+    const meta = getProjectMeta();
+    if (!meta?.filePath) return;
+    clearTimeout(_fileSaveTimer);
+    _fileSaveTimer = setTimeout(async () => {
+        try {
+            const record = await new Promise((resolve) => {
+                const tx = db.transaction([PROJECTS_STORE], 'readonly');
+                const req = tx.objectStore(PROJECTS_STORE).get(currentProjectId);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => resolve(null);
+            });
+            if (!record) return;
+            const json = buildProjectFileJson(record, meta);
+            await window.__TAURI__.core.invoke('save_project_file', { path: meta.filePath, contents: json });
+        } catch (e) {
+            console.error('Auto-save to project file failed:', e);
+        }
+    }, 400);
+}
+
+// Create a project bound to a .shotsuno file
+async function createProjectFromFile(name, filePath, duplicateFromId, createdAt) {
+    let id;
+    if (duplicateFromId) {
+        await duplicateProject(duplicateFromId, name);
+        id = currentProjectId;
+    } else {
+        id = 'project_' + Date.now();
+        projects.push({ id, name, screenshotCount: 0 });
+        await switchProject(id);
+    }
+    const meta = getProjectMeta(id);
+    if (meta) {
+        meta.filePath = filePath;
+        meta.fileCreatedAt = createdAt || new Date().toISOString();
+        if (duplicateFromId) meta.name = name;
+        saveProjectsMeta();
+    }
+    updateProjectSelector();
+    saveState(); // writes the initial file content
+    return id;
+}
+
+// Open an existing .shotsuno file as a new project
+async function openProjectFromFile() {
+    try {
+        const selected = await window.__TAURI__.dialog.open({
+            multiple: false,
+            filters: [{ name: 'ShotsUno Project', extensions: ['shotsuno'] }]
+        });
+        if (!selected) return;
+        const filePath = Array.isArray(selected) ? selected[0] : selected;
+        const text = await window.__TAURI__.core.invoke('read_project_file', { path: filePath });
+        let parsed;
+        try { parsed = JSON.parse(text); } catch (e) {
+            await showAppAlert('This file is not a valid ShotsUno project.', 'error');
+            return;
+        }
+        const isShotsuno = parsed.format === SHOTSUNO_FORMAT && parsed.project;
+        const isLegacyExport = parsed.format === 'shotsuno-project' && parsed.project;
+        if (!isShotsuno && !isLegacyExport) {
+            await showAppAlert('This file is not a ShotsUno project.', 'error');
+            return;
+        }
+        if (isShotsuno && parsed.version > SHOTSUNO_VERSION) {
+            await showAppAlert('This project was created by a newer version of ShotsUno.', 'error');
+            return;
+        }
+        const record = parsed.project;
+        const baseName = record.name || filePath.split(/[\\/]/).pop().replace(/\.shotsuno$/, '');
+        let name = baseName;
+        if (projects.some(p => p.name === name)) name += ' (Imported)';
+        const id = 'project_' + Date.now();
+        record.id = id;
+        record.name = name;
+
+        const tx = db.transaction([PROJECTS_STORE], 'readwrite');
+        tx.objectStore(PROJECTS_STORE).put(record);
+        await new Promise((resolve, reject) => {
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+        });
+        projects.push({
+            id, name,
+            screenshotCount: record.screenshots?.length || 0,
+            filePath,
+            fileCreatedAt: parsed.metadata?.createdAt || new Date().toISOString()
+        });
+        saveProjectsMeta();
+        await switchProject(id);
+        updateProjectSelector();
+    } catch (e) {
+        console.error('Open project failed:', e);
+        await showAppAlert('Failed to open project: ' + e.message, 'error');
+    }
+}
+
 function saveProjectsMeta() {
     if (!db) return;
 
@@ -1467,6 +1589,11 @@ function saveProjectsMeta() {
         const store = transaction.objectStore(META_STORE);
         store.put({ key: 'projects', value: projects });
         store.put({ key: 'currentProject', value: currentProjectId });
+        // Mirror for the New Project window (separate WKWebView)
+        try {
+            localStorage.setItem('shotsunoProjectsMeta',
+                JSON.stringify(projects.map(p => ({ id: p.id, name: p.name, screenshotCount: p.screenshotCount || 0 }))));
+        } catch (e) {}
     } catch (e) {
         console.error('Error saving projects meta:', e);
     }
@@ -1651,6 +1778,7 @@ function saveState() {
         const transaction = db.transaction([PROJECTS_STORE], 'readwrite');
         const store = transaction.objectStore(PROJECTS_STORE);
         store.put(stateToSave);
+        scheduleProjectFileSave();
     } catch (e) {
         console.error('Error saving state:', e);
     }
@@ -3807,6 +3935,10 @@ function setupEventListeners() {
     });
 
     document.getElementById('new-project-btn').addEventListener('click', () => {
+        if (window.__TAURI__) {
+            window.__TAURI__.core.invoke('open_new_project_window');
+            return;
+        }
         document.getElementById('project-modal-title').textContent = 'New Project';
         document.getElementById('project-name-input').value = '';
         document.getElementById('project-modal-confirm').textContent = 'Create';
@@ -4119,9 +4251,29 @@ function setupEventListeners() {
         }
     }
     window.addEventListener('storage', syncWindowPrefs);
+
+    // The New Project window hands its request over via localStorage
+    async function processPendingNewProject() {
+        const raw = localStorage.getItem('pendingNewProject');
+        if (!raw) return;
+        localStorage.removeItem('pendingNewProject');
+        try {
+            const req = JSON.parse(raw);
+            await createProjectFromFile(req.name, req.filePath, req.duplicateFrom, req.createdAt);
+        } catch (e) {
+            console.error('Pending new project failed:', e);
+            await showAppAlert('Could not create the project: ' + e.message, 'error');
+        }
+    }
+    processPendingNewProject();
+    window.addEventListener('storage', (e) => {
+        if (e.key === 'pendingNewProject' && e.newValue) processPendingNewProject();
+    });
+
     let lastPolicyRefresh = 0;
     window.addEventListener('focus', () => {
         syncWindowPrefs();
+        processPendingNewProject();
         if (Date.now() - lastPolicyRefresh > 1000) {
             lastPolicyRefresh = Date.now();
             applyAiRegionUi();

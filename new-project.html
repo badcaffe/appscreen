@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>New Project</title>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --text-primary: #1d1d1f;
+            --text-secondary: #6e6e73;
+            --separator: rgba(0, 0, 0, 0.1);
+            --accent: #007aff;
+            --field-bg: rgba(0, 0, 0, 0.045);
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --text-primary: #fff;
+                --text-secondary: #a1a1a6;
+                --separator: rgba(255, 255, 255, 0.12);
+                --accent: #0a84ff;
+                --field-bg: rgba(255, 255, 255, 0.08);
+            }
+        }
+        html[data-theme="dark"] { --text-primary:#fff; --text-secondary:#a1a1a6;
+            --separator:rgba(255,255,255,0.12); --accent:#0a84ff; --field-bg:rgba(255,255,255,0.08); }
+        html[data-theme="light"] { --text-primary:#1d1d1f; --text-secondary:#6e6e73;
+            --separator:rgba(0,0,0,0.1); --accent:#007aff; --field-bg:rgba(0,0,0,0.045); }
+        html[data-theme="dark"] body { background: #1e1e20; }
+        html[data-theme="light"] body { background: #f6f6f8; }
+        @media (prefers-color-scheme: dark) {
+            html:not([data-theme="light"]) body { background: #1e1e20; }
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+            color: var(--text-primary); height: 100vh;
+            display: flex; flex-direction: column;
+            user-select: none; cursor: default; overflow: hidden;
+            padding: 24px 28px 20px;
+        }
+        .icon {
+            width: 56px; height: 56px; margin: 4px auto 14px;
+            border-radius: 50%; display: flex; align-items: center; justify-content: center;
+            background: rgba(10, 132, 255, 0.12); color: var(--accent);
+        }
+        .icon svg { width: 26px; height: 26px; }
+        h1 { font-size: 19px; font-weight: 700; text-align: center; margin-bottom: 20px; }
+
+        .field { margin-bottom: 16px; }
+        .field > label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+        input[type="text"], select {
+            width: 100%; padding: 8px 10px;
+            font-size: 13px;
+            color: var(--text-primary);
+            background: var(--field-bg);
+            border: 1px solid var(--separator);
+            border-radius: 7px;
+            outline: none;
+        }
+        input[type="text"]:focus, select:focus { border-color: var(--accent); }
+
+        /* Save location row */
+        .location-row { display: flex; gap: 8px; }
+        .location-path {
+            flex: 1; min-width: 0;
+            display: flex; align-items: center;
+            padding: 8px 10px;
+            font-size: 12px;
+            color: var(--text-secondary);
+            background: var(--field-bg);
+            border: 1px solid var(--separator);
+            border-radius: 7px;
+            overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+            direction: rtl; text-align: left;
+        }
+        .location-path.chosen { color: var(--text-primary); }
+        .choose-btn {
+            flex-shrink: 0; padding: 8px 14px;
+            font-size: 12px; font-weight: 500;
+            background: var(--field-bg);
+            color: var(--text-primary);
+            border: 1px solid var(--separator);
+            border-radius: 7px; cursor: pointer;
+        }
+        .choose-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+        .hint { font-size: 11px; color: var(--text-secondary); margin-top: 6px; line-height: 1.4; }
+        .error { font-size: 11px; color: #ff453a; margin-top: 6px; display: none; }
+
+        .footer { margin-top: auto; display: flex; gap: 10px; }
+        .btn { flex: 1; padding: 9px 16px; border-radius: 8px; font-size: 13px;
+               font-weight: 600; cursor: pointer; border: none; }
+        .btn-cancel { background: var(--field-bg); color: var(--text-primary); }
+        .btn-create { background: var(--accent); color: #fff; }
+        .btn-create:disabled { opacity: 0.45; cursor: default; }
+    </style>
+</head>
+<body>
+    <div class="icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
+        </svg>
+    </div>
+    <h1>New Project</h1>
+
+    <div class="field">
+        <label for="name">Project Name</label>
+        <input type="text" id="name" value="My App Screenshots" autocomplete="off" spellcheck="false">
+    </div>
+
+    <div class="field">
+        <label for="duplicate-from">Duplicate from</label>
+        <select id="duplicate-from">
+            <option value="">None (empty project)</option>
+        </select>
+    </div>
+
+    <div class="field">
+        <label>Save Location</label>
+        <div class="location-row">
+            <div class="location-path" id="path-display" title="Choose where the project file is saved">No location chosen</div>
+            <button class="choose-btn" id="choose-btn">Choose…</button>
+        </div>
+        <div class="hint">The project is saved as a <b>.shotsuno</b> file and every change is written back automatically.</div>
+        <div class="error" id="error-msg"></div>
+    </div>
+
+    <div class="footer">
+        <button class="btn btn-cancel" id="cancel-btn">Cancel</button>
+        <button class="btn btn-create" id="create-btn" disabled>Create</button>
+    </div>
+
+    <script>
+        (function () {
+            const stored = localStorage.getItem('effectiveTheme');
+            const pref = localStorage.getItem('themePreference') || 'auto';
+            let theme = stored || pref;
+            if (theme !== 'light' && theme !== 'dark') {
+                theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            document.documentElement.dataset.theme = theme;
+            document.documentElement.style.colorScheme = theme;
+        })();
+
+        function closeWindow() {
+            try {
+                if (window.__TAURI__) { window.__TAURI__.window.getCurrentWindow().close(); return; }
+            } catch (e) {}
+            window.close();
+        }
+
+        // Existing projects (mirrored by the main window) for duplication
+        try {
+            const list = JSON.parse(localStorage.getItem('shotsunoProjectsMeta') || '[]');
+            const sel = document.getElementById('duplicate-from');
+            list.forEach(p => {
+                const opt = document.createElement('option');
+                opt.value = p.id;
+                opt.textContent = p.name + (p.screenshotCount ? ` (${p.screenshotCount})` : '');
+                sel.appendChild(opt);
+            });
+        } catch (e) {}
+
+        const nameInput = document.getElementById('name');
+        const pathDisplay = document.getElementById('path-display');
+        const createBtn = document.getElementById('create-btn');
+        const errorEl = document.getElementById('error-msg');
+        let chosenPath = '';
+
+        function refreshCreateState() {
+            createBtn.disabled = !(nameInput.value.trim() && chosenPath);
+        }
+
+        function showError(msg) {
+            errorEl.textContent = msg;
+            errorEl.style.display = msg ? 'block' : 'none';
+        }
+
+        async function chooseLocation() {
+            showError('');
+            const name = (nameInput.value.trim() || 'My App Screenshots')
+                .replace(/[\\/:*?"<>|]/g, '-');
+            try {
+                const path = await window.__TAURI__.dialog.save({
+                    defaultPath: name + '.shotsuno',
+                    filters: [{ name: 'ShotsUno Project', extensions: ['shotsuno'] }]
+                });
+                if (!path) return;
+                chosenPath = path.endsWith('.shotsuno') ? path : path + '.shotsuno';
+                pathDisplay.textContent = chosenPath;
+                pathDisplay.classList.add('chosen');
+                pathDisplay.title = chosenPath;
+                refreshCreateState();
+            } catch (e) {
+                showError('Could not open the save dialog: ' + e.message);
+            }
+        }
+
+        async function create() {
+            const name = nameInput.value.trim();
+            if (!name) { showError('Please enter a project name.'); return; }
+            if (!chosenPath) { showError('Please choose a save location.'); return; }
+            // Hand the request to the main window via localStorage; it owns
+            // the IndexedDB project store and creates the .shotsuno file.
+            localStorage.setItem('pendingNewProject', JSON.stringify({
+                name: name,
+                duplicateFrom: document.getElementById('duplicate-from').value || null,
+                filePath: chosenPath,
+                createdAt: new Date().toISOString()
+            }));
+            closeWindow();
+        }
+
+        document.getElementById('choose-btn').addEventListener('click', chooseLocation);
+        nameInput.addEventListener('input', refreshCreateState);
+        createBtn.addEventListener('click', create);
+        document.getElementById('cancel-btn').addEventListener('click', closeWindow);
+        nameInput.focus();
+        nameInput.select();
+    </script>
+</body>
+</html>
