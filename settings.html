@@ -141,7 +141,7 @@
     </div>
     <div class="footer">
         <button class="btn btn-cancel" id="cancel-btn">Cancel</button>
-        <button class="btn btn-save" id="save-btn">Save Settings</button>
+        <button class="btn btn-save" id="save-btn">Apply</button>
     </div>
 
     <script src="llm.js"></script>
@@ -276,7 +276,15 @@
             localStorage.setItem('themePreference',
                 (document.querySelector('#theme-selector .theme-card.active') || { dataset: {} }).dataset.theme || 'auto');
 
-            closeWindow();
+            // Apply semantics: keep the window open and confirm briefly
+            const btn = document.getElementById('save-btn');
+            const original = btn.textContent;
+            btn.textContent = '✓ Applied';
+            btn.disabled = true;
+            setTimeout(() => {
+                btn.textContent = original;
+                btn.disabled = false;
+            }, 1200);
         });
 
         function closeWindow() {
