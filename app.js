@@ -1652,6 +1652,29 @@ function escapeHtmlText(v) {
     return String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
 }
 
+// ===== Inspector panel header ====================================
+const TAB_TITLES = {
+    library: 'Screenshots',
+    background: 'Background',
+    screenshot: 'Device',
+    text: 'Text',
+    elements: 'Elements',
+    popouts: 'Popouts'
+};
+
+let libraryView = localStorage.getItem('libraryView') || 'list';
+
+function updatePanelHeader(tab) {
+    const title = document.getElementById('panel-title');
+    if (title) title.textContent = TAB_TITLES[tab] || '';
+    const toggle = document.getElementById('library-view-toggle');
+    if (toggle) {
+        toggle.style.display = tab === 'library' ? 'flex' : 'none';
+        toggle.querySelectorAll('.view-btn').forEach(b =>
+            b.classList.toggle('active', b.dataset.view === libraryView));
+    }
+}
+
 // ===== Screenshot library tab ====================================
 // Lists images from the project's watched folder; dragging one onto the
 // canvas replaces the current screenshot.
@@ -1666,6 +1689,7 @@ async function renderLibraryList() {
     folderEl.textContent = dir || 'No screenshots folder set';
 
     list.innerHTML = '';
+    list.classList.toggle('grid-view', libraryView === 'grid');
     if (!dir || !window.__TAURI__) {
         list.innerHTML = '<p class="library-empty">No screenshots folder configured.</p>';
         return;
@@ -4775,24 +4799,45 @@ function setupEventListeners() {
         const refreshBtn = document.getElementById('library-refresh');
         if (refreshBtn) refreshBtn.addEventListener('click', () => renderLibraryList());
 
+        // View format toggle (list / grid), persisted
+        const viewToggle = document.getElementById('library-view-toggle');
+        if (viewToggle) {
+            viewToggle.querySelectorAll('.view-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    libraryView = btn.dataset.view;
+                    localStorage.setItem('libraryView', libraryView);
+                    updatePanelHeader('library');
+                    renderLibraryList();
+                });
+            });
+        }
+
+        // Keep the panel header in sync with tab switches
+        document.querySelectorAll('.sidebar-right .tab').forEach(tabBtn => {
+            tabBtn.addEventListener('click', () => updatePanelHeader(tabBtn.dataset.tab));
+        });
+        updatePanelHeader(document.querySelector('.sidebar-right .tab.active')?.dataset.tab || 'background');
+
         // Drag from the library onto the device preview replaces the shot
         const wrapper = document.getElementById('canvas-wrapper');
         if (wrapper) {
             const hasFile = (e) => Array.from(e.dataTransfer?.types || []).includes('application/x-shotsuno-file');
+            const canvasEl = document.getElementById('preview-canvas');
+            const setDropHighlight = (on) => {
+                if (canvasEl) canvasEl.classList.toggle('library-drop-active', on);
+            };
             wrapper.addEventListener('dragover', (e) => {
                 if (!hasFile(e) || state.screenshots.length === 0) return;
                 e.preventDefault();
                 e.stopPropagation();
                 e.dataTransfer.dropEffect = 'copy';
-                wrapper.classList.add('library-drop-active');
+                setDropHighlight(true);
             });
             wrapper.addEventListener('dragleave', (e) => {
-                if (!wrapper.contains(e.relatedTarget)) {
-                    wrapper.classList.remove('library-drop-active');
-                }
+                if (!wrapper.contains(e.relatedTarget)) setDropHighlight(false);
             });
             wrapper.addEventListener('drop', async (e) => {
-                wrapper.classList.remove('library-drop-active');
+                setDropHighlight(false);
                 if (!hasFile(e)) return;
                 e.preventDefault();
                 e.stopPropagation();
