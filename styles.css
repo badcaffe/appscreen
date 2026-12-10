@@ -4912,3 +4912,71 @@ body.lang-menu-open .resize-handle.active {
 .projects-empty .add-btn {
     width: 100%;
 }
+
+/* --- Unified toolbar drag region & project rows ------------------ */
+/* The draggable strip spans the whole window width with the toolbar
+   band's height; interactive controls sit above it via z-index. */
+.tauri-titlebar {
+    left: 0;
+    right: 0;
+    height: 46px;
+    z-index: 5;
+    background: transparent;
+}
+
+/* Keep band controls clickable above the drag layer */
+.sidebar-right .sidebar-header {
+    z-index: 20;
+}
+
+.project-toolbar {
+    position: absolute;
+    top: 0;
+    right: 14px;
+    height: 46px;
+    display: flex;
+    align-items: center;
+    padding: 0;
+    z-index: 20;
+}
+
+.sidebar .sidebar-content {
+    padding-top: 52px;
+}
+
+/* Project rows: a bit taller, with an explicit expand/collapse button */
+.project-row {
+    padding: 9px 8px;
+}
+
+.project-row-chevron-btn {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    border-radius: 4px;
+}
+
+.project-row-chevron-btn:hover {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+}
+
+.project-row-chevron-btn svg {
+    transition: transform 0.15s ease;
+}
+
+.project-row-chevron-btn.open svg {
+    transform: rotate(90deg);
+}
+
+/* The project toolbar is absolutely positioned inside the sidebar */
+.sidebar {
+    position: relative;
+}

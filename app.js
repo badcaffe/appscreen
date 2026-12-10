@@ -1787,6 +1787,7 @@ async function startProjectWatching() {
 // Device screenshot groups and Meta Data live under the expanded
 // project as independent collapsible subsections.
 const subsectionExpanded = {}; // key -> bool (device id, 'meta')
+const projectCollapsed = {}; // projectId -> true when explicitly collapsed
 
 // Cached so it survives being detached while collapsed
 let _screenshotSectionEl = null;
@@ -1961,7 +1962,7 @@ function updateProjectSelector() {
     container.innerHTML = '';
 
     projects.forEach(project => {
-        const isExpanded = project.id === currentProjectId;
+        const isExpanded = project.id === currentProjectId && !projectCollapsed[project.id];
         const row = document.createElement('div');
         row.className = 'project-row' + (isExpanded ? ' expanded' : '');
         row.dataset.projectId = project.id;
@@ -1985,6 +1986,29 @@ function updateProjectSelector() {
                 <button class="project-row-menu-item" data-action="close">Close</button>
             </div>`;
         row.appendChild(wrap);
+
+        // Explicit expand/collapse button (far right)
+        const chevronBtn = document.createElement('button');
+        chevronBtn.className = 'project-row-chevron-btn' + (isExpanded ? ' open' : '');
+        chevronBtn.title = isExpanded ? 'Collapse' : 'Expand';
+        chevronBtn.innerHTML = `
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <polyline points="9 6 15 12 9 18"/>
+            </svg>`;
+        chevronBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (isExpanded) {
+                projectCollapsed[project.id] = true;
+                updateProjectSelector();
+            } else if (project.id === currentProjectId) {
+                delete projectCollapsed[project.id];
+                updateProjectSelector();
+            } else {
+                delete projectCollapsed[project.id];
+                switchProject(project.id);
+            }
+        });
+        row.appendChild(chevronBtn);
 
         const menuBtn = wrap.querySelector('.project-row-menu-btn');
         const menu = wrap.querySelector('.project-row-menu');
@@ -2012,7 +2036,12 @@ function updateProjectSelector() {
                 switchProject(project.id);
             });
         } else {
-            name.addEventListener('click', () => {}); // expanded, no toggle
+            name.addEventListener('click', () => {
+                if (projectCollapsed[project.id]) {
+                    delete projectCollapsed[project.id];
+                    updateProjectSelector();
+                }
+            });
         }
 
         container.appendChild(row);
