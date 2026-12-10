@@ -4069,7 +4069,7 @@ html.tauri-app {
 
 /* Sidebar content starts below the traffic lights */
 html.tauri-app .sidebar:not(.sidebar-right) .sidebar-content {
-    padding-top: 46px;
+    padding-top: 52px;
 }
 
 /* --- Inspector toolbar: Finder-style segmented pill ------------ */
