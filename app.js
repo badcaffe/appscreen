@@ -1652,6 +1652,94 @@ function escapeHtmlText(v) {
     return String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
 }
 
+// ===== Screenshot library tab ====================================
+// Lists images from the project's watched folder; dragging one onto the
+// canvas replaces the current screenshot.
+const _libraryThumbCache = new Map(); // path -> object URL
+
+async function renderLibraryList() {
+    const list = document.getElementById('library-list');
+    const folderEl = document.getElementById('library-folder');
+    if (!list) return;
+    const meta = getProjectMeta();
+    const dir = meta?.watchDir;
+    folderEl.textContent = dir || 'No screenshots folder set';
+
+    list.innerHTML = '';
+    if (!dir || !window.__TAURI__) {
+        list.innerHTML = '<p class="library-empty">No screenshots folder configured.</p>';
+        return;
+    }
+
+    let files = [];
+    try {
+        files = await window.__TAURI__.core.invoke('list_directory_images', { path: dir });
+    } catch (e) {
+        list.innerHTML = '<p class="library-empty">Could not read the folder.</p>';
+        return;
+    }
+    if (!files.length) {
+        list.innerHTML = '<p class="library-empty">No screenshots in this folder yet.</p>';
+        return;
+    }
+
+    for (const f of files.slice(0, 200)) {
+        const item = document.createElement('div');
+        item.className = 'library-item';
+        item.draggable = true;
+        item.dataset.path = f.path;
+        item.title = f.name;
+
+        const thumb = document.createElement('img');
+        thumb.className = 'library-thumb';
+        thumb.draggable = false;
+        const name = document.createElement('span');
+        name.className = 'library-name';
+        name.textContent = f.name;
+
+        item.appendChild(thumb);
+        item.appendChild(name);
+
+        // Lazy thumbnail via the Rust reader (fs scope does not apply)
+        (async () => {
+            try {
+                let url = _libraryThumbCache.get(f.path);
+                if (!url) {
+                    const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path: f.path });
+                    const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+                    url = URL.createObjectURL(new Blob([view]));
+                    _libraryThumbCache.set(f.path, url);
+                }
+                thumb.src = url;
+            } catch (e) {
+                thumb.style.visibility = 'hidden';
+            }
+        })();
+
+        item.addEventListener('dragstart', (e) => {
+            e.dataTransfer.effectAllowed = 'copy';
+            e.dataTransfer.setData('application/x-shotsuno-file', f.path);
+            e.dataTransfer.setData('text/plain', f.path);
+        });
+
+        list.appendChild(item);
+    }
+}
+
+// Replace the current screenshot's image with the given data URL
+async function replaceCurrentScreenshotWith(dataUrl, name) {
+    const screenshot = state.screenshots[state.selectedIndex];
+    if (!screenshot) return;
+    const img = await loadImageFromDataUrl(dataUrl);
+    const lang = state.currentLanguage;
+    if (!screenshot.localizedImages) screenshot.localizedImages = {};
+    screenshot.localizedImages[lang] = { image: img, src: dataUrl, name };
+    screenshot.image = img;
+    updateScreenshotList();
+    updateCanvas();
+    saveState();
+}
+
 // ===== Watched screenshots folder ================================
 // New images dropped into the project's watched folder are imported into
 // the device group matching their resolution (created on demand).
@@ -4677,6 +4765,56 @@ function setupEventListeners() {
             applyAiRegionUi();
         }
     });
+
+    // Library tab: render on activation; refresh button
+    {
+        const libraryTab = document.querySelector('.tab[data-tab="library"]');
+        if (libraryTab) {
+            libraryTab.addEventListener('click', () => renderLibraryList());
+        }
+        const refreshBtn = document.getElementById('library-refresh');
+        if (refreshBtn) refreshBtn.addEventListener('click', () => renderLibraryList());
+
+        // Drag from the library onto the device preview replaces the shot
+        const wrapper = document.getElementById('canvas-wrapper');
+        if (wrapper) {
+            const hasFile = (e) => Array.from(e.dataTransfer?.types || []).includes('application/x-shotsuno-file');
+            wrapper.addEventListener('dragover', (e) => {
+                if (!hasFile(e) || state.screenshots.length === 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = 'copy';
+                wrapper.classList.add('library-drop-active');
+            });
+            wrapper.addEventListener('dragleave', (e) => {
+                if (!wrapper.contains(e.relatedTarget)) {
+                    wrapper.classList.remove('library-drop-active');
+                }
+            });
+            wrapper.addEventListener('drop', async (e) => {
+                wrapper.classList.remove('library-drop-active');
+                if (!hasFile(e)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const path = e.dataTransfer.getData('application/x-shotsuno-file');
+                if (!path) return;
+                try {
+                    const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path });
+                    const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+                    const dataUrl = await new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onloadend = () => resolve(reader.result);
+                        reader.onerror = reject;
+                        reader.readAsDataURL(new Blob([view]));
+                    });
+                    const name = path.split(/[\\/]/).pop();
+                    await replaceCurrentScreenshotWith(dataUrl, name);
+                } catch (err) {
+                    console.warn('Library replace failed:', err);
+                }
+            });
+        }
+    }
 
     // Output size dropdown
     const outputDropdown = document.getElementById('output-size-dropdown');

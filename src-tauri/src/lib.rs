@@ -136,6 +136,50 @@ fn save_project_file(path: String, contents: String) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+struct DirImage {
+    name: String,
+    path: String,
+    modified: u64,
+}
+
+/// List image files in a directory (for the screenshot library tab),
+/// newest first.
+#[tauri::command]
+fn list_directory_images(path: String) -> Result<Vec<DirImage>, String> {
+    let dir = std::fs::read_dir(&path).map_err(|e| e.to_string())?;
+    let mut items = Vec::new();
+    for entry in dir.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let ext = p
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic") {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        items.push(DirImage {
+            name: p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path: p.to_string_lossy().into_owned(),
+            modified,
+        });
+    }
+    items.sort_by(|a, b| b.modified.cmp(&a.modified));
+    Ok(items)
+}
+
 /// Read an arbitrary local file as bytes (used by the watched-folder
 /// importer; bypasses the fs-plugin scope which only covers grants).
 #[tauri::command]
@@ -253,6 +297,7 @@ pub fn run() {
             get_default_watch_dir,
             set_watch_dir,
             read_binary_file,
+            list_directory_images,
             frontend_ready,
             take_pending_open_file
         ])

@@ -305,6 +305,12 @@
         <div class="sidebar sidebar-right">
             <div class="sidebar-header">
                 <div class="tabs">
+                    <button class="tab" data-tab="library" title="Screenshots">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
+                        </svg>
+                        <span>Screenshots</span>
+                    </button>
                     <button class="tab active" data-tab="background" title="Background">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <rect x="3" y="3" width="18" height="18" rx="2"/>
@@ -349,6 +355,22 @@
 
             <div class="sidebar-content">
             <!-- Background Tab -->
+            <div class="tab-content" id="tab-library">
+                <div class="library-header">
+                    <span id="library-folder">Screenshots folder</span>
+                    <button class="library-refresh" id="library-refresh" title="Refresh">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M23 4v6h-6M1 20v-6h6"/>
+                            <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>
+                        </svg>
+                    </button>
+                </div>
+                <div class="library-list" id="library-list">
+                    <!-- Files from the watched folder -->
+                </div>
+                <p class="library-hint">Drag a file onto the device preview in the center to replace the screenshot.</p>
+            </div>
+
             <div class="tab-content active" id="tab-background">
                 <div class="control-group">
                     <label class="control-label">Background Type</label>

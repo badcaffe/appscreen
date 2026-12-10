@@ -4991,3 +4991,104 @@ body.lang-menu-open .resize-handle.active {
 .sidebar-right .sidebar-header .tabs {
     pointer-events: auto;
 }
+
+/* --- Screenshot library tab ------------------------------------- */
+.library-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.library-header span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
+}
+
+.library-refresh {
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    border-radius: 5px;
+}
+
+.library-refresh:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+.library-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: calc(100vh - 260px);
+    overflow-y: auto;
+}
+
+.library-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    cursor: grab;
+}
+
+.library-item:hover {
+    background: var(--bg-tertiary);
+}
+
+.library-item:active {
+    cursor: grabbing;
+}
+
+.library-thumb {
+    width: 34px;
+    height: 44px;
+    object-fit: cover;
+    border-radius: 4px;
+    background: var(--bg-tertiary);
+    flex-shrink: 0;
+}
+
+.library-name {
+    font-size: 11px;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.library-empty {
+    font-size: 11px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+    padding: 6px 2px;
+}
+
+.library-hint {
+    font-size: 10px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+    margin-top: 10px;
+}
+
+/* Drop highlight while dragging a library file over the preview */
+.canvas-wrapper.library-drop-active {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 4px;
+}
