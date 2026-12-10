@@ -1933,7 +1933,7 @@ function updateProjectSelector() {
             </button>
             <div class="project-row-menu">
                 <button class="project-row-menu-item" data-action="rename">Rename…</button>
-                <button class="project-row-menu-item danger" data-action="delete">Delete</button>
+                <button class="project-row-menu-item" data-action="close">Close</button>
             </div>`;
         row.appendChild(wrap);
 
@@ -1951,10 +1951,10 @@ function updateProjectSelector() {
             menu.classList.remove('open');
             openRenameProjectModal(project.id);
         });
-        wrap.querySelector('[data-action="delete"]').addEventListener('click', (e) => {
+        wrap.querySelector('[data-action="close"]').addEventListener('click', (e) => {
             e.stopPropagation();
             menu.classList.remove('open');
-            openDeleteProjectModal(project.id);
+            closeProject(project.id);
         });
 
         // Click on the row expands it (accordion: only one open at a time)
@@ -2604,30 +2604,16 @@ function openRenameProjectModal(projectId = currentProjectId) {
     document.getElementById('project-name-input').focus();
 }
 
-async function openDeleteProjectModal(projectId = currentProjectId) {
-    const project = projects.find(p => p.id === projectId);
-    _pendingProjectActionId = projectId;
-    document.getElementById('delete-project-message').textContent =
-        `Are you sure you want to delete "${project ? project.name : 'this project'}"? This cannot be undone.`;
-    document.getElementById('delete-project-modal').classList.add('visible');
-}
-
-// Delete current project
-async function deleteProject(projectId = currentProjectId) {
-    // Remove from projects list
+// Close a project: removes it from the sidebar list immediately (no
+// confirmation). The .shotsuno file stays on disk and can be reopened.
+async function closeProject(projectId = currentProjectId) {
     const index = projects.findIndex(p => p.id === projectId);
-    if (index > -1) {
-        projects.splice(index, 1);
-    }
+    if (index === -1) return;
 
-    // Delete from IndexedDB
-    if (db) {
-        const transaction = db.transaction([PROJECTS_STORE], 'readwrite');
-        const store = transaction.objectStore(PROJECTS_STORE);
-        store.delete(projectId);
-    }
+    const wasCurrent = projectId === currentProjectId;
+    projects.splice(index, 1);
 
-    // Deleting the last project leaves a fresh empty one behind
+    // Closing the last project leaves a fresh empty one behind
     if (projects.length === 0) {
         const id = 'project_' + Date.now();
         projects.push({ id, name: 'Default Project', screenshotCount: 0 });
@@ -2638,13 +2624,14 @@ async function deleteProject(projectId = currentProjectId) {
     }
 
     saveProjectsMeta();
-    if (projectId === currentProjectId) {
+    if (wasCurrent) {
         await switchProject(projects[0].id);
     } else {
         updateProjectSelector();
     }
 }
 
+// Delete current project
 async function duplicateProject(sourceProjectId, customName) {
     if (!db) return;
 
@@ -4387,16 +4374,6 @@ function setupEventListeners() {
         }
     });
 
-    // Delete project modal buttons
-    document.getElementById('delete-project-cancel').addEventListener('click', () => {
-        document.getElementById('delete-project-modal').classList.remove('visible');
-    });
-
-    document.getElementById('delete-project-confirm').addEventListener('click', () => {
-        deleteProject(_pendingProjectActionId || currentProjectId);
-        document.getElementById('delete-project-modal').classList.remove('visible');
-    });
-
     // Export project backup
     // Apply style to all modal buttons
     document.getElementById('apply-style-cancel').addEventListener('click', () => {
@@ -4412,12 +4389,6 @@ function setupEventListeners() {
     document.getElementById('project-modal').addEventListener('click', (e) => {
         if (e.target.id === 'project-modal') {
             document.getElementById('project-modal').classList.remove('visible');
-        }
-    });
-
-    document.getElementById('delete-project-modal').addEventListener('click', (e) => {
-        if (e.target.id === 'delete-project-modal') {
-            document.getElementById('delete-project-modal').classList.remove('visible');
         }
     });
 
