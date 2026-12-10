@@ -93,13 +93,6 @@
     <div class="app-container">
         <!-- Unified toolbar (single strip across the whole window) -->
         <div class="app-toolbar" id="app-toolbar">
-            <div class="app-toolbar-left">
-                <button class="project-btn project-new-btn" id="new-project-btn" title="New Project">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M12 5v14M5 12h14"/>
-                    </svg>
-                </button>
-            </div>
             <div class="app-toolbar-center">
                 <div class="canvas-statusbar" id="canvas-statusbar">
                     <span id="statusbar-device"></span>
@@ -161,6 +154,14 @@
         <!-- Left Sidebar - Screenshots -->
         <div class="sidebar">
             <div class="sidebar-content">
+
+                <div class="project-toolbar">
+                    <button class="project-btn project-new-btn" id="new-project-btn" title="New Project">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 5v14M5 12h14"/>
+                        </svg>
+                    </button>
+                </div>
 
                 <div class="project-accordion" id="project-accordion">
                     <!-- Project rows rendered by JS -->

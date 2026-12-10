@@ -5365,3 +5365,61 @@ body.lang-menu-open .resize-handle.active {
 .tauri-titlebar {
     display: none !important;
 }
+
+/* --- Toolbar spans the canvas + inspector columns only ----------- */
+/* The left sidebar keeps its own full-height column (traffic lights,
+   project toolbar); the unified toolbar starts at the canvas edge. */
+.app-container {
+    grid-template-rows: 46px minmax(0, 1fr);
+}
+
+.app-toolbar {
+    grid-column: 2 / -1;
+    grid-row: 1;
+    padding-left: 12px;
+    z-index: 20;
+}
+
+.app-container > .sidebar:not(.sidebar-right) {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    max-height: 100vh;
+}
+
+.app-container > .canvas-area {
+    grid-column: 2;
+    grid-row: 2;
+}
+
+.app-container > .sidebar-right {
+    grid-column: 3;
+    grid-row: 2;
+}
+
+/* Left sidebar top spacing for the traffic lights returns */
+.sidebar:not(.sidebar-right) .sidebar-content {
+    padding-top: 52px;
+}
+
+.project-toolbar {
+    position: absolute;
+    top: 0;
+    right: 14px;
+    height: 46px;
+    display: flex;
+    align-items: center;
+    padding: 0;
+    z-index: 20;
+}
+
+/* Window dragging over the left column top uses the transparent strip */
+.tauri-titlebar {
+    display: block !important;
+    top: 0;
+    left: 0;
+    width: var(--sidebar-w, 240px);
+    right: auto;
+    height: 46px;
+    z-index: 5;
+    background: transparent;
+}
