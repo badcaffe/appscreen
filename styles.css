@@ -4889,3 +4889,26 @@ body.lang-menu-open .resize-handle.active {
     color: var(--text-secondary);
     opacity: 0.7;
 }
+
+/* --- No project open ------------------------------------------- */
+.projects-empty {
+    padding: 18px 10px;
+    text-align: center;
+}
+
+.projects-empty-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.projects-empty-hint {
+    font-size: 11px;
+    color: var(--text-secondary);
+    line-height: 1.45;
+    margin: 6px 0 12px;
+}
+
+.projects-empty .add-btn {
+    width: 100%;
+}

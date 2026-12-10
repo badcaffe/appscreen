@@ -1451,6 +1451,10 @@ async function loadProjectsMeta() {
                 if (currentReq.result) {
                     currentProjectId = currentReq.result.value;
                 }
+                // Stale current id (closed project) or no projects at all
+                if (!projects.some(p => p.id === currentProjectId)) {
+                    currentProjectId = projects[0]?.id || null;
+                }
                 updateProjectSelector();
                 resolve();
             };
@@ -1918,6 +1922,28 @@ function renderSubsections(wrap, sectionEl) {
 function updateProjectSelector() {
     const container = document.getElementById('project-accordion');
     if (!container) return;
+
+    // No project open: show a quiet empty state instead of a project row
+    if (projects.length === 0) {
+        _screenshotSectionEl = _screenshotSectionEl || document.getElementById('screenshot-section');
+        if (_screenshotSectionEl?.parentElement) {
+            _screenshotSectionEl.parentElement.removeChild(_screenshotSectionEl);
+        }
+        container.innerHTML = '';
+        const empty = document.createElement('div');
+        empty.className = 'projects-empty';
+        empty.innerHTML = `
+            <p class="projects-empty-title">No project open</p>
+            <p class="projects-empty-hint">Create a new project or open an existing .shotsuno file.</p>
+            <button class="add-btn" id="empty-new-project-btn">New Project</button>`;
+        empty.querySelector('#empty-new-project-btn').addEventListener('click', () => {
+            if (window.__TAURI__) {
+                window.__TAURI__.core.invoke('open_new_project_window');
+            }
+        });
+        container.appendChild(empty);
+        return;
+    }
     // Detach the screenshot section (holds the file input + list) before
     // clearing, otherwise innerHTML='' destroys it and its listeners.
     // The element is cached so a collapsed section can be re-attached.
@@ -2083,7 +2109,7 @@ function initSync() {
 
 // Save state to IndexedDB for current project
 function saveState() {
-    if (!db) return;
+    if (!db || !currentProjectId) return;
 
     // Convert screenshots to base64 for storage, including per-screenshot settings and localized images
     const serializeScreenshots = (list) => list.map(s => {
@@ -2198,7 +2224,7 @@ function reconstructElementImages(elements) {
 
 // Load state from IndexedDB for current project
 function loadState() {
-    if (!db) return Promise.resolve();
+    if (!db || !currentProjectId) return Promise.resolve();
 
     return new Promise((resolve) => {
         try {
@@ -2572,6 +2598,7 @@ function resetStateToDefaults() {
 
 // Switch to a different project
 async function switchProject(projectId) {
+    if (!projectId || !projects.some(p => p.id === projectId)) return;
     // Save current project first
     saveState();
 
@@ -2632,13 +2659,16 @@ async function closeProject(projectId = currentProjectId) {
     const wasCurrent = projectId === currentProjectId;
     projects.splice(index, 1);
 
-    // Closing the last project leaves a fresh empty one behind
+    // Closing the last project leaves the app with no project open
     if (projects.length === 0) {
-        const id = 'project_' + Date.now();
-        projects.push({ id, name: 'Default Project', screenshotCount: 0 });
+        currentProjectId = null;
         saveProjectsMeta();
-        await switchProject(id);
+        resetStateToDefaults();
         updateProjectSelector();
+        updateScreenshotList();
+        syncUIWithState();
+        updateGradientStopsUI();
+        updateCanvas();
         return;
     }
 
