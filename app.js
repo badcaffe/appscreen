@@ -1630,10 +1630,137 @@ function saveProjectsMeta() {
 }
 
 // Update project selector dropdown
+// ===== Project subsections =======================================
+// Device screenshot groups and Meta Data live under the expanded
+// project as independent collapsible subsections.
+const subsectionExpanded = {}; // key -> bool (device id, 'meta')
+
+// Cached so it survives being detached while collapsed
+let _screenshotSectionEl = null;
+
+function subsectionKey(device) { return device; }
+
+function subsectionIsExpanded(key) {
+    const stored = subsectionExpanded[key];
+    if (stored !== undefined) return stored;
+    if (key === 'meta') return false;
+    return key === state.outputDevice;
+}
+
+function toggleSubsection(key) {
+    subsectionExpanded[key] = !subsectionIsExpanded(key);
+    updateProjectSelector();
+}
+
+async function activateGroupAndSelect(device, index) {
+    if (device !== state.outputDevice) {
+        await switchDeviceGroup(device);
+    }
+    state.selectedIndex = index;
+    updateScreenshotList();
+    syncUIWithState();
+    updateGradientStopsUI();
+    updateCanvas();
+    updateProjectSelector();
+}
+
+function deviceNameMap() {
+    const map = {};
+    document.querySelectorAll('.output-size-menu .device-option').forEach(o => {
+        map[o.dataset.device] = (o.querySelector('.device-option-name')?.textContent || o.dataset.device).trim();
+    });
+    return map;
+}
+
+function renderSubsections(wrap, sectionEl) {
+    const names = deviceNameMap();
+    const devices = Object.keys(state.deviceGroups);
+
+    devices.forEach(device => {
+        const expanded = subsectionIsExpanded(device);
+        const shots = state.deviceGroups[device].screenshots || [];
+
+        const header = document.createElement('div');
+        header.className = 'subsection-row' + (device === state.outputDevice ? ' active-group' : '');
+        header.innerHTML = `
+            <svg class="subsection-chevron${expanded ? ' open' : ''}" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <polyline points="9 6 15 12 9 18"/>
+            </svg>
+            <span class="subsection-name">Screenshots · ${names[device] || device}</span>
+            <span class="subsection-count">${shots.length}</span>`;
+        header.addEventListener('click', () => toggleSubsection(device));
+        wrap.appendChild(header);
+
+        if (!expanded) return;
+
+        if (device === state.outputDevice) {
+            // The full interactive list (with menus/drag) for the active group
+            if (sectionEl) {
+                wrap.appendChild(sectionEl);
+                sectionEl.style.display = 'block';
+            }
+        } else {
+            // Compact rows for other groups; clicking activates the group
+            const list = document.createElement('div');
+            list.className = 'subsection-list';
+            shots.forEach((shot, index) => {
+                const item = document.createElement('div');
+                item.className = 'subsection-item';
+                item.textContent = shot.name || 'Blank Screen';
+                item.addEventListener('click', () => activateGroupAndSelect(device, index));
+                list.appendChild(item);
+            });
+            if (shots.length === 0) {
+                const empty = document.createElement('div');
+                empty.className = 'subsection-empty';
+                empty.textContent = 'No screenshots in this group yet';
+                list.appendChild(empty);
+            }
+            wrap.appendChild(list);
+        }
+    });
+
+    // ---- Meta Data subsection ----
+    const metaExpanded = subsectionIsExpanded('meta');
+    const metaHeader = document.createElement('div');
+    metaHeader.className = 'subsection-row';
+    metaHeader.innerHTML = `
+        <svg class="subsection-chevron${metaExpanded ? ' open' : ''}" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <polyline points="9 6 15 12 9 18"/>
+        </svg>
+        <span class="subsection-name">Meta Data</span>`;
+    metaHeader.addEventListener('click', () => toggleSubsection('meta'));
+    wrap.appendChild(metaHeader);
+
+    if (metaExpanded) {
+        const meta = getProjectMeta();
+        const body = document.createElement('div');
+        body.className = 'subsection-meta';
+        const fileName = meta?.filePath ? meta.filePath.split(/[\\/]/).pop() : 'Not saved to a file yet';
+        const totalShots = Object.values(state.deviceGroups)
+            .reduce((sum, g) => sum + (g.screenshots?.length || 0), 0);
+        body.innerHTML = `
+            <div class="meta-row"><span>Project</span><b>${meta?.name || '—'}</b></div>
+            <div class="meta-row"><span>File</span><b>${fileName}</b></div>
+            <div class="meta-row"><span>Languages</span><b>${state.projectLanguages.length}</b></div>
+            <div class="meta-row"><span>Screenshots</span><b>${totalShots} (${Object.keys(state.deviceGroups).length} groups)</b></div>`;
+        wrap.appendChild(body);
+    }
+}
+
 function updateProjectSelector() {
     const container = document.getElementById('project-accordion');
     if (!container) return;
-    const section = document.getElementById('screenshot-section');
+    // Detach the screenshot section (holds the file input + list) before
+    // clearing, otherwise innerHTML='' destroys it and its listeners.
+    // The element is cached so a collapsed section can be re-attached.
+    if (!_screenshotSectionEl) {
+        _screenshotSectionEl = document.getElementById('screenshot-section');
+    }
+    const section = _screenshotSectionEl;
+    if (section && section.parentElement) {
+        section.parentElement.removeChild(section);
+    }
     container.innerHTML = '';
 
     projects.forEach(project => {
@@ -1693,10 +1820,12 @@ function updateProjectSelector() {
 
         container.appendChild(row);
 
-        // Expanded project: the screenshot section follows its row
-        if (isExpanded && section) {
-            container.appendChild(section);
-            section.style.display = 'block';
+        // Expanded project: subsections follow its row
+        if (isExpanded) {
+            const subs = document.createElement('div');
+            subs.className = 'project-subsections';
+            renderSubsections(subs, section);
+            container.appendChild(subs);
         }
     });
 }
@@ -8535,6 +8664,7 @@ function switchDeviceGroup(device) {
     updateScreenshotList();
     updateGradientStopsUI();
     updateCanvas();
+    updateProjectSelector();
 }
 
 // Rebuild in-memory Image objects from data URLs after switching groups
