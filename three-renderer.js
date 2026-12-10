@@ -759,8 +759,8 @@ function renderThreeJSToCanvas(targetCanvas, width, height) {
             // X uses smaller factor (1.1) since canvas is taller than wide (400x700 aspect)
             const availableSpaceY = (1 - screenshotScale) * 2;
             const availableSpaceX = (1 - screenshotScale) * 0.9;
-            const xOffset = ((ss.x - 50) / 50) * availableSpaceX;
-            const yOffset = -((ss.y - 50) / 50) * availableSpaceY; // Inverted for 3D
+            const xOffset = (ss.x / 100) * availableSpaceX;
+            const yOffset = -(ss.y / 100) * availableSpaceY; // Inverted for 3D
             phonePivot.position.set(
                 xOffset + basePositionOffset.x,
                 yOffset + basePositionOffset.y,
@@ -908,8 +908,8 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
     pivotToUse.scale.setScalar(screenshotScale);
     const availableSpaceY = (1 - screenshotScale) * 2;
     const availableSpaceX = (1 - screenshotScale) * 0.9;
-    const xOffset = ((ss.x - 50) / 50) * availableSpaceX;
-    const yOffset = -((ss.y - 50) / 50) * availableSpaceY;
+    const xOffset = (ss.x / 100) * availableSpaceX;
+    const yOffset = -(ss.y / 100) * availableSpaceY;
     pivotToUse.position.set(
         xOffset + basePositionOffset.x,
         yOffset + basePositionOffset.y,

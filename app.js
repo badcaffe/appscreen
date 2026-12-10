@@ -37,8 +37,8 @@ const state = {
         },
         screenshot: {
             scale: 70,
-            y: 60,
-            x: 50,
+            y: 10,
+            x: 0,
             rotation: 0,
             perspective: 0,
             cornerRadius: 24,
@@ -2230,7 +2230,7 @@ function saveState() {
 
     const stateToSave = {
         id: currentProjectId,
-        formatVersion: 3, // Version 3: per-device screenshot groups
+        formatVersion: 4, // Version 4: symmetric position values (-100..100)
         deviceGroups: deviceGroupsToSave,
         activeDevice: state.outputDevice,
         selectedIndex: state.selectedIndex,
@@ -2319,6 +2319,19 @@ function loadState() {
                         const dev = parsed.outputDevice || 'iphone-6.9';
                         parsed.deviceGroups = { [dev]: { screenshots: parsed.screenshots } };
                         parsed.outputDevice = dev;
+                    }
+                    // v4: position values became symmetric (-100..100,
+                    // 0 = centered); old values used 50 = centered
+                    if ((parsed.formatVersion || 0) < 4) {
+                        const convertPos = (s) => {
+                            if (!s) return;
+                            if (typeof s.x === 'number') s.x = Math.max(-100, Math.min(100, s.x - 50));
+                            if (typeof s.y === 'number') s.y = Math.max(-100, Math.min(100, s.y - 50));
+                        };
+                        Object.values(parsed.deviceGroups || {}).forEach(g =>
+                            (g.screenshots || []).forEach(shot => convertPos(shot.screenshot)));
+                        (parsed.screenshots || []).forEach(shot => convertPos(shot.screenshot));
+                        convertPos(parsed.defaults?.screenshot);
                     }
                     if (parsed.deviceGroups) {
                         state.deviceGroups = parsed.deviceGroups;
@@ -2613,8 +2626,8 @@ function resetStateToDefaults() {
         },
         screenshot: {
             scale: 70,
-            y: 60,
-            x: 50,
+            y: 10,
+            x: 0,
             rotation: 0,
             perspective: 0,
             cornerRadius: 24,
@@ -6823,14 +6836,14 @@ function updateTextUI(text) {
 
 function applyPositionPreset(preset) {
     const presets = {
-        'centered': { scale: 70, x: 50, y: 50, rotation: 0, perspective: 0 },
-        'bleed-bottom': { scale: 85, x: 50, y: 120, rotation: 0, perspective: 0 },
-        'bleed-top': { scale: 85, x: 50, y: -20, rotation: 0, perspective: 0 },
-        'float-center': { scale: 60, x: 50, y: 50, rotation: 0, perspective: 0 },
-        'tilt-left': { scale: 65, x: 50, y: 60, rotation: -8, perspective: 0 },
-        'tilt-right': { scale: 65, x: 50, y: 60, rotation: 8, perspective: 0 },
-        'perspective': { scale: 65, x: 50, y: 50, rotation: 0, perspective: 15 },
-        'float-bottom': { scale: 55, x: 50, y: 70, rotation: 0, perspective: 0 }
+        'centered': { scale: 70, x: 0, y: 0, rotation: 0, perspective: 0 },
+        'bleed-bottom': { scale: 85, x: 0, y: 70, rotation: 0, perspective: 0 },
+        'bleed-top': { scale: 85, x: 0, y: -70, rotation: 0, perspective: 0 },
+        'float-center': { scale: 60, x: 0, y: 0, rotation: 0, perspective: 0 },
+        'tilt-left': { scale: 65, x: 0, y: 10, rotation: -8, perspective: 0 },
+        'tilt-right': { scale: 65, x: 0, y: 10, rotation: 8, perspective: 0 },
+        'perspective': { scale: 65, x: 0, y: 0, rotation: 0, perspective: 15 },
+        'float-bottom': { scale: 55, x: 0, y: 20, rotation: 0, perspective: 0 }
     };
 
     const p = presets[preset];
@@ -8104,11 +8117,12 @@ function drawScreenshotToContext(context, dims, img, settings) {
         imgWidth = (img.width / img.height) * imgHeight;
     }
 
-    // Ensure minimum movement range so position works even at 100% scale
-    const moveX = Math.max(dims.width - imgWidth, dims.width * 0.15);
-    const moveY = Math.max(dims.height - imgHeight, dims.height * 0.15);
-    const x = (dims.width - imgWidth) / 2 + (settings.x / 100 - 0.5) * moveX;
-    const y = (dims.height - imgHeight) / 2 + (settings.y / 100 - 0.5) * moveY;
+    // Symmetric travel: 0% centered, -100% = image right edge on the
+    // canvas left edge, +100% = image left edge on the canvas right edge
+    const moveX = (dims.width + imgWidth) / 2;
+    const moveY = (dims.height + imgHeight) / 2;
+    const x = (dims.width - imgWidth) / 2 + (settings.x / 100) * moveX;
+    const y = (dims.height - imgHeight) / 2 + (settings.y / 100) * moveY;
     const centerX = x + imgWidth / 2;
     const centerY = y + imgHeight / 2;
 
@@ -8692,11 +8706,12 @@ function drawScreenshot() {
         imgWidth = (img.width / img.height) * imgHeight;
     }
 
-    // Ensure minimum movement range so position works even at 100% scale
-    const moveX = Math.max(dims.width - imgWidth, dims.width * 0.15);
-    const moveY = Math.max(dims.height - imgHeight, dims.height * 0.15);
-    const x = (dims.width - imgWidth) / 2 + (settings.x / 100 - 0.5) * moveX;
-    const y = (dims.height - imgHeight) / 2 + (settings.y / 100 - 0.5) * moveY;
+    // Symmetric travel: 0% centered, -100% = image right edge on the
+    // canvas left edge, +100% = image left edge on the canvas right edge
+    const moveX = (dims.width + imgWidth) / 2;
+    const moveY = (dims.height + imgHeight) / 2;
+    const x = (dims.width - imgWidth) / 2 + (settings.x / 100) * moveX;
+    const y = (dims.height - imgHeight) / 2 + (settings.y / 100) * moveY;
 
     // Center point for transformations
     const centerX = x + imgWidth / 2;
