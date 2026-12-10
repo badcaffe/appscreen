@@ -4594,3 +4594,14 @@ textarea {
     color: var(--accent);
     background: var(--accent-subtle);
 }
+
+/* Suspend sidebar resize grips while the language popover is open */
+body.lang-menu-open .resize-handle {
+    pointer-events: none;
+}
+
+body.lang-menu-open .resize-handle:hover,
+body.lang-menu-open .resize-handle.active {
+    background: transparent;
+    opacity: 0;
+}

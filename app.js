@@ -3989,6 +3989,21 @@ function setupEventListeners() {
         }
     });
 
+    // While the language menu is open, suspend the sidebar resize grips:
+    // the popover overlaps the inspector divider, and hovering it must not
+    // highlight the grip or start a drag. Observed so every open/close
+    // path (button, outside click, item select, translate) stays in sync.
+    {
+        const langMenuEl = document.getElementById('language-menu');
+        const syncLangMenuState = () => {
+            document.body.classList.toggle('lang-menu-open', langMenuEl.classList.contains('visible'));
+        };
+        new MutationObserver(syncLangMenuState).observe(langMenuEl, {
+            attributes: true,
+            attributeFilter: ['class']
+        });
+    }
+
     // Edit Languages button
     document.getElementById('edit-languages-btn').addEventListener('click', () => {
         openLanguagesModal();
