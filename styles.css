@@ -4847,3 +4847,45 @@ body.lang-menu-open .resize-handle.active {
 .project-subsections #screenshot-section h2 {
     display: none;
 }
+
+/* --- Meta Data editable fields ---------------------------------- */
+.subsection-meta {
+    padding: 2px 4px 6px;
+}
+
+.meta-field {
+    margin-bottom: 8px;
+}
+
+.meta-field label {
+    display: block;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 3px;
+}
+
+.meta-field input,
+.meta-field textarea {
+    width: 100%;
+    padding: 5px 7px;
+    font-size: 11px;
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border: 1px solid transparent;
+    border-radius: 5px;
+    outline: none;
+    resize: vertical;
+    font-family: inherit;
+}
+
+.meta-field input:focus,
+.meta-field textarea:focus {
+    border-color: var(--accent);
+}
+
+.meta-field input::placeholder,
+.meta-field textarea::placeholder {
+    color: var(--text-secondary);
+    opacity: 0.7;
+}

@@ -1,5 +1,9 @@
 // State management
 const state = {
+    appMetadata: {
+        name: '', subtitle: '', description: '', whatsNew: '',
+        keywords: '', appVersion: '1.0.0'
+    },
     // Per-device-group screenshot sets. state.screenshots always refs the
     // active group's array, so the rest of the codebase stays untouched.
     deviceGroups: { 'iphone-6.9': { screenshots: [] } },
@@ -1632,6 +1636,14 @@ function saveProjectsMeta() {
 }
 
 // Update project selector dropdown
+function escapeHtmlAttr(v) {
+    return String(v || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+function escapeHtmlText(v) {
+    return String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+}
+
 // ===== Watched screenshots folder ================================
 // New images dropped into the project's watched folder are imported into
 // the device group matching their resolution (created on demand).
@@ -1847,17 +1859,39 @@ function renderSubsections(wrap, sectionEl) {
     wrap.appendChild(metaHeader);
 
     if (metaExpanded) {
-        const meta = getProjectMeta();
         const body = document.createElement('div');
         body.className = 'subsection-meta';
-        const fileName = meta?.filePath ? meta.filePath.split(/[\\/]/).pop() : 'Not saved to a file yet';
-        const totalShots = Object.values(state.deviceGroups)
-            .reduce((sum, g) => sum + (g.screenshots?.length || 0), 0);
         body.innerHTML = `
-            <div class="meta-row"><span>Project</span><b>${meta?.name || '—'}</b></div>
-            <div class="meta-row"><span>File</span><b>${fileName}</b></div>
-            <div class="meta-row"><span>Languages</span><b>${state.projectLanguages.length}</b></div>
-            <div class="meta-row"><span>Screenshots</span><b>${totalShots} (${Object.keys(state.deviceGroups).length} groups)</b></div>`;
+            <div class="meta-field">
+                <label>Name</label>
+                <input type="text" data-meta="name" value="${escapeHtmlAttr(state.appMetadata.name)}" placeholder="App name">
+            </div>
+            <div class="meta-field">
+                <label>Subtitle</label>
+                <input type="text" data-meta="subtitle" value="${escapeHtmlAttr(state.appMetadata.subtitle)}" placeholder="30 characters max">
+            </div>
+            <div class="meta-field">
+                <label>Description</label>
+                <textarea data-meta="description" rows="4" placeholder="App description">${escapeHtmlText(state.appMetadata.description)}</textarea>
+            </div>
+            <div class="meta-field">
+                <label>What's new</label>
+                <textarea data-meta="whatsNew" rows="3" placeholder="Release notes">${escapeHtmlText(state.appMetadata.whatsNew)}</textarea>
+            </div>
+            <div class="meta-field">
+                <label>Keywords</label>
+                <input type="text" data-meta="keywords" value="${escapeHtmlAttr(state.appMetadata.keywords)}" placeholder="keyword1,keyword2">
+            </div>
+            <div class="meta-field">
+                <label>App Version</label>
+                <input type="text" data-meta="appVersion" value="${escapeHtmlAttr(state.appMetadata.appVersion)}" placeholder="1.0.0">
+            </div>`;
+        body.querySelectorAll('[data-meta]').forEach(input => {
+            input.addEventListener('input', () => {
+                state.appMetadata[input.dataset.meta] = input.value;
+                saveState();
+            });
+        });
         wrap.appendChild(body);
     }
 }
@@ -2079,6 +2113,7 @@ function saveState() {
         outputDevice: state.outputDevice,
         customWidth: state.customWidth,
         customHeight: state.customHeight,
+        appMetadata: state.appMetadata || JSON.parse(JSON.stringify(DEFAULT_APP_METADATA)),
         currentLanguage: state.currentLanguage,
         projectLanguages: state.projectLanguages,
         defaults: state.defaults
@@ -2362,6 +2397,10 @@ function loadState() {
                     // Load defaults (new format) or use migrated settings
                     if (parsed.defaults) {
                         state.defaults = parsed.defaults;
+                        state.appMetadata = Object.assign(
+                            JSON.parse(JSON.stringify(DEFAULT_APP_METADATA)),
+                            parsed.appMetadata || {}
+                        );
                         // Ensure elements array exists (may be missing from older saves)
                         if (!state.defaults.elements) state.defaults.elements = [];
                     } else {
@@ -2410,7 +2449,17 @@ function convertProject() {
 }
 
 // Reset state to defaults (without clearing storage)
+const DEFAULT_APP_METADATA = {
+    name: '',
+    subtitle: '',
+    description: '',
+    whatsNew: '',
+    keywords: '',
+    appVersion: '1.0.0'
+};
+
 function resetStateToDefaults() {
+    state.appMetadata = JSON.parse(JSON.stringify(DEFAULT_APP_METADATA));
     state.deviceGroups = { 'iphone-6.9': { screenshots: [] } };
     state.screenshots = state.deviceGroups['iphone-6.9'].screenshots;
     state.selectedIndex = 0;
