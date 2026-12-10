@@ -4938,6 +4938,7 @@ function setupEventListeners() {
             document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
             tabBtn.classList.add('active');
             document.getElementById('tab-' + savedTab).classList.add('active');
+            updatePanelHeader(savedTab);
         }
     }
 

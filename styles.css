@@ -4940,8 +4940,20 @@ body.lang-menu-open .resize-handle.active {
     z-index: 20;
 }
 
-.sidebar .sidebar-content {
+.sidebar:not(.sidebar-right) .sidebar-content {
     padding-top: 52px;
+}
+
+.sidebar-right .sidebar-header {
+    margin-bottom: 4px;
+}
+
+.sidebar-right .sidebar-content {
+    padding-top: 8px;
+}
+
+.sidebar-right .panel-header {
+    padding-bottom: 8px;
 }
 
 /* Project rows: a bit taller, with an explicit expand/collapse button */
