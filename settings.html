@@ -146,6 +146,7 @@
                     <h4>AI Translation Provider</h4>
                     <p class="desc">Choose which AI provider to use for translations. API keys are stored locally on your machine.</p>
                     <select id="ai-provider-select"></select>
+                    <p id="region-note" style="display: none; font-size: 11px; color: #ff9f0a; line-height: 1.4; margin-top: 8px;"></p>
                 </div>
                 <div id="provider-sections"></div>
             </div>
@@ -308,6 +309,71 @@
 
         renderProviderSections();
         loadSettingsIntoForm();
+
+        // ----- AI region policy (same rules as the main window) -----
+        const AI_CHINA_PROVIDERS = new Set(['deepseek', 'zai', 'bigmodel', 'qwen', 'minimax']);
+        const AI_EU_ALPHA3 = new Set([
+            'AUT','BEL','BGR','HRV','CYP','CZE','DNK','EST','FIN','FRA',
+            'DEU','GRC','HUN','IRL','ITA','LVA','LTU','LUX','MLT','NLD',
+            'POL','PRT','ROU','SVK','SVN','ESP','SWE'
+        ]);
+
+        function providerBlockedByPolicy(provider, region) {
+            if (region === 'china' || region === 'unknown') return true;
+            if (region === 'eu') {
+                if (provider === 'custom') return true; // unclassifiable endpoint
+                return AI_CHINA_PROVIDERS.has(provider);
+            }
+            return false;
+        }
+
+        async function applyRegionPolicy() {
+            let code = null;
+            try {
+                if (window.__TAURI__) {
+                    code = await window.__TAURI__.core.invoke('get_storefront_country');
+                }
+            } catch (e) { code = null; }
+            const c = code ? String(code).toUpperCase() : null;
+            const region = !c ? 'unknown' : c === 'CHN' ? 'china' : AI_EU_ALPHA3.has(c) ? 'eu' : 'other';
+
+            const sel = document.getElementById('ai-provider-select');
+            const note = document.getElementById('region-note');
+            Array.from(sel.options).forEach(o => {
+                o.disabled = providerBlockedByPolicy(o.value, region);
+            });
+
+            if (region === 'china' || region === 'unknown') {
+                note.textContent = region === 'china'
+                    ? 'AI features are unavailable in your App Store region.'
+                    : 'Your App Store region could not be determined, so AI features are disabled.';
+                note.style.display = 'block';
+                document.getElementById('provider-sections').style.display = 'none';
+                document.querySelector('#panel-ai .section').style.opacity = '0.5';
+                document.getElementById('ai-provider-select').disabled = true;
+                // keep the rest of the panel usable (General tab etc.)
+            } else if (region === 'eu') {
+                note.textContent = 'In your App Store region, only EU/US AI providers are available.';
+                note.style.display = 'block';
+                document.getElementById('provider-sections').style.display = '';
+                document.getElementById('ai-provider-select').disabled = false;
+                // If the saved provider is now blocked, switch to the first allowed one
+                if (providerBlockedByPolicy(sel.value, region)) {
+                    const firstOk = Array.from(sel.options).find(o => !o.disabled);
+                    if (firstOk) {
+                        sel.value = firstOk.value;
+                        sel.dispatchEvent(new Event('change'));
+                    }
+                }
+            } else {
+                note.style.display = 'none';
+                document.getElementById('provider-sections').style.display = '';
+                document.getElementById('ai-provider-select').disabled = false;
+            }
+        }
+        applyRegionPolicy();
+        // Re-check whenever this window regains focus (storefront may change)
+        window.addEventListener('focus', () => applyRegionPolicy());
     </script>
 </body>
 </html>

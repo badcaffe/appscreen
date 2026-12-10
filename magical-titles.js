@@ -98,6 +98,7 @@ function parseDataUrl(dataUrl) {
  * @returns {Promise<string>} - Response text
  */
 async function generateTitlesWithAnthropic(apiKey, images, prompt) {
+    await assertAiAllowed('anthropic');
     const model = getSelectedModel('anthropic');
 
     // Build content array with images first, then text
@@ -151,6 +152,7 @@ async function generateTitlesWithAnthropic(apiKey, images, prompt) {
  * @returns {Promise<string>} - Response text
  */
 async function generateTitlesWithOpenAI(apiKey, images, prompt) {
+    await assertAiAllowed('openai');
     const model = getSelectedModel('openai');
 
     // Build content array with images and text
@@ -200,6 +202,7 @@ async function generateTitlesWithOpenAI(apiKey, images, prompt) {
  * @returns {Promise<string>} - Response text
  */
 async function generateTitlesWithGoogle(apiKey, images, prompt) {
+    await assertAiAllowed('google');
     const model = getSelectedModel('google');
 
     // Build parts array with images and text
@@ -448,7 +451,9 @@ Write all titles in ${langName}.`;
         console.error('Magical Titles error:', error);
         progressOverlay.remove();
 
-        if (error.message === 'AI_UNAVAILABLE') {
+        if (error.aiRegionBlocked) {
+            await showAppAlert(error.message.replace('AI_REGION_BLOCKED:', ''), 'error');
+        } else if (error.message === 'AI_UNAVAILABLE') {
             await showAppAlert('AI service unavailable. Please check your API key in Settings.', 'error');
         } else if (error instanceof SyntaxError) {
             await showAppAlert('Failed to parse AI response. Please try again.', 'error');

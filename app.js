@@ -1576,6 +1576,7 @@ function initSync() {
     setupPopoutEventListeners();
     setupSliderResetButtons();
     enhanceInspectorRanges();
+    applyAiRegionUi();
     initFontPicker();
     updateGradientStopsUI();
     updateCanvas();
@@ -4103,7 +4104,14 @@ function setupEventListeners() {
         }
     }
     window.addEventListener('storage', syncWindowPrefs);
-    window.addEventListener('focus', syncWindowPrefs);
+    let lastPolicyRefresh = 0;
+    window.addEventListener('focus', () => {
+        syncWindowPrefs();
+        if (Date.now() - lastPolicyRefresh > 1000) {
+            lastPolicyRefresh = Date.now();
+            applyAiRegionUi();
+        }
+    });
 
     // Output size dropdown
     const outputDropdown = document.getElementById('output-size-dropdown');
@@ -5347,7 +5355,9 @@ Translate to these language codes: ${targetLangs.join(', ')}`;
     } catch (error) {
         console.error('Translation error:', error);
 
-        if (error.message === 'Failed to fetch') {
+        if (error.aiRegionBlocked) {
+            setTranslateStatus(error.message.replace('AI_REGION_BLOCKED:', ''), 'error');
+        } else if (error.message === 'Failed to fetch') {
             setTranslateStatus('Connection failed. Check your API key in Settings.', 'error');
         } else if (error.message === 'AI_UNAVAILABLE' || error.message.includes('401') || error.message.includes('403')) {
             setTranslateStatus('Invalid API key. Update it in Settings (gear icon).', 'error');
@@ -5784,7 +5794,9 @@ Translate to these language codes: ${targetLangs.join(', ')}`;
         console.error('Translation error:', error);
         progressOverlay.remove();
 
-        if (error.message === 'Failed to fetch') {
+        if (error.aiRegionBlocked) {
+            await showAppAlert(error.message.replace('AI_REGION_BLOCKED:', ''), 'error');
+        } else if (error.message === 'Failed to fetch') {
             await showAppAlert('Connection failed. Check your API key in Settings.', 'error');
         } else if (error.message === 'AI_UNAVAILABLE' || error.message.includes('401') || error.message.includes('403')) {
             await showAppAlert('Invalid API key. Update it in Settings (gear icon).', 'error');
@@ -5799,6 +5811,7 @@ Translate to these language codes: ${targetLangs.join(', ')}`;
 // Qwen / MiniMax / Custom providers — they all share the same wire format.
 async function translateWithOpenAICompatible(apiKey, prompt) {
     const provider = getSelectedProvider();
+    await assertAiAllowed(getSelectedProvider());
     const config = llmProviders[provider];
     const model = getSelectedModel(provider);
     const baseUrl = (provider === 'custom'
@@ -5833,6 +5846,7 @@ async function translateWithOpenAICompatible(apiKey, prompt) {
 
 async function translateWithAnthropic(apiKey, prompt) {
     const model = getSelectedModel('anthropic');
+    await assertAiAllowed('anthropic');
     const response = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: {
@@ -5860,6 +5874,7 @@ async function translateWithAnthropic(apiKey, prompt) {
 
 async function translateWithOpenAI(apiKey, prompt) {
     const model = getSelectedModel('openai');
+    await assertAiAllowed('openai');
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: {
@@ -5891,6 +5906,7 @@ async function translateWithOpenAI(apiKey, prompt) {
 
 async function translateWithGoogle(apiKey, prompt) {
     const model = getSelectedModel('google');
+    await assertAiAllowed('google');
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
         method: "POST",
         headers: {
@@ -5919,6 +5935,82 @@ function setTranslateStatus(message, type) {
 
 // Settings modal functions
 // LLM configuration is in llm.js (llmProviders, getSelectedModel, getSelectedProvider)
+
+// ===== AI region policy ==========================================
+// AI availability is based on the user's App Store storefront:
+//   CHN                -> no AIGC at all
+//   EU / EEA (EU 27)   -> no China-based providers (EU/other models ok)
+//   other              -> everything allowed
+//   unavailable        -> fail closed (no AIGC)
+// The storefront is queried on demand (it can change) and never stored.
+const AI_CHINA_PROVIDERS = new Set(['deepseek', 'zai', 'bigmodel', 'qwen', 'minimax']);
+const AI_EU_ALPHA3 = new Set([
+    'AUT', 'BEL', 'BGR', 'HRV', 'CYP', 'CZE', 'DNK', 'EST', 'FIN', 'FRA',
+    'DEU', 'GRC', 'HUN', 'IRL', 'ITA', 'LVA', 'LTU', 'LUX', 'MLT', 'NLD',
+    'POL', 'PRT', 'ROU', 'SVK', 'SVN', 'ESP', 'SWE'
+]);
+
+async function getAiRegionPolicy() {
+    let code = null;
+    try {
+        if (window.__TAURI__) {
+            code = await window.__TAURI__.core.invoke('get_storefront_country');
+        }
+    } catch (e) {
+        console.warn('Storefront lookup failed:', e);
+        code = null;
+    }
+    if (!code) return { region: 'unknown', countryCode: null };
+    const c = String(code).toUpperCase();
+    if (c === 'CHN') return { region: 'china', countryCode: c };
+    if (AI_EU_ALPHA3.has(c)) return { region: 'eu', countryCode: c };
+    return { region: 'other', countryCode: c };
+}
+
+function aiProviderIsChinaBased(provider) {
+    // Custom endpoints cannot be classified: fail closed in strict regions
+    if (provider === 'custom') return null;
+    return AI_CHINA_PROVIDERS.has(provider);
+}
+
+function policyAllowsProvider(policy, provider) {
+    if (policy.region === 'china' || policy.region === 'unknown') return false;
+    const isChina = aiProviderIsChinaBased(provider);
+    if (policy.region === 'eu') return isChina === false;
+    return true;
+}
+
+function aiRegionErrorMessage(policy) {
+    if (policy.region === 'china') return 'AI features are unavailable in your App Store region.';
+    if (policy.region === 'unknown') return 'Your App Store region could not be determined, so AI features are disabled.';
+    if (policy.region === 'eu') return 'This AI provider is unavailable in your App Store region.';
+    return 'This AI provider is unavailable.';
+}
+
+// Disable the AI entry points when the region forbids AIGC entirely
+async function applyAiRegionUi() {
+    const policy = await getAiRegionPolicy();
+    const allowsAny = policy.region !== 'china' && policy.region !== 'unknown';
+    const reason = aiRegionErrorMessage(policy);
+    document.querySelectorAll('#magical-titles-btn, #ai-translate-btn, #translate-all-btn, .magic-translate-btn')
+        .forEach(el => {
+            el.disabled = !allowsAny;
+            el.style.opacity = allowsAny ? '' : '0.4';
+            if (!allowsAny) el.title = reason;
+        });
+    return policy;
+}
+
+// Single choke point used by every AI request path
+async function assertAiAllowed(provider) {
+    const policy = await getAiRegionPolicy();
+    if (!policyAllowsProvider(policy, provider)) {
+        const err = new Error('AI_REGION_BLOCKED:' + aiRegionErrorMessage(policy));
+        err.aiRegionBlocked = true;
+        throw err;
+    }
+    return policy;
+}
 
 // ===== macOS system accent color ==================================
 // Buttons follow the user's System Settings highlight color; blue as

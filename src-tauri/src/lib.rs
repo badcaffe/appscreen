@@ -1,6 +1,70 @@
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{Emitter, Manager};
 
+// Read the user's Apple App Store storefront (country/region) via
+// StoreKit. This is the region the AI availability policy is based on;
+// it may change over time, so it is queried on demand and never cached
+// on disk.
+#[cfg(target_os = "macos")]
+#[link(name = "StoreKit", kind = "framework")]
+extern "C" {}
+
+#[cfg(target_os = "macos")]
+fn read_storefront_country_code() -> Option<String> {
+    use objc2::rc::autoreleasepool;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use std::ffi::CStr;
+
+    autoreleasepool(|_| unsafe {
+        let cls = AnyClass::get(c"SKPaymentQueue")?;
+        let queue: *mut AnyObject = objc2::msg_send![cls, defaultQueue];
+        if queue.is_null() {
+            return None;
+        }
+        let storefront: *mut AnyObject = objc2::msg_send![queue, storefront];
+        if storefront.is_null() {
+            return None;
+        }
+        let country: *mut AnyObject = objc2::msg_send![storefront, countryCode];
+        if country.is_null() {
+            return None;
+        }
+        let utf8: *const std::os::raw::c_char = objc2::msg_send![country, UTF8String];
+        if utf8.is_null() {
+            return None;
+        }
+        Some(CStr::from_ptr(utf8).to_string_lossy().into_owned())
+    })
+}
+
+/// Returns the App Store storefront country code (ISO 3166-1 alpha-3),
+/// e.g. "CHN", "USA", "DEU". None when unavailable (fail-closed for AI).
+#[tauri::command]
+fn get_storefront_country(app: tauri::AppHandle) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        // SKPaymentQueue must be touched on the main thread
+        let (tx, rx) = std::sync::mpsc::channel();
+        if app
+            .run_on_main_thread(move || {
+                let _ = tx.send(read_storefront_country_code());
+            })
+            .is_err()
+        {
+            return None;
+        }
+        return rx
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .ok()
+            .flatten();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        None
+    }
+}
+
 // Read the macOS system accent color (System Settings -> Appearance).
 // AppleAccentColor: 0 red, 1 orange, 2 yellow, 3 green, 4 blue,
 // 5 purple, 6 pink, -1 graphite; unset = blue.
@@ -37,7 +101,7 @@ fn get_system_accent_color() -> Result<std::collections::HashMap<&'static str, S
 
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_system_accent_color])
+        .invoke_handler(tauri::generate_handler![get_system_accent_color, get_storefront_country])
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
