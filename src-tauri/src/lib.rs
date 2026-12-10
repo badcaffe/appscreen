@@ -215,6 +215,10 @@ pub fn run() {
                 MenuItemBuilder::with_id("open-project", "Open Project...")
                     .accelerator("CmdOrCtrl+Shift+O")
                     .build(handle)?;
+            let save_project =
+                MenuItemBuilder::with_id("save-project", "Save")
+                    .accelerator("CmdOrCtrl+S")
+                    .build(handle)?;
             let export_current = MenuItemBuilder::with_id("export-current", "Export Current")
                 .accelerator("CmdOrCtrl+E")
                 .build(handle)?;
@@ -225,6 +229,7 @@ pub fn run() {
             let file_menu = SubmenuBuilder::new(handle, "File")
                 .item(&new_project)
                 .item(&open_project)
+                .item(&save_project)
                 .separator()
                 .item(&import_screenshots)
                 .separator()

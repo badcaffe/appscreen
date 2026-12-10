@@ -1483,25 +1483,55 @@ function buildProjectFileJson(record, meta) {
 }
 
 let _fileSaveTimer = null;
+
+async function writeProjectFileToDisk() {
+    const meta = getProjectMeta();
+    if (!meta?.filePath || !window.__TAURI__) return false;
+    const record = await new Promise((resolve) => {
+        const tx = db.transaction([PROJECTS_STORE], 'readonly');
+        const req = tx.objectStore(PROJECTS_STORE).get(currentProjectId);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+    });
+    if (!record) return false;
+    const json = buildProjectFileJson(record, meta);
+    await window.__TAURI__.core.invoke('save_project_file', { path: meta.filePath, contents: json });
+    return true;
+}
+
 function scheduleProjectFileSave() {
     const meta = getProjectMeta();
     if (!meta?.filePath) return;
     clearTimeout(_fileSaveTimer);
-    _fileSaveTimer = setTimeout(async () => {
-        try {
-            const record = await new Promise((resolve) => {
-                const tx = db.transaction([PROJECTS_STORE], 'readonly');
-                const req = tx.objectStore(PROJECTS_STORE).get(currentProjectId);
-                req.onsuccess = () => resolve(req.result);
-                req.onerror = () => resolve(null);
-            });
-            if (!record) return;
-            const json = buildProjectFileJson(record, meta);
-            await window.__TAURI__.core.invoke('save_project_file', { path: meta.filePath, contents: json });
-        } catch (e) {
-            console.error('Auto-save to project file failed:', e);
-        }
+    _fileSaveTimer = setTimeout(() => {
+        writeProjectFileToDisk().catch(e => console.error('Auto-save to project file failed:', e));
     }, 400);
+}
+
+// File > Save (Cmd+S): flush the bound file immediately; projects that are
+// not bound yet pick a location first (Save As behaviour).
+async function saveProjectNow() {
+    if (!window.__TAURI__) return;
+    const meta = getProjectMeta();
+    if (!meta) return;
+    try {
+        clearTimeout(_fileSaveTimer);
+        if (!meta.filePath) {
+            const safeName = (meta.name || 'Project').replace(/[\\/:*?"<>|]/g, '-');
+            const path = await window.__TAURI__.dialog.save({
+                defaultPath: safeName + PROJECT_FILE_EXT,
+                filters: [{ name: 'ShotsUno Project', extensions: ['shotsuno'] }]
+            });
+            if (!path) return;
+            meta.filePath = path.endsWith(PROJECT_FILE_EXT) ? path : path + PROJECT_FILE_EXT;
+            meta.fileCreatedAt = meta.fileCreatedAt || new Date().toISOString();
+            saveProjectsMeta();
+        }
+        await writeProjectFileToDisk();
+    } catch (e) {
+        console.error('Save failed:', e);
+        await showAppAlert('Save failed: ' + e.message, 'error');
+    }
 }
 
 // Create a project bound to a .shotsuno file
