@@ -1770,63 +1770,8 @@ async function replaceCurrentScreenshotWith(dataUrl, name) {
 }
 
 // ===== Watched screenshots folder ================================
-// New images dropped into the project's watched folder are imported into
-// the device group matching their resolution (created on demand).
-const _watchedSeen = new Set();
-
-function deviceResolutionMap() {
-    const map = {};
-    document.querySelectorAll('.output-size-menu .device-option').forEach(o => {
-        const sizeText = o.querySelector('.device-option-size')?.textContent || '';
-        const m = sizeText.match(/(\d+)\s*[×x]\s*(\d+)/);
-        if (!m) return;
-        const w = parseInt(m[1], 10), h = parseInt(m[2], 10);
-        map[`${w}x${h}`] = o.dataset.device;
-        map[`${h}x${w}`] = o.dataset.device; // orientation-insensitive
-    });
-    return map;
-}
-
-function deviceTypeForGroup(device) {
-    if (device.startsWith('ipad')) return 'iPad';
-    if (device.startsWith('android')) return 'Android';
-    return 'iPhone';
-}
-
-function ensureDeviceGroup(device) {
-    if (!state.deviceGroups[device]) {
-        state.deviceGroups[device] = { screenshots: [] };
-    }
-    return state.deviceGroups[device];
-}
 
 // Append a screenshot to a specific device group (active or not)
-function addScreenshotToGroup(device, img, src, name, lang, deviceType) {
-    ensureDeviceGroup(device);
-    if (lang && !state.projectLanguages.includes(lang)) {
-        addProjectLanguage(lang);
-    }
-    const textDefaults = normalizeTextSettings(state.defaults.text);
-    state.defaults.text = textDefaults;
-
-    const localizedImages = {};
-    if (img && src) {
-        localizedImages[lang || 'en'] = { image: img, src, name };
-    }
-    state.deviceGroups[device].screenshots.push({
-        image: img || null,
-        name: name || 'Blank Screen',
-        deviceType: deviceType || deviceTypeForGroup(device),
-        localizedImages,
-        background: JSON.parse(JSON.stringify(state.defaults.background)),
-        screenshot: JSON.parse(JSON.stringify(state.defaults.screenshot)),
-        text: JSON.parse(JSON.stringify(textDefaults)),
-        elements: JSON.parse(JSON.stringify(state.defaults.elements || [])),
-        popouts: [],
-        overrides: {}
-    });
-}
-
 function loadImageFromDataUrl(dataUrl) {
     return new Promise((resolve, reject) => {
         const img = new Image();
@@ -1834,44 +1779,6 @@ function loadImageFromDataUrl(dataUrl) {
         img.onerror = () => reject(new Error('Could not decode image'));
         img.src = dataUrl;
     });
-}
-
-async function handleWatchedScreenshot(filePath) {
-    if (!window.__TAURI__ || _watchedSeen.has(filePath)) return;
-    _watchedSeen.add(filePath);
-    try {
-        // Read via the Rust command: the fs-plugin scope does not cover
-        // arbitrary watched-folder paths
-        const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path: filePath });
-        const dataUrl = await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(reader.result);
-            reader.onerror = reject;
-            // Rust returns Vec<u8> as a plain number array; wrap it so the
-            // Blob keeps the raw bytes instead of stringifying them
-            const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-            reader.readAsDataURL(new Blob([view]));
-        });
-        const img = await loadImageFromDataUrl(dataUrl);
-        const w = img.naturalWidth, h = img.naturalHeight;
-
-        // Resolution → device group; unknown sizes go to the custom group
-        const device = deviceResolutionMap()[`${w}x${h}`] || 'custom';
-        const name = filePath.split(/[\\/]/).pop();
-        const lang = detectLanguageFromFilename(name);
-        addScreenshotToGroup(device, img, dataUrl, name, lang);
-
-        // Surface the group and refresh every view
-        subsectionExpanded[device] = true;
-        if (device === state.outputDevice) {
-            updateScreenshotList();
-        }
-        updateProjectSelector();
-        updateCanvas();
-        saveState();
-    } catch (e) {
-        console.warn('Watched screenshot import failed:', filePath, e);
-    }
 }
 
 async function startProjectWatching() {
@@ -2229,9 +2136,14 @@ async function init() {
         }
         syncUIWithState();
         updateCanvas();
-        window.__TAURI__?.event.listen('screenshot-added', (e) => {
-            const p = e.payload?.path;
-            if (p) handleWatchedScreenshot(p);
+        // Watched folder changes only refresh the library list; the left
+        // sidebar is never modified automatically
+        let _libraryRefreshTimer = null;
+        window.__TAURI__?.event.listen('watch-folder-changed', () => {
+            const libraryVisible = document.querySelector('.tab[data-tab="library"]')?.classList.contains('active');
+            if (!libraryVisible) return;
+            clearTimeout(_libraryRefreshTimer);
+            _libraryRefreshTimer = setTimeout(() => renderLibraryList(), 200);
         });
         // A .shotsuno file was opened from Finder / double-clicked
         window.__TAURI__?.event.listen('open-project-file', (e) => {

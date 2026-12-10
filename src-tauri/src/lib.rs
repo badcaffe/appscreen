@@ -91,24 +91,22 @@ fn set_watch_dir(
     let app_handle = app.clone();
     let mut watcher = notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
         if let Ok(event) = res {
-            let created = matches!(event.kind, notify::EventKind::Create(_));
-            let renamed_in = matches!(
+            let relevant = matches!(
                 event.kind,
-                notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+                notify::EventKind::Create(_)
+                    | notify::EventKind::Remove(_)
+                    | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
             );
-            if created || renamed_in {
-                for p in event.paths {
-                    let ext = p.extension()
+            if relevant {
+                let has_image = event.paths.iter().any(|p| {
+                    let ext = p
+                        .extension()
                         .map(|e| e.to_string_lossy().to_lowercase())
                         .unwrap_or_default();
-                    if p.is_file()
-                        && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic")
-                    {
-                        let _ = app_handle.emit(
-                            "screenshot-added",
-                            serde_json::json!({ "path": p.to_string_lossy() }),
-                        );
-                    }
+                    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic")
+                });
+                if has_image {
+                    let _ = app_handle.emit("watch-folder-changed", serde_json::json!({}));
                 }
             }
         }
