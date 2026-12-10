@@ -5423,3 +5423,23 @@ body.lang-menu-open .resize-handle.active {
     z-index: 5;
     background: transparent;
 }
+
+/* --- Left sidebar: faded top that stays draggable ----------------- */
+.sidebar:not(.sidebar-right)::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 52px;
+    background: var(--bg-secondary);
+    -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
+    mask-image: linear-gradient(to bottom, #000 55%, transparent);
+    pointer-events: none;
+    z-index: 15;
+}
+
+/* Ensure the drag strip stays above the sidebar content */
+.tauri-titlebar {
+    z-index: 16;
+}
