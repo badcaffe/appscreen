@@ -4529,3 +4529,28 @@ textarea {
     width: 20px;
     height: 20px;
 }
+
+/* --- Inspector sliders: tighter gap, editable value ------------------ */
+.control-row {
+    gap: 6px;
+}
+
+.range-value-editable {
+    min-width: 44px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    padding: 1px 4px;
+    border-radius: 4px;
+    cursor: text;
+    transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.range-value-editable:hover {
+    background: var(--bg-tertiary);
+}
+
+.range-value-editable:focus {
+    outline: none;
+    background: var(--bg-tertiary);
+    box-shadow: 0 0 0 1.5px var(--accent);
+}

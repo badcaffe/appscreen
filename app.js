@@ -525,6 +525,51 @@ function moveElementLayer(id, direction) {
 }
 
 // Add reset buttons to all slider control rows
+// Inspector sliders: 0.1 step and click-to-edit value labels.
+// The value spans are already kept in sync by the per-slider handlers, so
+// editing writes back into the range and re-dispatches an input event.
+function enhanceInspectorRanges() {
+    document.querySelectorAll('.sidebar-right input[type="range"]').forEach(range => {
+        range.setAttribute('step', '0.1');
+        const valueEl = document.getElementById(range.id + '-value');
+        if (!valueEl || valueEl.dataset.editable === '1') return;
+        valueEl.dataset.editable = '1';
+        valueEl.classList.add('range-value-editable');
+        valueEl.setAttribute('contenteditable', 'true');
+        valueEl.setAttribute('spellcheck', 'false');
+        valueEl.setAttribute('inputmode', 'decimal');
+
+        let originalText = '';
+        valueEl.addEventListener('focus', () => {
+            originalText = valueEl.textContent;
+            const sel = window.getSelection();
+            const r = document.createRange();
+            r.selectNodeContents(valueEl);
+            sel.removeAllRanges();
+            sel.addRange(r);
+        });
+        valueEl.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); valueEl.blur(); }
+            else if (e.key === 'Escape') {
+                e.preventDefault();
+                valueEl.textContent = originalText;
+                valueEl.blur();
+            }
+        });
+        valueEl.addEventListener('blur', () => {
+            const m = valueEl.textContent.match(/-?\d+(\.\d+)?/);
+            const min = parseFloat(range.min);
+            const max = parseFloat(range.max);
+            if (!m) { valueEl.textContent = originalText; return; }
+            let v = parseFloat(m[0]);
+            if (!Number.isFinite(v)) { valueEl.textContent = originalText; return; }
+            v = Math.min(max, Math.max(min, v));
+            range.value = String(v);
+            range.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+    });
+}
+
 function setupSliderResetButtons() {
     document.querySelectorAll('.control-row input[type="range"]').forEach(slider => {
         const row = slider.closest('.control-row');
@@ -1530,6 +1575,7 @@ function initSync() {
     setupElementEventListeners();
     setupPopoutEventListeners();
     setupSliderResetButtons();
+    enhanceInspectorRanges();
     initFontPicker();
     updateGradientStopsUI();
     updateCanvas();
@@ -4288,7 +4334,7 @@ function setupEventListeners() {
 
     // Gradient angle
     document.getElementById('gradient-angle').addEventListener('input', (e) => {
-        setBackground('gradient.angle', parseInt(e.target.value));
+        setBackground('gradient.angle', parseFloat(e.target.value));
         document.getElementById('gradient-angle-value').textContent = formatValue(e.target.value) + '°';
         // Deselect preset when manually changing angle
         document.querySelectorAll('.preset-swatch').forEach(s => s.classList.remove('selected'));
@@ -4350,7 +4396,7 @@ function setupEventListeners() {
     });
 
     document.getElementById('bg-blur').addEventListener('input', (e) => {
-        setBackground('imageBlur', parseInt(e.target.value));
+        setBackground('imageBlur', parseFloat(e.target.value));
         document.getElementById('bg-blur-value').textContent = formatValue(e.target.value) + 'px';
         updateCanvas();
     });
@@ -4362,7 +4408,7 @@ function setupEventListeners() {
     });
 
     document.getElementById('bg-overlay-opacity').addEventListener('input', (e) => {
-        setBackground('overlayOpacity', parseInt(e.target.value));
+        setBackground('overlayOpacity', parseFloat(e.target.value));
         document.getElementById('bg-overlay-opacity-value').textContent = formatValue(e.target.value) + '%';
         updateCanvas();
     });
@@ -4384,38 +4430,38 @@ function setupEventListeners() {
     });
 
     document.getElementById('noise-intensity').addEventListener('input', (e) => {
-        setBackground('noiseIntensity', parseInt(e.target.value));
+        setBackground('noiseIntensity', parseFloat(e.target.value));
         document.getElementById('noise-intensity-value').textContent = formatValue(e.target.value) + '%';
         updateCanvas();
     });
 
     // Screenshot settings
     document.getElementById('screenshot-scale').addEventListener('input', (e) => {
-        setScreenshotSetting('scale', parseInt(e.target.value));
+        setScreenshotSetting('scale', parseFloat(e.target.value));
         document.getElementById('screenshot-scale-value').textContent = formatValue(e.target.value) + '%';
         updateCanvas();
     });
 
     document.getElementById('screenshot-y').addEventListener('input', (e) => {
-        setScreenshotSetting('y', parseInt(e.target.value));
+        setScreenshotSetting('y', parseFloat(e.target.value));
         document.getElementById('screenshot-y-value').textContent = formatValue(e.target.value) + '%';
         updateCanvas();
     });
 
     document.getElementById('screenshot-x').addEventListener('input', (e) => {
-        setScreenshotSetting('x', parseInt(e.target.value));
+        setScreenshotSetting('x', parseFloat(e.target.value));
         document.getElementById('screenshot-x-value').textContent = formatValue(e.target.value) + '%';
         updateCanvas();
     });
 
     document.getElementById('corner-radius').addEventListener('input', (e) => {
-        setScreenshotSetting('cornerRadius', parseInt(e.target.value));
+        setScreenshotSetting('cornerRadius', parseFloat(e.target.value));
         document.getElementById('corner-radius-value').textContent = formatValue(e.target.value) + 'px';
         updateCanvas();
     });
 
     document.getElementById('screenshot-rotation').addEventListener('input', (e) => {
-        setScreenshotSetting('rotation', parseInt(e.target.value));
+        setScreenshotSetting('rotation', parseFloat(e.target.value));
         document.getElementById('screenshot-rotation-value').textContent = formatValue(e.target.value) + '°';
         updateCanvas();
     });
@@ -4443,25 +4489,25 @@ function setupEventListeners() {
     });
 
     document.getElementById('shadow-blur').addEventListener('input', (e) => {
-        setScreenshotSetting('shadow.blur', parseInt(e.target.value));
+        setScreenshotSetting('shadow.blur', parseFloat(e.target.value));
         document.getElementById('shadow-blur-value').textContent = formatValue(e.target.value) + 'px';
         updateCanvas();
     });
 
     document.getElementById('shadow-opacity').addEventListener('input', (e) => {
-        setScreenshotSetting('shadow.opacity', parseInt(e.target.value));
+        setScreenshotSetting('shadow.opacity', parseFloat(e.target.value));
         document.getElementById('shadow-opacity-value').textContent = formatValue(e.target.value) + '%';
         updateCanvas();
     });
 
     document.getElementById('shadow-x').addEventListener('input', (e) => {
-        setScreenshotSetting('shadow.x', parseInt(e.target.value));
+        setScreenshotSetting('shadow.x', parseFloat(e.target.value));
         document.getElementById('shadow-x-value').textContent = formatValue(e.target.value) + 'px';
         updateCanvas();
     });
 
     document.getElementById('shadow-y').addEventListener('input', (e) => {
-        setScreenshotSetting('shadow.y', parseInt(e.target.value));
+        setScreenshotSetting('shadow.y', parseFloat(e.target.value));
         document.getElementById('shadow-y-value').textContent = formatValue(e.target.value) + 'px';
         updateCanvas();
     });
@@ -4497,13 +4543,13 @@ function setupEventListeners() {
     });
 
     document.getElementById('frame-width').addEventListener('input', (e) => {
-        setScreenshotSetting('frame.width', parseInt(e.target.value));
+        setScreenshotSetting('frame.width', parseFloat(e.target.value));
         document.getElementById('frame-width-value').textContent = formatValue(e.target.value) + 'px';
         updateCanvas();
     });
 
     document.getElementById('frame-opacity').addEventListener('input', (e) => {
-        setScreenshotSetting('frame.opacity', parseInt(e.target.value));
+        setScreenshotSetting('frame.opacity', parseFloat(e.target.value));
         document.getElementById('frame-opacity-value').textContent = formatValue(e.target.value) + '%';
         updateCanvas();
     });
@@ -4576,7 +4622,7 @@ function setupEventListeners() {
     document.getElementById('headline-size').addEventListener('input', (e) => {
         const text = getTextSettings();
         const lang = text.currentHeadlineLang || 'en';
-        setTextLanguageValue('headlineSize', parseInt(e.target.value) || 100, lang);
+        setTextLanguageValue('headlineSize', parseFloat(e.target.value) || 100, lang);
         updateCanvas();
     });
 
@@ -4613,13 +4659,13 @@ function setupEventListeners() {
     });
 
     document.getElementById('text-offset-y').addEventListener('input', (e) => {
-        setTextLanguageValue('offsetY', parseInt(e.target.value));
+        setTextLanguageValue('offsetY', parseFloat(e.target.value));
         document.getElementById('text-offset-y-value').textContent = formatValue(e.target.value) + '%';
         updateCanvas();
     });
 
     document.getElementById('line-height').addEventListener('input', (e) => {
-        setTextLanguageValue('lineHeight', parseInt(e.target.value));
+        setTextLanguageValue('lineHeight', parseFloat(e.target.value));
         document.getElementById('line-height-value').textContent = formatValue(e.target.value) + '%';
         updateCanvas();
     });
@@ -4634,7 +4680,7 @@ function setupEventListeners() {
     document.getElementById('subheadline-size').addEventListener('input', (e) => {
         const text = getTextSettings();
         const lang = text.currentSubheadlineLang || 'en';
-        setTextLanguageValue('subheadlineSize', parseInt(e.target.value) || 50, lang);
+        setTextLanguageValue('subheadlineSize', parseFloat(e.target.value) || 50, lang);
         updateCanvas();
     });
 
@@ -4644,7 +4690,7 @@ function setupEventListeners() {
     });
 
     document.getElementById('subheadline-opacity').addEventListener('input', (e) => {
-        const value = parseInt(e.target.value) || 70;
+        const value = parseFloat(e.target.value) || 70;
         setTextValue('subheadlineOpacity', value);
         document.getElementById('subheadline-opacity-value').textContent = formatValue(value) + '%';
         updateCanvas();
@@ -4742,7 +4788,7 @@ function setupEventListeners() {
     document.getElementById('rotation-3d-x').addEventListener('input', (e) => {
         const ss = getScreenshotSettings();
         if (!ss.rotation3D) ss.rotation3D = { x: 0, y: 0, z: 0 };
-        ss.rotation3D.x = parseInt(e.target.value);
+        ss.rotation3D.x = parseFloat(e.target.value);
         document.getElementById('rotation-3d-x-value').textContent = formatValue(e.target.value) + '°';
         if (typeof setThreeJSRotation === 'function') {
             setThreeJSRotation(ss.rotation3D.x, ss.rotation3D.y, ss.rotation3D.z);
@@ -4753,7 +4799,7 @@ function setupEventListeners() {
     document.getElementById('rotation-3d-y').addEventListener('input', (e) => {
         const ss = getScreenshotSettings();
         if (!ss.rotation3D) ss.rotation3D = { x: 0, y: 0, z: 0 };
-        ss.rotation3D.y = parseInt(e.target.value);
+        ss.rotation3D.y = parseFloat(e.target.value);
         document.getElementById('rotation-3d-y-value').textContent = formatValue(e.target.value) + '°';
         if (typeof setThreeJSRotation === 'function') {
             setThreeJSRotation(ss.rotation3D.x, ss.rotation3D.y, ss.rotation3D.z);
@@ -4764,7 +4810,7 @@ function setupEventListeners() {
     document.getElementById('rotation-3d-z').addEventListener('input', (e) => {
         const ss = getScreenshotSettings();
         if (!ss.rotation3D) ss.rotation3D = { x: 0, y: 0, z: 0 };
-        ss.rotation3D.z = parseInt(e.target.value);
+        ss.rotation3D.z = parseFloat(e.target.value);
         document.getElementById('rotation-3d-z-value').textContent = formatValue(e.target.value) + '°';
         if (typeof setThreeJSRotation === 'function') {
             setThreeJSRotation(ss.rotation3D.x, ss.rotation3D.y, ss.rotation3D.z);
