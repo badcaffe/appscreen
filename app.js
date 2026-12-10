@@ -2605,10 +2605,6 @@ function openRenameProjectModal(projectId = currentProjectId) {
 }
 
 async function openDeleteProjectModal(projectId = currentProjectId) {
-    if (projects.length <= 1) {
-        await showAppAlert('Cannot delete the only project', 'info');
-        return;
-    }
     const project = projects.find(p => p.id === projectId);
     _pendingProjectActionId = projectId;
     document.getElementById('delete-project-message').textContent =
@@ -2618,11 +2614,6 @@ async function openDeleteProjectModal(projectId = currentProjectId) {
 
 // Delete current project
 async function deleteProject(projectId = currentProjectId) {
-    if (projects.length <= 1) {
-        await showAppAlert('Cannot delete the only project', 'info');
-        return;
-    }
-
     // Remove from projects list
     const index = projects.findIndex(p => p.id === projectId);
     if (index > -1) {
@@ -2634,6 +2625,16 @@ async function deleteProject(projectId = currentProjectId) {
         const transaction = db.transaction([PROJECTS_STORE], 'readwrite');
         const store = transaction.objectStore(PROJECTS_STORE);
         store.delete(projectId);
+    }
+
+    // Deleting the last project leaves a fresh empty one behind
+    if (projects.length === 0) {
+        const id = 'project_' + Date.now();
+        projects.push({ id, name: 'Default Project', screenshotCount: 0 });
+        saveProjectsMeta();
+        await switchProject(id);
+        updateProjectSelector();
+        return;
     }
 
     saveProjectsMeta();
