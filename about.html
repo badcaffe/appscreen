@@ -4,55 +4,169 @@
     <meta charset="UTF-8">
     <title>About ShotsUno</title>
     <style>
-        :root { color-scheme: light dark; }
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
-            color: #1d1d1f;
-            min-height: 100vh;
-            display: flex; align-items: center; justify-content: center;
-            padding: 26px; user-select: none; cursor: default;
+        :root {
+            color-scheme: light dark;
+            --text-primary: #1d1d1f;
+            --text-secondary: #6e6e73;
+            --text-tertiary: #a1a1a6;
+            --separator: rgba(0, 0, 0, 0.08);
+            --accent: #007aff;
+            --bg-list: rgba(0, 0, 0, 0.03);
         }
         @media (prefers-color-scheme: dark) {
-            body { background: #1e1e20; color: #fff; }
-            .desc, .license, .version { color: #a1a1a6; }
-            .card { border-color: rgba(255,255,255,0.12); }
+            :root {
+                --text-primary: #ffffff;
+                --text-secondary: #a1a1a6;
+                --text-tertiary: #6e6e73;
+                --separator: rgba(255, 255, 255, 0.1);
+                --accent: #0a84ff;
+                --bg-list: rgba(255, 255, 255, 0.04);
+            }
         }
-        .card {
-            width: 100%; border: 1px solid rgba(0,0,0,0.1);
-            border-radius: 14px; padding: 26px 22px; text-align: center;
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { height: 100%; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+            color: var(--text-primary);
+            display: flex; flex-direction: column;
+            user-select: none; cursor: default;
+            overflow: hidden;
         }
-        .icon { width: 60px; height: 60px; margin: 0 auto 14px; border-radius: 14px;
-                background: url("img/icon.png") center/contain no-repeat; }
-        h1 { font-size: 19px; font-weight: 700; margin-bottom: 10px; }
-        .desc { font-size: 13px; line-height: 1.55; color: #6e6e73; margin-bottom: 14px; }
-        .author { font-size: 13px; margin-bottom: 12px; }
-        .author a { color: #007aff; text-decoration: none; }
-        .author a:hover { text-decoration: underline; }
-        .license { font-size: 12px; color: #6e6e73; margin-bottom: 16px; }
-        .links { font-size: 13px; margin-bottom: 20px; }
-        .links a { color: #007aff; text-decoration: none; margin: 0 3px; }
-        .links a:hover { text-decoration: underline; }
-        .sep { color: #a1a1a6; margin: 0 3px; }
+
+        /* --- Hero: no card wrapper, just centered content --- */
+        .hero {
+            flex-shrink: 0;
+            text-align: center;
+            padding: 24px 20px 16px;
+            border-bottom: 1px solid var(--separator);
+        }
+        .hero img {
+            width: 72px; height: 72px;
+            margin-bottom: 10px;
+            -webkit-user-drag: none;
+        }
+        .hero h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.2px; }
+        .hero .version { font-size: 11px; color: var(--text-secondary); margin-top: 4px; }
+        .hero .copyright { font-size: 10px; color: var(--text-tertiary); margin-top: 2px; }
+
+        /* --- Scrollable open source list --- */
+        .os-list-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+        .os-list-title {
+            flex-shrink: 0;
+            font-size: 11px; font-weight: 600;
+            color: var(--text-secondary);
+            padding: 10px 18px 6px;
+        }
+        .os-list {
+            flex: 1;
+            overflow-y: auto;
+            padding: 0 14px 12px;
+        }
+        .os-item {
+            background: var(--bg-list);
+            border-radius: 8px;
+            padding: 10px 12px;
+            margin-bottom: 8px;
+        }
+        .os-item h3 { font-size: 12px; font-weight: 600; }
+        .os-item .tag {
+            font-size: 9px; font-weight: 500;
+            color: var(--text-secondary);
+            background: var(--separator);
+            border-radius: 4px;
+            padding: 1px 5px;
+            margin-left: 6px;
+            vertical-align: 1px;
+        }
+        .os-item p {
+            font-size: 11px;
+            color: var(--text-secondary);
+            line-height: 1.45;
+            margin-top: 4px;
+        }
+        .os-item a { color: var(--accent); text-decoration: none; }
+        .os-item a:hover { text-decoration: underline; }
+        .sep-dot { color: var(--text-tertiary); margin: 0 3px; }
+
+        /* --- Footer --- */
+        .footer {
+            flex-shrink: 0;
+            padding: 10px 14px 12px;
+            border-top: 1px solid var(--separator);
+        }
         .close-btn {
-            width: 100%; padding: 9px 16px; background: #007aff; color: #fff;
-            border: none; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer;
+            width: 100%; padding: 8px 16px;
+            background: var(--accent); color: #fff;
+            border: none; border-radius: 7px;
+            font-size: 13px; font-weight: 600; cursor: pointer;
         }
-        .close-btn:hover { background: #0071e3; }
-        .version { font-size: 11px; color: #a1a1a6; margin-top: 10px; }
+        .close-btn:active { filter: brightness(0.9); }
+
+        /* Scrollbar: quiet, native */
+        .os-list::-webkit-scrollbar { width: 8px; }
+        .os-list::-webkit-scrollbar-thumb {
+            background: var(--separator);
+            border-radius: 4px;
+            border: 2px solid transparent;
+            background-clip: content-box;
+        }
     </style>
 </head>
 <body>
-    <div class="card">
-        <div class="icon"></div>
+    <div class="hero">
+        <img src="img/app-icon.png" alt="ShotsUno">
         <h1>ShotsUno</h1>
-        <p class="desc">A free vibe coded tool for creating beautiful App Store screenshots with customizable backgrounds, text overlays, and device frames.</p>
-        <p class="author">Created by <a href="https://yuzuhub.com/en" target="_blank">Stefan from yuzuhub.com</a></p>
-        <p class="license">This project is free and open source under the MIT License.</p>
-        <div class="links">
-            <a href="https://yuzu-hub.github.io/appscreen/" target="_blank">Live Version</a><span class="sep">·</span><a href="https://github.com/YUZU-Hub/appscreen" target="_blank">GitHub Repo</a>
+        <p class="version">Version 1.0.0</p>
+        <p class="copyright">© 2026 YuzuHub · MIT License</p>
+    </div>
+
+    <div class="os-list-wrap">
+        <div class="os-list-title">Open Source</div>
+        <div class="os-list">
+            <div class="os-item">
+                <h3>ShotsUno<span class="tag">MIT</span></h3>
+                <p>A free vibe coded tool for creating beautiful App Store screenshots with customizable backgrounds, text overlays, and device frames.</p>
+                <p>Created by <a href="https://yuzuhub.com/en" target="_blank">Stefan from yuzuhub.com</a></p>
+                <p>This project is free and open source under the MIT License.</p>
+                <p><a href="https://yuzu-hub.github.io/appscreen/" target="_blank">Live Version</a><span class="sep-dot">·</span><a href="https://github.com/YUZU-Hub/appscreen" target="_blank">GitHub Repo</a></p>
+            </div>
+
+            <div class="os-item">
+                <h3>Three.js<span class="tag">MIT</span></h3>
+                <p>3D rendering engine powering the interactive iPhone and Samsung device mockups.</p>
+                <p><a href="https://threejs.org" target="_blank">threejs.org</a></p>
+            </div>
+
+            <div class="os-item">
+                <h3>JSZip<span class="tag">MIT</span></h3>
+                <p>Creates ZIP archives for batch screenshot export.</p>
+                <p><a href="https://stuk.github.io/jszip/" target="_blank">stuk.github.io/jszip</a></p>
+            </div>
+
+            <div class="os-item">
+                <h3>Lucide Icons<span class="tag">ISC</span></h3>
+                <p>1,295 bundled SVG icons for canvas graphics and the icon picker.</p>
+                <p><a href="https://lucide.dev" target="_blank">lucide.dev</a></p>
+            </div>
+
+            <div class="os-item">
+                <h3>iPhone 15 Pro Max 3D Model<span class="tag">CC BY 4.0</span></h3>
+                <p>Device mockup asset by MajdyModels.</p>
+                <p><a href="https://sketchfab.com/majdymodels" target="_blank">sketchfab.com/majdymodels</a></p>
+            </div>
+
+            <div class="os-item">
+                <h3>Samsung Galaxy S25 Ultra 3D Model<span class="tag">CC BY 4.0</span></h3>
+                <p>Device mockup asset by mistJS.</p>
+                <p><a href="https://sketchfab.com/mistjs" target="_blank">sketchfab.com/mistjs</a></p>
+            </div>
         </div>
+    </div>
+
+    <div class="footer">
         <button class="close-btn" onclick="closeWindow()">Close</button>
+    </div>
+
     <script>
         function closeWindow() {
             try {
@@ -61,7 +175,5 @@
             window.close();
         }
     </script>
-        <p class="version">ShotsUno 1.0.0</p>
-    </div>
 </body>
 </html>
