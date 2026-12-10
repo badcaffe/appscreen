@@ -116,6 +116,15 @@
     </div>
 
     <div class="field">
+        <label>Screenshots Folder</label>
+        <div class="location-row">
+            <div class="location-path" id="watch-display" title="New screenshots dropped here are imported automatically">Desktop</div>
+            <button class="choose-btn" id="choose-watch-btn">Choose…</button>
+        </div>
+        <div class="hint">New screenshots saved to this folder are added to the matching device group automatically.</div>
+    </div>
+
+    <div class="field">
         <label>Save Location</label>
         <div class="location-row">
             <div class="location-path" id="path-display" title="Choose where the project file is saved">No location chosen</div>
@@ -166,6 +175,21 @@
         const createBtn = document.getElementById('create-btn');
         const errorEl = document.getElementById('error-msg');
         let chosenPath = '';
+        let watchDir = '';
+
+        // Default screenshots folder: Desktop
+        (async () => {
+            const el = document.getElementById('watch-display');
+            try {
+                if (window.__TAURI__) {
+                    watchDir = await window.__TAURI__.core.invoke('get_default_watch_dir') || '';
+                }
+            } catch (e) { watchDir = ''; }
+            if (watchDir) {
+                el.textContent = watchDir;
+                el.title = watchDir;
+            }
+        })();
 
         function refreshCreateState() {
             createBtn.disabled = !(nameInput.value.trim() && chosenPath);
@@ -206,11 +230,26 @@
                 name: name,
                 duplicateFrom: document.getElementById('duplicate-from').value || null,
                 filePath: chosenPath,
+                watchDir: watchDir || null,
                 createdAt: new Date().toISOString()
             }));
             closeWindow();
         }
 
+        async function chooseWatchDir() {
+            try {
+                const dir = await window.__TAURI__.dialog.open({ directory: true, multiple: false });
+                if (!dir) return;
+                watchDir = Array.isArray(dir) ? dir[0] : dir;
+                const el = document.getElementById('watch-display');
+                el.textContent = watchDir;
+                el.title = watchDir;
+            } catch (e) {
+                showError('Could not choose the screenshots folder: ' + e.message);
+            }
+        }
+
+        document.getElementById('choose-watch-btn').addEventListener('click', chooseWatchDir);
         document.getElementById('choose-btn').addEventListener('click', chooseLocation);
         nameInput.addEventListener('input', refreshCreateState);
         createBtn.addEventListener('click', create);

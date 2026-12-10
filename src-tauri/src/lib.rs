@@ -37,6 +37,68 @@ fn read_storefront_country_code() -> Option<String> {
     })
 }
 
+// ===== Watched screenshots folder =================================
+// Watches one directory (per project) and notifies the frontend for each
+// newly created image file, so screenshots can be auto-imported and
+// grouped by resolution.
+struct WatchState {
+    watcher: std::sync::Mutex<Option<notify::RecommendedWatcher>>,
+}
+
+#[tauri::command]
+fn get_default_watch_dir() -> Option<String> {
+    std::env::var_os("HOME").map(|h| {
+        std::path::PathBuf::from(h)
+            .join("Desktop")
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
+#[tauri::command]
+fn set_watch_dir(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WatchState>,
+    path: String,
+) -> Result<(), String> {
+    use notify::Watcher;
+
+    // Stop any previous watcher
+    *state.watcher.lock().unwrap() = None;
+
+    let dir = std::path::PathBuf::from(&path);
+    if !dir.is_dir() {
+        return Err(format!("Not a directory: {}", path));
+    }
+
+    let app_handle = app.clone();
+    let mut watcher = notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
+        if let Ok(event) = res {
+            if matches!(event.kind, notify::EventKind::Create(_)) {
+                for p in event.paths {
+                    let ext = p.extension()
+                        .map(|e| e.to_string_lossy().to_lowercase())
+                        .unwrap_or_default();
+                    if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic") {
+                        let _ = app_handle.emit(
+                            "screenshot-added",
+                            serde_json::json!({ "path": p.to_string_lossy() }),
+                        );
+                    }
+                }
+            }
+        }
+    })
+    .map_err(|e| e.to_string())?;
+
+    watcher
+        .watch(&dir, notify::RecursiveMode::NonRecursive)
+        .map_err(|e| e.to_string())?;
+
+    *state.watcher.lock().unwrap() = Some(watcher);
+    Ok(())
+}
+
 /// Write a .shotsuno project file atomically (temp file + rename).
 #[tauri::command]
 fn save_project_file(path: String, contents: String) -> Result<(), String> {
@@ -146,12 +208,15 @@ fn get_system_accent_color() -> Result<std::collections::HashMap<&'static str, S
 
 pub fn run() {
     tauri::Builder::default()
+        .manage(WatchState { watcher: std::sync::Mutex::new(None) })
         .invoke_handler(tauri::generate_handler![
             get_system_accent_color,
             get_storefront_country,
             save_project_file,
             read_project_file,
-            open_new_project_window
+            open_new_project_window,
+            get_default_watch_dir,
+            set_watch_dir
         ])
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
