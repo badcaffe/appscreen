@@ -4741,10 +4741,10 @@ function setupEventListeners() {
         }
 
         // Keep the panel header in sync with tab switches
-        document.querySelectorAll('.sidebar-right .tab').forEach(tabBtn => {
+        document.querySelectorAll('.tab').forEach(tabBtn => {
             tabBtn.addEventListener('click', () => updatePanelHeader(tabBtn.dataset.tab));
         });
-        updatePanelHeader(document.querySelector('.sidebar-right .tab.active')?.dataset.tab || 'background');
+        updatePanelHeader(document.querySelector('.app-toolbar .tab.active')?.dataset.tab || 'background');
 
         // Drag from the library onto the device preview replaces the shot
         const wrapper = document.getElementById('canvas-wrapper');

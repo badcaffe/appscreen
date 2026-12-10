@@ -5211,3 +5211,157 @@ body.lang-menu-open .resize-handle.active {
     border-color: var(--accent);
     background: var(--accent-subtle);
 }
+
+/* ============================================================
+   Real unified toolbar: one grid row on top, three columns below
+   ============================================================ */
+.app-container {
+    display: grid;
+    grid-template-columns: var(--sidebar-w, 240px) minmax(0, 1fr) var(--inspector-w, 270px);
+    grid-template-rows: 46px minmax(0, 1fr);
+    height: 100vh;
+    min-height: 0;
+    max-height: 100vh;
+}
+
+.app-toolbar {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-left: 82px; /* clear the traffic lights */
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--separator);
+    position: relative;
+    z-index: 6;
+}
+
+.app-toolbar-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    z-index: 20;
+}
+
+.app-toolbar-center {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    justify-content: center;
+}
+
+.app-toolbar-right {
+    display: flex;
+    align-items: center;
+    padding-right: 14px;
+    z-index: 20;
+}
+
+/* Status text lives in the toolbar center */
+.canvas-statusbar {
+    position: static;
+    height: auto;
+    justify-content: center;
+    pointer-events: none;
+}
+
+/* Panels occupy the second row */
+.app-container > .sidebar,
+.app-container > .canvas-area,
+.app-container > .sidebar-right {
+    grid-row: 2;
+    min-height: 0;
+}
+
+/* The fake per-column bands are gone */
+.canvas-area::before,
+.sidebar-right::before,
+.sidebar-right::after {
+    display: none !important;
+}
+
+.canvas-area {
+    padding: 32px;
+}
+
+.sidebar-right {
+    border-left: 1px solid var(--border-color);
+}
+
+.sidebar:not(.sidebar-right) .sidebar-content {
+    padding-top: 12px;
+}
+
+/* Resize grips span the panel edges below the toolbar */
+.resize-handle,
+.sidebar .resize-handle,
+.sidebar-right .resize-handle {
+    top: 0;
+}
+
+/* Pill in the toolbar (was scoped to the sidebar header) */
+.app-toolbar .tabs {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    height: 34px;
+    width: auto;
+    margin: 0;
+    padding: 2px;
+    background: transparent;
+    border: 1px solid var(--separator);
+    border-radius: 17px;
+}
+
+.app-toolbar .tab {
+    position: relative;
+    flex: 0 0 auto;
+    width: 42px;
+    height: 28px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-bottom: none;
+    border-radius: 14px;
+    color: var(--text-secondary);
+    background: transparent;
+}
+
+.app-toolbar .tab + .tab::before {
+    content: '';
+    position: absolute;
+    left: -1px;
+    top: 6px;
+    bottom: 6px;
+    width: 1px;
+    background: var(--separator);
+}
+
+.app-toolbar .tab.active {
+    background: rgba(120, 120, 128, 0.22);
+    color: var(--text-primary);
+}
+
+.app-toolbar .tab.active::before,
+.app-toolbar .tab.active + .tab::before {
+    display: none;
+}
+
+.app-toolbar .tab span {
+    display: none;
+}
+
+/* Keep toolbar controls clickable above the drag strip */
+.tauri-titlebar {
+    height: 46px;
+    z-index: 5;
+}
+
+/* The toolbar itself handles dragging now */
+.tauri-titlebar {
+    display: none !important;
+}

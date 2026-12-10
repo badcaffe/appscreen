@@ -23,29 +23,27 @@
             document.documentElement.classList.add('tauri-app');
             document.addEventListener('DOMContentLoaded', () => {
                 document.body.classList.add('tauri-app');
-                // Add a real DOM element for the draggable title bar
-                const titlebar = document.createElement('div');
-                titlebar.className = 'tauri-titlebar';
-                titlebar.setAttribute('data-tauri-drag-region', '');
-                document.body.insertBefore(titlebar, document.body.firstChild);
-                // Titlebar: drag on press, toggle maximize on double-press.
-                // Both are handled in mousedown on purpose — a separate
-                // dblclick listener raced with the native drag session
-                // (double toggle: maximize then immediately restore).
-                let lastTitlebarDown = 0;
-                titlebar.addEventListener('mousedown', (e) => {
-                    if (e.button !== 0) return;
-                    e.preventDefault();
-                    const win = window.__TAURI__.window.getCurrentWindow();
-                    const now = Date.now();
-                    if (now - lastTitlebarDown < 400) {
-                        lastTitlebarDown = 0;
-                        win.toggleMaximize();
-                        return;
-                    }
-                    lastTitlebarDown = now;
-                    win.startDragging();
-                });
+                // The unified toolbar itself is the drag region; only its
+                // interactive controls are excluded
+                const toolbar = document.getElementById('app-toolbar');
+                if (toolbar) {
+                    toolbar.setAttribute('data-tauri-drag-region', '');
+                    let lastToolbarDown = 0;
+                    toolbar.addEventListener('mousedown', (e) => {
+                        if (e.button !== 0) return;
+                        if (e.target.closest('button, .tabs, input, select')) return;
+                        e.preventDefault();
+                        const win = window.__TAURI__.window.getCurrentWindow();
+                        const now = Date.now();
+                        if (now - lastToolbarDown < 400) {
+                            lastToolbarDown = 0;
+                            win.toggleMaximize();
+                            return;
+                        }
+                        lastToolbarDown = now;
+                        win.startDragging();
+                    });
+                }
 
                 // Listen for menu actions from Tauri backend
                 window.__TAURI__.event.listen('menu-action', (event) => {
@@ -93,16 +91,76 @@
 </head>
 <body>
     <div class="app-container">
+        <!-- Unified toolbar (single strip across the whole window) -->
+        <div class="app-toolbar" id="app-toolbar">
+            <div class="app-toolbar-left">
+                <button class="project-btn project-new-btn" id="new-project-btn" title="New Project">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12 5v14M5 12h14"/>
+                    </svg>
+                </button>
+            </div>
+            <div class="app-toolbar-center">
+                <div class="canvas-statusbar" id="canvas-statusbar">
+                    <span id="statusbar-device"></span>
+                    <span class="canvas-statusbar-sep"></span>
+                    <span id="statusbar-dims"></span>
+                </div>
+            </div>
+            <div class="app-toolbar-right">
+                    <div class="tabs">
+                        <button class="tab" data-tab="library" title="Screenshots">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
+                            </svg>
+                            <span>Screenshots</span>
+                        </button>
+                        <button class="tab active" data-tab="background" title="Background">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3" y="3" width="18" height="18" rx="2"/>
+                                <circle cx="8.5" cy="8.5" r="1.5"/>
+                                <path d="M21 15l-5-5L5 21"/>
+                            </svg>
+                            <span>Background</span>
+                        </button>
+                        <button class="tab" data-tab="screenshot" title="Device">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="5" y="2" width="14" height="20" rx="2"/>
+                                <line x1="12" y1="18" x2="12" y2="18"/>
+                            </svg>
+                            <span>Device</span>
+                        </button>
+                        <button class="tab" data-tab="text" title="Text">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M4 7V4h16v3"/>
+                                <path d="M9 20h6"/>
+                                <path d="M12 4v16"/>
+                            </svg>
+                            <span>Text</span>
+                        </button>
+                        <button class="tab" data-tab="elements" title="Elements">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3" y="3" width="7" height="7"/>
+                                <rect x="14" y="3" width="7" height="7"/>
+                                <rect x="3" y="14" width="7" height="7"/>
+                                <path d="M17.5 14v7M14 17.5h7"/>
+                            </svg>
+                            <span>Elements</span>
+                        </button>
+                        <button class="tab" data-tab="popouts" title="Popouts">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="2" y="6" width="14" height="12" rx="2"/>
+                                <rect x="10" y="2" width="12" height="10" rx="2"/>
+                            </svg>
+                            <span>Popouts</span>
+                        </button>
+                    </div>
+            </div>
+        </div>
+
         <!-- Left Sidebar - Screenshots -->
         <div class="sidebar">
             <div class="sidebar-content">
-                <div class="project-toolbar">
-                    <button class="project-btn project-new-btn" id="new-project-btn" title="New Project">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M12 5v14M5 12h14"/>
-                        </svg>
-                    </button>
-                </div>
 
                 <div class="project-accordion" id="project-accordion">
                     <!-- Project rows rendered by JS -->
@@ -296,65 +354,10 @@
                     <canvas id="preview-canvas-far-right"></canvas>
                 </div>
             </div>
-            <div class="canvas-statusbar" id="canvas-statusbar">
-                <span id="statusbar-device"></span>
-                <span class="canvas-statusbar-sep"></span>
-                <span id="statusbar-dims"></span>
-            </div>
         </div>
 
         <!-- Right Sidebar - Settings -->
         <div class="sidebar sidebar-right">
-            <div class="sidebar-header">
-                <div class="tabs">
-                    <button class="tab" data-tab="library" title="Screenshots">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
-                        </svg>
-                        <span>Screenshots</span>
-                    </button>
-                    <button class="tab active" data-tab="background" title="Background">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="3" y="3" width="18" height="18" rx="2"/>
-                            <circle cx="8.5" cy="8.5" r="1.5"/>
-                            <path d="M21 15l-5-5L5 21"/>
-                        </svg>
-                        <span>Background</span>
-                    </button>
-                    <button class="tab" data-tab="screenshot" title="Device">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="5" y="2" width="14" height="20" rx="2"/>
-                            <line x1="12" y1="18" x2="12" y2="18"/>
-                        </svg>
-                        <span>Device</span>
-                    </button>
-                    <button class="tab" data-tab="text" title="Text">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M4 7V4h16v3"/>
-                            <path d="M9 20h6"/>
-                            <path d="M12 4v16"/>
-                        </svg>
-                        <span>Text</span>
-                    </button>
-                    <button class="tab" data-tab="elements" title="Elements">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="3" y="3" width="7" height="7"/>
-                            <rect x="14" y="3" width="7" height="7"/>
-                            <rect x="3" y="14" width="7" height="7"/>
-                            <path d="M17.5 14v7M14 17.5h7"/>
-                        </svg>
-                        <span>Elements</span>
-                    </button>
-                    <button class="tab" data-tab="popouts" title="Popouts">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="2" y="6" width="14" height="12" rx="2"/>
-                            <rect x="10" y="2" width="12" height="10" rx="2"/>
-                        </svg>
-                        <span>Popouts</span>
-                    </button>
-                </div>
-            </div>
-
             <div class="sidebar-content">
             <div class="panel-header">
                 <span class="panel-title" id="panel-title">Background</span>
