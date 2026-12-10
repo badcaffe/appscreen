@@ -193,22 +193,51 @@ fn read_project_file(path: String) -> Result<String, String> {
 
 /// Create (or focus) the New Project window.
 fn show_new_project_window(app: &tauri::AppHandle) {
+    // Modal behaviour: the window is parented to the main window, kept on
+    // top, and the main window is disabled (non-interactive) while open.
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.set_enabled(false);
+    }
+
     if let Some(w) = app.get_webview_window("new-project") {
         let _ = w.show();
         let _ = w.set_focus();
     } else {
-        let _ = tauri::WebviewWindowBuilder::new(
+        let mut builder = tauri::WebviewWindowBuilder::new(
             app,
             "new-project",
             tauri::WebviewUrl::App("new-project.html".into()),
         )
         .title("New Project")
-        .inner_size(560.0, 520.0)
+        .inner_size(560.0, 540.0)
         .resizable(false)
         .minimizable(false)
         .maximizable(false)
-        .center()
-        .build();
+        .always_on_top(true)
+        .center();
+
+        let built = if let Some(main) = app.get_webview_window("main") {
+            builder.parent(&main).and_then(|b| b.build())
+        } else {
+            builder.build()
+        };
+        if built.is_err() {
+            // Never leave the main window disabled if creation failed
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.set_enabled(true);
+            }
+        }
+        if let Ok(win) = built {
+            let app_handle = app.clone();
+            win.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    if let Some(main) = app_handle.get_webview_window("main") {
+                        let _ = main.set_enabled(true);
+                        let _ = main.set_focus();
+                    }
+                }
+            });
+        }
     }
 }
 
