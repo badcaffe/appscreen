@@ -74,12 +74,19 @@ fn set_watch_dir(
     let app_handle = app.clone();
     let mut watcher = notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
         if let Ok(event) = res {
-            if matches!(event.kind, notify::EventKind::Create(_)) {
+            let created = matches!(event.kind, notify::EventKind::Create(_));
+            let renamed_in = matches!(
+                event.kind,
+                notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+            );
+            if created || renamed_in {
                 for p in event.paths {
                     let ext = p.extension()
                         .map(|e| e.to_string_lossy().to_lowercase())
                         .unwrap_or_default();
-                    if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic") {
+                    if p.is_file()
+                        && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic")
+                    {
                         let _ = app_handle.emit(
                             "screenshot-added",
                             serde_json::json!({ "path": p.to_string_lossy() }),
@@ -110,6 +117,13 @@ fn save_project_file(path: String, contents: String) -> Result<(), String> {
         e.to_string()
     })?;
     Ok(())
+}
+
+/// Read an arbitrary local file as bytes (used by the watched-folder
+/// importer; bypasses the fs-plugin scope which only covers grants).
+#[tauri::command]
+fn read_binary_file(path: String) -> Result<Vec<u8>, String> {
+    std::fs::read(&path).map_err(|e| e.to_string())
 }
 
 /// Read a .shotsuno project file.
@@ -216,7 +230,8 @@ pub fn run() {
             read_project_file,
             open_new_project_window,
             get_default_watch_dir,
-            set_watch_dir
+            set_watch_dir,
+            read_binary_file
         ])
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

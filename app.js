@@ -1715,12 +1715,17 @@ async function handleWatchedScreenshot(filePath) {
     if (!window.__TAURI__ || _watchedSeen.has(filePath)) return;
     _watchedSeen.add(filePath);
     try {
-        const bytes = await window.__TAURI__.fs.readFile(filePath);
+        // Read via the Rust command: the fs-plugin scope does not cover
+        // arbitrary watched-folder paths
+        const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path: filePath });
         const dataUrl = await new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onloadend = () => resolve(reader.result);
             reader.onerror = reject;
-            reader.readAsDataURL(new Blob([bytes]));
+            // Rust returns Vec<u8> as a plain number array; wrap it so the
+            // Blob keeps the raw bytes instead of stringifying them
+            const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+            reader.readAsDataURL(new Blob([view]));
         });
         const img = await loadImageFromDataUrl(dataUrl);
         const w = img.naturalWidth, h = img.naturalHeight;
@@ -1747,7 +1752,21 @@ async function handleWatchedScreenshot(filePath) {
 async function startProjectWatching() {
     if (!window.__TAURI__) return;
     const meta = getProjectMeta();
-    const dir = meta?.watchDir;
+    if (!meta) return;
+    let dir = meta.watchDir;
+    if (!dir) {
+        // Projects created before the watched-folder feature default to
+        // the Desktop, so automatic import works out of the box
+        try {
+            dir = await window.__TAURI__.core.invoke('get_default_watch_dir');
+        } catch (e) {
+            dir = null;
+        }
+        if (dir) {
+            meta.watchDir = dir;
+            saveProjectsMeta();
+        }
+    }
     if (!dir) return;
     try {
         await window.__TAURI__.core.invoke('set_watch_dir', { path: dir });
