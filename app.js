@@ -4690,6 +4690,15 @@ function setupEventListeners() {
             updateCanvas();
         }
     }
+    window.addEventListener('blur', () => {
+        clearTimeout(_stateSaveTimer);
+        saveState();
+    });
+    window.addEventListener('beforeunload', () => {
+        clearTimeout(_stateSaveTimer);
+        saveState();
+    });
+
     window.addEventListener('storage', syncWindowPrefs);
 
     // The New Project window hands its request over via localStorage
@@ -7710,11 +7719,19 @@ function getCanvasDimensions() {
     return deviceDimensions[state.outputDevice];
 }
 
+let _stateSaveTimer = null;
+function scheduleStateSave() {
+    clearTimeout(_stateSaveTimer);
+    _stateSaveTimer = setTimeout(() => saveState(), 250);
+}
+
 function updateCanvas() {
-    saveState(); // Persist state on every update
+    scheduleStateSave(); // Persist shortly after the interaction settles
     const dims = getCanvasDimensions();
-    canvas.width = dims.width;
-    canvas.height = dims.height;
+    if (canvas.width !== dims.width || canvas.height !== dims.height) {
+        canvas.width = dims.width;
+        canvas.height = dims.height;
+    }
 
     // Keep the canvas status bar (device · size) in sync
     const statusDevice = document.getElementById('statusbar-device');
@@ -7774,8 +7791,14 @@ function updateCanvas() {
     // Elements above text
     drawElements(ctx, dims, 'above-text');
 
-    // Update side previews
-    updateSidePreviews();
+    // Update side previews once per frame
+    if (!updateCanvas._previewScheduled) {
+        updateCanvas._previewScheduled = true;
+        requestAnimationFrame(() => {
+            updateCanvas._previewScheduled = false;
+            updateSidePreviews();
+        });
+    }
 }
 
 function updateSidePreviews() {
