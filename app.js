@@ -1597,9 +1597,12 @@ async function openProjectAtPath(filePath) {
         }
         const record = parsed.project;
         const baseName = record.name || filePath.split(/[\\/]/).pop().replace(/\.shotsuno$/, '');
-        let name = baseName;
-        if (projects.some(p => p.name === name)) name += ' (Imported)';
-        const id = 'project_' + Date.now();
+        const name = baseName;
+
+        // Identity is the file path: reopening a file refreshes the project
+        // that is already bound to it instead of creating a duplicate
+        const existing = projects.find(p => p.filePath === filePath);
+        const id = existing ? existing.id : 'project_' + Date.now();
         record.id = id;
         record.name = name;
 
@@ -1609,13 +1612,20 @@ async function openProjectAtPath(filePath) {
             tx.oncomplete = resolve;
             tx.onerror = () => reject(tx.error);
         });
-        projects.push({
-            id, name,
-            screenshotCount: record.screenshots?.length || 0,
-            filePath,
-            fileCreatedAt: parsed.metadata?.createdAt || new Date().toISOString(),
-            watchDir: parsed.metadata?.watchDir || null
-        });
+
+        if (existing) {
+            existing.name = name;
+            existing.screenshotCount = record.screenshots?.length || 0;
+            existing.watchDir = parsed.metadata?.watchDir || existing.watchDir || null;
+        } else {
+            projects.push({
+                id, name,
+                screenshotCount: record.screenshots?.length || 0,
+                filePath,
+                fileCreatedAt: parsed.metadata?.createdAt || new Date().toISOString(),
+                watchDir: parsed.metadata?.watchDir || null
+            });
+        }
         saveProjectsMeta();
         await switchProject(id);
         updateProjectSelector();
