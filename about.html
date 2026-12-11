@@ -185,7 +185,12 @@
         <button class="close-btn" onclick="closeWindow()">Close</button>
     </div>
 
+    <script src="i18n.js"></script>
+    <script src="locales/zh-CN.js"></script>
+    <script src="context-menu.js"></script>
     <script>
+        I18n.init(); // translates this window's static HTML
+
         (function () {
             const UI_FONT_SCALES = { small: 1, medium: 1.1, large: 1.25 };
             const level = localStorage.getItem('uiFontScale') || 'small';

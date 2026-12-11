@@ -131,6 +131,7 @@
                     <div class="row-control">
                         <select id="settings-language" style="min-width: 150px;">
                             <option value="en" selected>English</option>
+                            <option value="zh-CN">简体中文</option>
                         </select>
                     </div>
                 </div>
@@ -180,6 +181,9 @@
         <button class="btn btn-save" id="save-btn">Apply &amp; Close</button>
     </div>
 
+    <script src="i18n.js"></script>
+    <script src="locales/zh-CN.js"></script>
+    <script src="context-menu.js"></script>
     <script src="llm.js"></script>
     <script>
         const UI_FONT_SCALES = { small: 1, medium: 1.1, large: 1.25 };
@@ -210,22 +214,22 @@
             const container = document.getElementById('provider-sections');
             container.innerHTML = Object.entries(llmProviders).map(([provider, config]) => {
                 const modelField = config.custom
-                    ? '<input type="text" id="settings-model-' + provider + '" placeholder="e.g. gpt-4o, deepseek-chat..." />'
+                    ? '<input type="text" id="settings-model-' + provider + '" placeholder="' + t('e.g. gpt-4o, deepseek-chat...') + '" />'
                     : '<select id="settings-model-' + provider + '"></select>';
                 const keyLink = config.keyUrl
-                    ? '<a href="' + config.keyUrl + '" target="_blank" class="key-link">' + linkIcon + ' Get your API key from ' + config.name + '</a>'
+                    ? '<a href="' + config.keyUrl + '" target="_blank" class="key-link">' + linkIcon + ' ' + t('Get your API key from {name}', { name: config.name }) + '</a>'
                     : '';
                 const baseUrlField = config.custom
-                    ? '<div class="input-group"><input type="text" id="settings-baseurl-' + provider + '" placeholder="Base URL, e.g. https://api.example.com/v1" /></div>'
+                    ? '<div class="input-group"><input type="text" id="settings-baseurl-' + provider + '" placeholder="' + t('Base URL, e.g. https://api.example.com/v1') + '" /></div>'
                     : '';
                 return '<div class="api-section" id="settings-' + provider + '" style="display: none;">' +
-                    '<h4>' + keyIcon + ' ' + config.name + ' API Key</h4>' + baseUrlField +
+                    '<h4>' + keyIcon + ' ' + t('{name} API Key', { name: config.name }) + '</h4>' + baseUrlField +
                     '<div class="input-group">' +
                     '<input type="password" id="settings-api-key-' + provider + '" placeholder="' + (config.custom ? 'sk-...' : (config.keyPrefix || '') + '...') + '" />' +
                     '<button class="show-key" data-target="settings-api-key-' + provider + '">' + eyeIcon + '</button>' +
                     '</div>' +
                     '<div class="status" id="settings-key-status-' + provider + '"></div>' +
-                    '<div class="model-group"><label class="model-label">Model</label>' + modelField + '</div>' +
+                    '<div class="model-group"><label class="model-label">' + t('Model') + '</label>' + modelField + '</div>' +
                     keyLink + '</div>';
             }).join('\n');
             container.querySelectorAll('.show-key').forEach(btn => {
@@ -257,7 +261,7 @@
                 const status = document.getElementById('settings-key-status-' + provider);
                 if (status) {
                     const saved = localStorage.getItem(config.storageKey);
-                    status.textContent = saved ? '✓ API key is saved' : '';
+                    status.textContent = saved ? t('✓ API key is saved') : '';
                     status.className = 'status' + (saved ? ' success' : '');
                 }
                 const modelField = document.getElementById('settings-model-' + provider);
@@ -316,11 +320,11 @@
                     if (config.custom || !config.keyPrefix || key.startsWith(config.keyPrefix)) {
                         localStorage.setItem(config.storageKey, key);
                         if (statusEl) {
-                            statusEl.textContent = '✓ API key saved';
+                            statusEl.textContent = t('✓ API key saved');
                             statusEl.className = 'status success';
                         }
                     } else if (statusEl) {
-                        statusEl.textContent = 'Key should start with ' + config.keyPrefix;
+                        statusEl.textContent = t('Key should start with {prefix}', { prefix: config.keyPrefix });
                         statusEl.className = 'status error';
                     }
                 } else {
@@ -339,7 +343,9 @@
             const customBase = document.getElementById('settings-baseurl-custom');
             if (customBase) localStorage.setItem('customBaseUrl', customBase.value.trim());
 
-            localStorage.setItem('appLanguage', document.getElementById('settings-language').value);
+            // Go through I18n.setLang (not a raw localStorage write) so the
+            // native menu bar / window titles switch immediately too
+            I18n.setLang(document.getElementById('settings-language').value);
             localStorage.setItem('uiFontScale',
                 document.querySelector('#ui-font-size button.active')?.dataset.level || 'small');
             localStorage.setItem('themePreference',
@@ -356,6 +362,7 @@
         }
         document.getElementById('cancel-btn').addEventListener('click', closeWindow);
 
+        I18n.init(); // translates this window's static HTML
         renderProviderSections();
         loadSettingsIntoForm();
 
@@ -394,15 +401,15 @@
 
             if (region === 'china' || region === 'unknown') {
                 note.textContent = region === 'china'
-                    ? 'AI features are unavailable in your App Store region.'
-                    : 'Your App Store region could not be determined, so AI features are disabled.';
+                    ? t('AI features are unavailable in your App Store region.')
+                    : t('Your App Store region could not be determined, so AI features are disabled.');
                 note.style.display = 'block';
                 document.getElementById('provider-sections').style.display = 'none';
                 document.querySelector('#panel-ai .section').style.opacity = '0.5';
                 document.getElementById('ai-provider-select').disabled = true;
                 // keep the rest of the panel usable (General tab etc.)
             } else if (region === 'eu') {
-                note.textContent = 'In your App Store region, only EU/US AI providers are available.';
+                note.textContent = t('In your App Store region, only EU/US AI providers are available.');
                 note.style.display = 'block';
                 document.getElementById('provider-sections').style.display = '';
                 document.getElementById('ai-provider-select').disabled = false;

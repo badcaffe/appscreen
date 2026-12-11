@@ -275,7 +275,7 @@ function updateScreenshotTranslationsList() {
     state.projectLanguages.forEach(lang => {
         const hasImage = screenshot.localizedImages?.[lang]?.image;
         const flag = languageFlags[lang] || '🏳️';
-        const name = languageNames[lang] || lang.toUpperCase();
+        const name = getLanguageDisplayName(lang);
 
         const item = document.createElement('div');
         item.className = 'translation-item' + (hasImage ? ' has-image' : '');
@@ -300,7 +300,7 @@ function updateScreenshotTranslationsList() {
                     <span class="flag">${flag}</span>
                     <span class="name">${name}</span>
                 </div>
-                <button class="translation-remove" title="Remove ${name} screenshot">
+                <button class="translation-remove" title="${t('Remove {name} screenshot', { name: name })}">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M18 6L6 18M6 6l12 12"/>
                     </svg>
@@ -323,13 +323,13 @@ function updateScreenshotTranslationsList() {
                     <span class="flag">${flag}</span>
                     <span class="name">${name}</span>
                 </div>
-                <button class="translation-upload" title="Upload ${name} screenshot">
+                <button class="translation-upload" title="${t('Upload {name} screenshot', { name: name })}">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
                         <polyline points="17 8 12 3 7 8"/>
                         <line x1="12" y1="3" x2="12" y2="15"/>
                     </svg>
-                    Upload
+                    ${t('Upload')}
                 </button>
             `;
 
@@ -411,7 +411,7 @@ function showExportLanguageDialog(callback) {
     const currentLangDisplay = document.getElementById('export-current-lang');
     if (currentLangDisplay) {
         const flag = languageFlags[state.currentLanguage] || '🏳️';
-        const name = languageNames[state.currentLanguage] || state.currentLanguage.toUpperCase();
+        const name = getLanguageDisplayName(state.currentLanguage);
         currentLangDisplay.textContent = `${flag} ${name}`;
     }
 
@@ -467,7 +467,7 @@ function showDuplicateDialog(params) {
         const newThumb = document.getElementById('duplicate-new-thumb');
         const existingName = document.getElementById('duplicate-existing-name');
         const newName = document.getElementById('duplicate-new-name');
-        const langNameEl = document.getElementById('duplicate-lang-name');
+        const replaceDesc = document.getElementById('duplicate-replace-desc');
 
         // Get existing thumbnail for the specific language being replaced
         const existingLangImg = screenshot.localizedImages?.[params.detectedLang]?.image;
@@ -499,18 +499,18 @@ function showDuplicateDialog(params) {
             } else {
                 // Show that no image exists for this language yet
                 const flag = languageFlags[params.detectedLang] || '🏳️';
-                existingName.textContent = `No ${flag} image`;
+                existingName.textContent = t('No {flag} image', { flag: flag });
             }
         }
         if (newName) {
             newName.textContent = params.newName;
         }
 
-        // Set language name in replace description
-        if (langNameEl) {
+        // Set replace description with the localized language name
+        if (replaceDesc) {
             const flag = languageFlags[params.detectedLang] || '🏳️';
-            const name = languageNames[params.detectedLang] || params.detectedLang.toUpperCase();
-            langNameEl.textContent = `${flag} ${name}`;
+            const name = getLanguageDisplayName(params.detectedLang);
+            replaceDesc.textContent = t('Replace the {lang} version', { lang: `${flag} ${name}` });
         }
 
         // Store params for handlers

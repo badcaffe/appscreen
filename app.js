@@ -581,7 +581,7 @@ function setupSliderResetButtons() {
 
         const btn = document.createElement('button');
         btn.className = 'slider-reset-btn';
-        btn.title = 'Reset to default';
+        btn.title = t('Reset to default');
         btn.type = 'button';
         btn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 1 3 6.75"/><polyline points="3 16 3 10 9 10"/></svg>';
         btn.addEventListener('click', () => {
@@ -1156,7 +1156,7 @@ async function renderFontList(pickerId, ids) {
     const displayFonts = fonts.slice(0, 100);
 
     if (displayFonts.length === 0) {
-        fontList.innerHTML = '<div class="font-picker-empty">No fonts found</div>';
+        fontList.innerHTML = '<div class="font-picker-empty">' + t('No fonts found') + '</div>';
         return;
     }
 
@@ -1171,7 +1171,7 @@ async function renderFontList(pickerId, ids) {
                  data-font-value="${font.value}"
                  data-font-category="${font.category}">
                 <span class="font-option-name" style="font-family: ${isLoaded ? font.value : 'inherit'}">${font.name}</span>
-                ${isLoading ? '<span class="font-option-loading">Loading...</span>' :
+                ${isLoading ? '<span class="font-option-loading">' + t('Loading...') + '</span>' :
                 `<span class="font-option-category">${font.category}</span>`}
             </div>
         `;
@@ -1186,7 +1186,7 @@ async function renderFontList(pickerId, ids) {
 
             // Load Google Font if needed
             if (fontCategory === 'google') {
-                option.querySelector('.font-option-category').textContent = 'Loading...';
+                option.querySelector('.font-option-category').textContent = t('Loading...');
                 option.querySelector('.font-option-category').classList.add('font-option-loading');
                 await loadGoogleFont(fontName);
                 option.querySelector('.font-option-name').style.fontFamily = fontValue;
@@ -1549,7 +1549,7 @@ async function saveProjectNow() {
         await writeProjectFileToDisk();
     } catch (e) {
         console.error('Save failed:', e);
-        await showAppAlert('Save failed: ' + e.message, 'error');
+        await showAppAlert(t('Save failed: {msg}', { msg: e.message }), 'error');
     }
 }
 
@@ -1592,17 +1592,17 @@ async function openProjectAtPath(filePath) {
         const text = await window.__TAURI__.core.invoke('read_project_file', { path: filePath });
         let parsed;
         try { parsed = JSON.parse(text); } catch (e) {
-            await showAppAlert('This file is not a valid ShotsUno project.', 'error');
+            await showAppAlert(t('This file is not a valid ShotsUno project.'), 'error');
             return;
         }
         const isShotsuno = parsed.format === SHOTSUNO_FORMAT && parsed.project;
         const isLegacyExport = parsed.format === 'shotsuno-project' && parsed.project;
         if (!isShotsuno && !isLegacyExport) {
-            await showAppAlert('This file is not a ShotsUno project.', 'error');
+            await showAppAlert(t('This file is not a ShotsUno project.'), 'error');
             return;
         }
         if (isShotsuno && parsed.version > SHOTSUNO_VERSION) {
-            await showAppAlert('This project was created by a newer version of ShotsUno.', 'error');
+            await showAppAlert(t('This project was created by a newer version of ShotsUno.'), 'error');
             return;
         }
         const record = parsed.project;
@@ -1641,7 +1641,7 @@ async function openProjectAtPath(filePath) {
         updateProjectSelector();
     } catch (e) {
         console.error('Open project failed:', e);
-        await showAppAlert('Failed to open project: ' + e.message, 'error');
+        await showAppAlert(t('Failed to open project: {msg}', { msg: e.message }), 'error');
     }
 }
 
@@ -1673,6 +1673,8 @@ function escapeHtmlText(v) {
 }
 
 // ===== Inspector panel header ====================================
+// Values are i18n keys, translated at use time so a language switch
+// (without a reload) is reflected
 const TAB_TITLES = {
     library: 'Screenshots',
     background: 'Background',
@@ -1686,7 +1688,7 @@ let libraryView = localStorage.getItem('libraryView') || 'list';
 
 function updatePanelHeader(tab) {
     const title = document.getElementById('panel-title');
-    if (title) title.textContent = TAB_TITLES[tab] || '';
+    if (title) title.textContent = TAB_TITLES[tab] ? t(TAB_TITLES[tab]) : '';
     const toggle = document.getElementById('library-view-toggle');
     if (toggle) {
         toggle.style.display = tab === 'library' ? 'flex' : 'none';
@@ -1706,12 +1708,12 @@ async function renderLibraryList() {
     if (!list) return;
     const meta = getProjectMeta();
     const dir = meta?.watchDir;
-    folderEl.textContent = dir || 'No screenshots folder set';
+    folderEl.textContent = dir || t('No screenshots folder set');
 
     list.innerHTML = '';
     list.classList.toggle('grid-view', libraryView === 'grid');
     if (!dir || !window.__TAURI__) {
-        list.innerHTML = '<p class="library-empty">No screenshots folder configured.</p>';
+        list.innerHTML = '<p class="library-empty">' + t('No screenshots folder configured.') + '</p>';
         return;
     }
 
@@ -1719,17 +1721,18 @@ async function renderLibraryList() {
     try {
         files = await window.__TAURI__.core.invoke('list_directory_images', { path: dir });
     } catch (e) {
-        list.innerHTML = '<p class="library-empty">Could not read the folder.</p>';
+        list.innerHTML = '<p class="library-empty">' + t('Could not read the folder.') + '</p>';
         return;
     }
     if (!files.length) {
-        list.innerHTML = '<p class="library-empty">No screenshots in this folder yet.</p>';
+        list.innerHTML = '<p class="library-empty">' + t('No screenshots in this folder yet.') + '</p>';
         return;
     }
 
     for (const f of files.slice(0, 200)) {
         const item = document.createElement('div');
         item.className = 'library-item';
+        item.setAttribute('data-no-i18n', ''); // filenames are user data
         item.draggable = true;
         item.dataset.path = f.path;
         item.title = f.name;
@@ -1796,7 +1799,7 @@ function loadImageFromDataUrl(dataUrl) {
     return new Promise((resolve, reject) => {
         const img = new Image();
         img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error('Could not decode image'));
+        img.onerror = () => reject(new Error(t('Could not decode image')));
         img.src = dataUrl;
     });
 }
@@ -1884,7 +1887,7 @@ function renderSubsections(wrap, sectionEl) {
             <svg class="subsection-chevron${expanded ? ' open' : ''}" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
                 <polyline points="9 6 15 12 9 18"/>
             </svg>
-            <span class="subsection-name">Screenshots · ${names[device] || device}</span>
+            <span class="subsection-name">${t('Screenshots')} · ${names[device] || device}</span>
             <span class="subsection-count">${shots.length}</span>`;
         header.addEventListener('click', () => toggleSubsection(device));
         wrap.appendChild(header);
@@ -1904,14 +1907,15 @@ function renderSubsections(wrap, sectionEl) {
             shots.forEach((shot, index) => {
                 const item = document.createElement('div');
                 item.className = 'subsection-item';
-                item.textContent = shot.name || 'Blank Screen';
+                item.setAttribute('data-no-i18n', ''); // screenshot names are user data
+                item.textContent = shot.name || t('Blank Screen');
                 item.addEventListener('click', () => activateGroupAndSelect(device, index));
                 list.appendChild(item);
             });
             if (shots.length === 0) {
                 const empty = document.createElement('div');
                 empty.className = 'subsection-empty';
-                empty.textContent = 'No screenshots in this group yet';
+                empty.textContent = t('No screenshots in this group yet');
                 list.appendChild(empty);
             }
             wrap.appendChild(list);
@@ -1926,7 +1930,7 @@ function renderSubsections(wrap, sectionEl) {
         <svg class="subsection-chevron${metaExpanded ? ' open' : ''}" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <polyline points="9 6 15 12 9 18"/>
         </svg>
-        <span class="subsection-name">Meta Data</span>`;
+        <span class="subsection-name">${t('Meta Data')}</span>`;
     metaHeader.addEventListener('click', () => toggleSubsection('meta'));
     wrap.appendChild(metaHeader);
 
@@ -1935,27 +1939,27 @@ function renderSubsections(wrap, sectionEl) {
         body.className = 'subsection-meta';
         body.innerHTML = `
             <div class="meta-field">
-                <label>Name</label>
-                <input type="text" data-meta="name" value="${escapeHtmlAttr(state.appMetadata.name)}" placeholder="App name">
+                <label>${t('Name')}</label>
+                <input type="text" data-meta="name" value="${escapeHtmlAttr(state.appMetadata.name)}" placeholder="${t('App name')}">
             </div>
             <div class="meta-field">
-                <label>Subtitle</label>
-                <input type="text" data-meta="subtitle" value="${escapeHtmlAttr(state.appMetadata.subtitle)}" placeholder="30 characters max">
+                <label>${t('Subtitle')}</label>
+                <input type="text" data-meta="subtitle" value="${escapeHtmlAttr(state.appMetadata.subtitle)}" placeholder="${t('30 characters max')}">
             </div>
             <div class="meta-field">
-                <label>Description</label>
-                <textarea data-meta="description" rows="4" placeholder="App description">${escapeHtmlText(state.appMetadata.description)}</textarea>
+                <label>${t('Description')}</label>
+                <textarea data-meta="description" rows="4" placeholder="${t('App description')}">${escapeHtmlText(state.appMetadata.description)}</textarea>
             </div>
             <div class="meta-field">
-                <label>What's new</label>
-                <textarea data-meta="whatsNew" rows="3" placeholder="Release notes">${escapeHtmlText(state.appMetadata.whatsNew)}</textarea>
+                <label>${t("What's new")}</label>
+                <textarea data-meta="whatsNew" rows="3" placeholder="${t('Release notes')}">${escapeHtmlText(state.appMetadata.whatsNew)}</textarea>
             </div>
             <div class="meta-field">
-                <label>Keywords</label>
-                <input type="text" data-meta="keywords" value="${escapeHtmlAttr(state.appMetadata.keywords)}" placeholder="keyword1,keyword2">
+                <label>${t('Keywords')}</label>
+                <input type="text" data-meta="keywords" value="${escapeHtmlAttr(state.appMetadata.keywords)}" placeholder="${t('keyword1,keyword2')}">
             </div>
             <div class="meta-field">
-                <label>App Version</label>
+                <label>${t('App Version')}</label>
                 <input type="text" data-meta="appVersion" value="${escapeHtmlAttr(state.appMetadata.appVersion)}" placeholder="1.0.0">
             </div>`;
         body.querySelectorAll('[data-meta]').forEach(input => {
@@ -1982,9 +1986,9 @@ function updateProjectSelector() {
         const empty = document.createElement('div');
         empty.className = 'projects-empty';
         empty.innerHTML = `
-            <p class="projects-empty-title">No project open</p>
-            <p class="projects-empty-hint">Create a new project or open an existing .shotsuno file.</p>
-            <button class="add-btn" id="empty-new-project-btn">New Project</button>`;
+            <p class="projects-empty-title">${t('No project open')}</p>
+            <p class="projects-empty-hint">${t('Create a new project or open an existing .shotsuno file.')}</p>
+            <button class="add-btn" id="empty-new-project-btn">${t('New Project')}</button>`;
         empty.querySelector('#empty-new-project-btn').addEventListener('click', () => {
             if (window.__TAURI__) {
                 window.__TAURI__.core.invoke('open_new_project_window');
@@ -2013,6 +2017,7 @@ function updateProjectSelector() {
 
         const name = document.createElement('span');
         name.className = 'project-row-name';
+        name.setAttribute('data-no-i18n', ''); // project names are user data
         name.textContent = project.name;
         row.appendChild(name);
 
@@ -2020,21 +2025,21 @@ function updateProjectSelector() {
         const wrap = document.createElement('div');
         wrap.className = 'project-row-menu-wrap';
         wrap.innerHTML = `
-            <button class="project-row-menu-btn" title="Project actions">
+            <button class="project-row-menu-btn" title="${t('Project actions')}">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                     <circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>
                 </svg>
             </button>
             <div class="project-row-menu">
-                <button class="project-row-menu-item" data-action="rename">Rename…</button>
-                <button class="project-row-menu-item" data-action="close">Close</button>
+                <button class="project-row-menu-item" data-action="rename">${t('Rename…')}</button>
+                <button class="project-row-menu-item" data-action="close">${t('Close')}</button>
             </div>`;
         row.appendChild(wrap);
 
         // Explicit expand/collapse button (far right)
         const chevronBtn = document.createElement('button');
         chevronBtn.className = 'project-row-chevron-btn' + (isExpanded ? ' open' : '');
-        chevronBtn.title = isExpanded ? 'Collapse' : 'Expand';
+        chevronBtn.title = isExpanded ? t('Collapse') : t('Expand');
         chevronBtn.innerHTML = `
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
                 <polyline points="9 6 15 12 9 18"/>
@@ -2185,7 +2190,22 @@ async function init() {
 }
 
 // Set up event listeners immediately (don't wait for async init)
+// Re-render the UI that is built from JS after a UI-language switch.
+// (Static HTML text is retranslated by I18n's DOM walker; these functions
+// cover the innerHTML templates above.)
+function onUiLanguageChanged() {
+    updatePanelHeader(localStorage.getItem('activeTab') || 'background');
+    updateProjectSelector();
+    updateScreenshotList();
+    syncUIWithState();
+    updateElementsList();
+    updatePopoutsList();
+    updateLanguageMenu();
+    renderLibraryList();
+}
+
 function initSync() {
+    I18n.init({ onChange: onUiLanguageChanged });
     setupEventListeners();
     setupElementEventListeners();
     setupPopoutEventListeners();
@@ -2412,7 +2432,7 @@ function loadState() {
                                 }
                                 state.screenshots[index] = {
                                     image: null,
-                                    name: s.name || 'Blank Screen',
+                                    name: s.name || t('Blank Screen'),
                                     deviceType: s.deviceType,
                                     localizedImages: {},
                                     background: s.background || JSON.parse(JSON.stringify(migratedBackground)),
@@ -2746,9 +2766,9 @@ let _pendingProjectActionId = null;
 function openRenameProjectModal(projectId = currentProjectId) {
     const project = projects.find(p => p.id === projectId);
     _pendingProjectActionId = projectId;
-    document.getElementById('project-modal-title').textContent = 'Rename Project';
+    document.getElementById('project-modal-title').textContent = t('Rename Project');
     document.getElementById('project-name-input').value = project ? project.name : '';
-    document.getElementById('project-modal-confirm').textContent = 'Rename';
+    document.getElementById('project-modal-confirm').textContent = t('Rename');
     document.getElementById('project-modal').dataset.mode = 'rename';
     document.getElementById('duplicate-from-group').style.display = 'none';
     document.getElementById('project-modal').classList.add('visible');
@@ -2797,14 +2817,14 @@ async function duplicateProject(sourceProjectId, customName) {
         request.onsuccess = async () => {
             const projectData = request.result;
             if (!projectData) {
-                await showAppAlert('Could not read project data', 'error');
+                await showAppAlert(t('Could not read project data'), 'error');
                 resolve();
                 return;
             }
 
             const newId = 'project_' + Date.now();
             const sourceProject = projects.find(p => p.id === sourceProjectId);
-            const newName = customName || (sourceProject ? sourceProject.name : 'Project') + ' (Copy)';
+            const newName = customName || (sourceProject ? sourceProject.name : 'Project') + t(' (Copy)');
 
             const clonedData = JSON.parse(JSON.stringify(projectData));
             clonedData.id = newId;
@@ -2841,9 +2861,9 @@ function duplicateScreenshot(index) {
     const nameParts = clone.name.split('.');
     if (nameParts.length > 1) {
         const ext = nameParts.pop();
-        clone.name = nameParts.join('.') + ' (Copy).' + ext;
+        clone.name = nameParts.join('.') + t(' (Copy)') + '.' + ext;
     } else {
-        clone.name = clone.name + ' (Copy)';
+        clone.name = clone.name + t(' (Copy)');
     }
 
     clone.localizedImages = {};
@@ -3140,6 +3160,7 @@ function updateElementsList() {
             'above-screenshot': 'Middle',
             'above-text': 'Front'
         };
+        const layerText = layerLabels[el.layer] ? t(layerLabels[el.layer]) : el.layer;
 
         let thumbContent;
         if (el.type === 'graphic' && el.image) {
@@ -3157,21 +3178,21 @@ function updateElementsList() {
         item.innerHTML = `
             <div class="element-item-thumb">${thumbContent}</div>
             <div class="element-item-info">
-                <div class="element-item-name">${el.type === 'text' ? (getElementText(el) || 'Text') : el.type === 'emoji' ? `${el.emoji} ${el.name}` : el.name}</div>
-                <div class="element-item-layer">${layerLabels[el.layer] || el.layer}</div>
+                <div class="element-item-name" data-no-i18n>${el.type === 'text' ? (getElementText(el) || t('Text')) : el.type === 'emoji' ? `${el.emoji} ${el.name}` : el.name}</div>
+                <div class="element-item-layer">${layerText}</div>
             </div>
             <div class="element-item-actions">
-                <button class="element-item-btn" data-action="move-up" title="Move up">
+                <button class="element-item-btn" data-action="move-up" title="${t('Move up')}">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="18 15 12 9 6 15"/>
                     </svg>
                 </button>
-                <button class="element-item-btn" data-action="move-down" title="Move down">
+                <button class="element-item-btn" data-action="move-down" title="${t('Move down')}">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="6 9 12 15 18 9"/>
                     </svg>
                 </button>
-                <button class="element-item-btn danger" data-action="delete" title="Delete">
+                <button class="element-item-btn danger" data-action="delete" title="${t('Delete')}">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M18 6L6 18M6 6l12 12"/>
                     </svg>
@@ -3213,8 +3234,8 @@ function updateElementProperties() {
     }
 
     propsEl.style.display = '';
-    const titleMap = { text: 'Text Element', emoji: `${el.emoji} Emoji`, icon: `Icon: ${el.name}`, graphic: el.name || 'Graphic' };
-    document.getElementById('element-properties-title').textContent = titleMap[el.type] || el.name || 'Element';
+    const titleMap = { text: t('Text Element'), emoji: `${el.emoji} ${t('Emoji')}`, icon: t('Icon: {name}', { name: el.name }), graphic: el.name || t('Graphic') };
+    document.getElementById('element-properties-title').textContent = titleMap[el.type] || el.name || t('Element');
 
     document.getElementById('element-layer').value = el.layer;
     document.getElementById('element-x').value = el.x;
@@ -3888,21 +3909,21 @@ function updatePopoutsList() {
         item.innerHTML = `
             <div class="popout-item-thumb"></div>
             <div class="popout-item-info">
-                <div class="popout-item-name">Popout ${idx + 1}</div>
+                <div class="popout-item-name">${t('Popout {n}', { n: idx + 1 })}</div>
                 <div class="popout-item-crop">${Math.round(p.cropWidth)}% × ${Math.round(p.cropHeight)}%</div>
             </div>
             <div class="popout-item-actions">
-                <button class="element-item-btn" data-action="move-up" title="Move up">
+                <button class="element-item-btn" data-action="move-up" title="${t('Move up')}">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="18 15 12 9 6 15"/>
                     </svg>
                 </button>
-                <button class="element-item-btn" data-action="move-down" title="Move down">
+                <button class="element-item-btn" data-action="move-down" title="${t('Move down')}">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="6 9 12 15 18 9"/>
                     </svg>
                 </button>
-                <button class="element-item-btn danger" data-action="delete" title="Delete">
+                <button class="element-item-btn danger" data-action="delete" title="${t('Delete')}">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M18 6L6 18M6 6l12 12"/>
                     </svg>
@@ -4405,7 +4426,7 @@ function setupEventListeners() {
 
     // Add blank screen button
     document.getElementById('add-blank-btn').addEventListener('click', () => {
-        createNewScreenshot(null, null, 'Blank Screen', null, state.outputDevice);
+        createNewScreenshot(null, null, t('Blank Screen'), null, state.outputDevice);
         state.selectedIndex = state.screenshots.length - 1;
         updateScreenshotList();
         syncUIWithState();
@@ -4458,20 +4479,21 @@ function setupEventListeners() {
             window.__TAURI__.core.invoke('open_new_project_window');
             return;
         }
-        document.getElementById('project-modal-title').textContent = 'New Project';
+        document.getElementById('project-modal-title').textContent = t('New Project');
         document.getElementById('project-name-input').value = '';
-        document.getElementById('project-modal-confirm').textContent = 'Create';
+        document.getElementById('project-modal-confirm').textContent = t('Create');
         document.getElementById('project-modal').dataset.mode = 'new';
 
         const duplicateGroup = document.getElementById('duplicate-from-group');
         const duplicateSelect = document.getElementById('duplicate-from-select');
         if (projects.length > 0) {
             duplicateGroup.style.display = 'block';
-            duplicateSelect.innerHTML = '<option value="">None (empty project)</option>';
+            duplicateSelect.innerHTML = '<option value="">' + t('None (empty project)') + '</option>';
             projects.forEach(p => {
                 const option = document.createElement('option');
                 option.value = p.id;
-                option.textContent = p.name + (p.screenshotCount ? ` (${p.screenshotCount} screenshots)` : '');
+                option.setAttribute('data-no-i18n', ''); // project names are user data
+                option.textContent = p.name + (p.screenshotCount ? ` (${t('{n} screenshots', { n: p.screenshotCount })})` : '');
                 duplicateSelect.appendChild(option);
             });
         } else {
@@ -4487,7 +4509,7 @@ function setupEventListeners() {
         if (selectedId) {
             const selectedProject = projects.find(p => p.id === selectedId);
             if (selectedProject) {
-                document.getElementById('project-name-input').value = selectedProject.name + ' (Copy)';
+                document.getElementById('project-name-input').value = selectedProject.name + t(' (Copy)');
             }
         } else {
             document.getElementById('project-name-input').value = '';
@@ -4503,7 +4525,7 @@ function setupEventListeners() {
     document.getElementById('project-modal-confirm').addEventListener('click', async () => {
         const name = document.getElementById('project-name-input').value.trim();
         if (!name) {
-            await showAppAlert('Please enter a project name', 'info');
+            await showAppAlert(t('Please enter a project name'), 'info');
             return;
         }
 
@@ -4720,7 +4742,7 @@ function setupEventListeners() {
             await createProjectFromFile(req.name, req.filePath, req.duplicateFrom, req.createdAt, req.watchDir);
         } catch (e) {
             console.error('Pending new project failed:', e);
-            await showAppAlert('Could not create the project: ' + e.message, 'error');
+            await showAppAlert(t('Could not create the project: {msg}', { msg: e.message }), 'error');
         }
     }
     processPendingNewProject();
@@ -5549,7 +5571,7 @@ function updateLanguageMenu() {
     state.projectLanguages.forEach(lang => {
         const btn = document.createElement('button');
         btn.className = 'language-menu-item' + (lang === state.currentLanguage ? ' active' : '');
-        btn.innerHTML = `<span class="flag">${languageFlags[lang] || '🏳️'}</span> ${languageNames[lang] || lang.toUpperCase()}`;
+        btn.innerHTML = `<span class="flag">${languageFlags[lang] || '🏳️'}</span> ${getLanguageDisplayName(lang)}`;
         btn.onclick = () => {
             switchGlobalLanguage(lang);
             document.getElementById('language-menu').classList.remove('visible');
@@ -5600,15 +5622,15 @@ function updateLanguagesList() {
         item.className = 'language-item';
 
         const flag = languageFlags[lang] || '🏳️';
-        const name = languageNames[lang] || lang.toUpperCase();
+        const name = getLanguageDisplayName(lang);
         const isCurrent = lang === state.currentLanguage;
         const isOnly = state.projectLanguages.length === 1;
 
         item.innerHTML = `
             <span class="flag">${flag}</span>
             <span class="name">${name}</span>
-            ${isCurrent ? '<span class="current-badge">Current</span>' : ''}
-            <button class="remove-btn" ${isOnly ? 'disabled' : ''} title="${isOnly ? 'Cannot remove the only language' : 'Remove language'}">
+            ${isCurrent ? `<span class="current-badge">${t('Current')}</span>` : ''}
+            <button class="remove-btn" ${isOnly ? 'disabled' : ''} title="${isOnly ? t('Cannot remove the only language') : t('Remove language')}">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M18 6L6 18M6 6l12 12"/>
                 </svg>
@@ -5626,13 +5648,13 @@ function updateLanguagesList() {
 
 function updateAddLanguageSelect() {
     const select = document.getElementById('add-language-select');
-    select.innerHTML = '<option value="">Add a language...</option>';
+    select.innerHTML = '<option value="">' + t('Add a language...') + '</option>';
 
     // Add all available languages that aren't already in the project
     Object.keys(languageNames).forEach(lang => {
         if (!state.projectLanguages.includes(lang)) {
             const flag = languageFlags[lang] || '🏳️';
-            const name = languageNames[lang];
+            const name = getLanguageDisplayName(lang);
             const option = document.createElement('option');
             option.value = lang;
             option.textContent = `${flag} ${name}`;
@@ -5835,6 +5857,12 @@ const languageNames = {
     'vi': 'Vietnamese', 'id': 'Indonesian', 'uk': 'Ukrainian'
 };
 
+// UI display name for a content language; zh-CN.js translates the English
+// names above. AI prompts keep using languageNames so the model gets English.
+function getLanguageDisplayName(lang) {
+    return t(languageNames[lang] || String(lang).toUpperCase());
+}
+
 function openTranslateModal(target) {
     currentTranslateTarget = target;
     const text = getTextSettings();
@@ -5845,12 +5873,12 @@ function openTranslateModal(target) {
     if (isElement) {
         const el = getSelectedElement();
         if (!el || el.type !== 'text') return;
-        document.getElementById('translate-target-type').textContent = 'Element Text';
+        document.getElementById('translate-target-type').textContent = t('Element Text');
         languages = state.projectLanguages;
         if (!el.texts) el.texts = {};
         texts = el.texts;
     } else {
-        document.getElementById('translate-target-type').textContent = isHeadline ? 'Headline' : 'Subheadline';
+        document.getElementById('translate-target-type').textContent = isHeadline ? t('Headline') : t('Subheadline');
         languages = isHeadline ? text.headlineLanguages : text.subheadlineLanguages;
         texts = isHeadline ? text.headlines : text.subheadlines;
     }
@@ -5861,7 +5889,7 @@ function openTranslateModal(target) {
     languages.forEach((lang, index) => {
         const option = document.createElement('option');
         option.value = lang;
-        option.textContent = `${languageFlags[lang]} ${languageNames[lang] || lang}`;
+        option.textContent = `${languageFlags[lang]} ${getLanguageDisplayName(lang)}`;
         if (index === 0) option.selected = true;
         sourceSelect.appendChild(option);
     });
@@ -5880,9 +5908,9 @@ function openTranslateModal(target) {
         item.innerHTML = `
             <div class="translate-target-header">
                 <span class="flag">${languageFlags[lang]}</span>
-                <span>${languageNames[lang] || lang}</span>
+                <span>${getLanguageDisplayName(lang)}</span>
             </div>
-            <textarea placeholder="Enter ${languageNames[lang] || lang} translation...">${texts[lang] || ''}</textarea>
+            <textarea placeholder="${t('Enter {lang} translation...', { lang: getLanguageDisplayName(lang) })}">${texts[lang] || ''}</textarea>
         `;
         targetsContainer.appendChild(item);
     });
@@ -5903,7 +5931,7 @@ function updateTranslateSourcePreview() {
         sourceText = texts[sourceLang] || '';
     }
 
-    document.getElementById('source-text-preview').textContent = sourceText || 'No text entered';
+    document.getElementById('source-text-preview').textContent = sourceText || t('No text entered');
 }
 
 function applyTranslations() {
@@ -5965,7 +5993,7 @@ async function aiTranslateAll() {
     }
 
     if (!sourceText.trim()) {
-        setTranslateStatus('Please enter text in the source language first', 'error');
+        setTranslateStatus(t('Please enter text in the source language first'), 'error');
         return;
     }
 
@@ -5973,7 +6001,7 @@ async function aiTranslateAll() {
     const targetLangs = languages.filter(lang => lang !== sourceLang);
 
     if (targetLangs.length === 0) {
-        setTranslateStatus('Add more languages to translate to', 'error');
+        setTranslateStatus(t('Add more languages to translate to'), 'error');
         return;
     }
 
@@ -5983,7 +6011,7 @@ async function aiTranslateAll() {
     const apiKey = localStorage.getItem(providerConfig.storageKey);
 
     if (!apiKey) {
-        setTranslateStatus(`Add your LLM API key in Settings to use AI translation.`, 'error');
+        setTranslateStatus(t('Add your LLM API key in Settings to use AI translation.'), 'error');
         return;
     }
 
@@ -5994,10 +6022,10 @@ async function aiTranslateAll() {
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 2v4m0 12v4m-8-10h4m12 0h4m-5.66-5.66l-2.83 2.83m-5.66 5.66l-2.83 2.83m14.14 0l-2.83-2.83M6.34 6.34L3.51 3.51"/>
         </svg>
-        <span>Translating...</span>
+        <span>${t('Translating...')}</span>
     `;
 
-    setTranslateStatus(`Translating to ${targetLangs.length} language(s) with ${providerConfig.name}...`, '');
+    setTranslateStatus(t('Translating to {n} language(s) with {provider}...', { n: targetLangs.length, provider: providerConfig.name }), '');
 
     // Mark all target items as translating
     targetLangs.forEach(lang => {
@@ -6059,7 +6087,7 @@ Translate to these language codes: ${targetLangs.join(', ')}`;
             }
         });
 
-        setTranslateStatus(`✓ Translated to ${translatedCount} language(s)`, 'success');
+        setTranslateStatus(t('✓ Translated to {n} language(s)', { n: translatedCount }), 'success');
 
     } catch (error) {
         console.error('Translation error:', error);
@@ -6067,11 +6095,11 @@ Translate to these language codes: ${targetLangs.join(', ')}`;
         if (error.aiRegionBlocked) {
             setTranslateStatus(error.message.replace('AI_REGION_BLOCKED:', ''), 'error');
         } else if (error.message === 'Failed to fetch') {
-            setTranslateStatus('Connection failed. Check your API key in Settings.', 'error');
+            setTranslateStatus(t('Connection failed. Check your API key in Settings.'), 'error');
         } else if (error.message === 'AI_UNAVAILABLE' || error.message.includes('401') || error.message.includes('403')) {
-            setTranslateStatus('Invalid API key. Update it in Settings (gear icon).', 'error');
+            setTranslateStatus(t('Invalid API key. Update it in Settings (gear icon).'), 'error');
         } else {
-            setTranslateStatus('Translation failed: ' + error.message, 'error');
+            setTranslateStatus(t('Translation failed: {msg}', { msg: error.message }), 'error');
         }
     } finally {
         btn.disabled = false;
@@ -6080,7 +6108,7 @@ Translate to these language codes: ${targetLangs.join(', ')}`;
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
             </svg>
-            <span>Auto-translate with AI</span>
+            <span>${t('Auto-translate with AI')}</span>
         `;
 
         // Remove translating state
@@ -6114,7 +6142,7 @@ function showAppAlert(message, type = 'info') {
                 </div>
                 <p class="modal-message" style="margin: 16px 0;">${message}</p>
                 <div class="modal-buttons">
-                    <button class="modal-btn modal-btn-confirm" style="background: var(--accent);">OK</button>
+                    <button class="modal-btn modal-btn-confirm" style="background: var(--accent);">${t('OK')}</button>
                 </div>
             </div>
         `;
@@ -6133,7 +6161,7 @@ function showAppAlert(message, type = 'info') {
 }
 
 // Helper function to show styled confirm modal
-function showAppConfirm(message, confirmText = 'Confirm', cancelText = 'Cancel') {
+function showAppConfirm(message, confirmText = t('Confirm'), cancelText = t('Cancel')) {
     return new Promise((resolve) => {
         const overlay = document.createElement('div');
         overlay.className = 'modal-overlay visible';
@@ -6185,7 +6213,7 @@ function showTranslateConfirmDialog(providerName) {
         // Build language options
         const languageOptions = state.projectLanguages.map(lang => {
             const flag = languageFlags[lang] || '🏳️';
-            const name = languageNames[lang] || lang.toUpperCase();
+            const name = getLanguageDisplayName(lang);
             const selected = lang === defaultLang ? 'selected' : '';
             return `<option value="${lang}" ${selected}>${flag} ${name}</option>`;
         }).join('');
@@ -6211,11 +6239,11 @@ function showTranslateConfirmDialog(providerName) {
                         <path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2v3M22 22l-5-10-5 10M14 18h6"/>
                     </svg>
                 </div>
-                <h3 class="modal-title">Translate All Text</h3>
-                <p class="modal-message" style="margin-bottom: 16px;">Translate headlines and subheadlines from one language to all other project languages.</p>
+                <h3 class="modal-title">${t('Translate All Text')}</h3>
+                <p class="modal-message" style="margin-bottom: 16px;">${t('Translate headlines and subheadlines from one language to all other project languages.')}</p>
 
                 <div style="margin-bottom: 16px;">
-                    <label style="display: block; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px;">Source Language</label>
+                    <label style="display: block; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px;">${t('Source Language')}</label>
                     <select id="translate-source-lang" style="width: 100%; padding: 10px 12px; background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: 8px; color: var(--text-primary); font-size: 14px; cursor: pointer;">
                         ${languageOptions}
                     </select>
@@ -6223,22 +6251,22 @@ function showTranslateConfirmDialog(providerName) {
 
                 <div style="background: var(--bg-tertiary); border-radius: 8px; padding: 12px; margin-bottom: 16px;">
                     <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px;">
-                        <span style="color: var(--text-secondary);">Texts to translate:</span>
+                        <span style="color: var(--text-secondary);">${t('Texts to translate:')}</span>
                         <span id="translate-text-count" style="color: var(--text-primary); font-weight: 500;">${initialCount}</span>
                     </div>
                     <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px;">
-                        <span style="color: var(--text-secondary);">Target languages:</span>
+                        <span style="color: var(--text-secondary);">${t('Target languages:')}</span>
                         <span style="color: var(--text-primary); font-weight: 500;">${targetCount}</span>
                     </div>
                     <div style="display: flex; justify-content: space-between; font-size: 13px;">
-                        <span style="color: var(--text-secondary);">Provider:</span>
+                        <span style="color: var(--text-secondary);">${t('Provider:')}</span>
                         <span style="color: var(--text-primary); font-weight: 500;">${providerName}</span>
                     </div>
                 </div>
 
                 <div class="modal-buttons">
-                    <button class="modal-btn modal-btn-cancel" id="translate-cancel">Cancel</button>
-                    <button class="modal-btn modal-btn-confirm" id="translate-confirm" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);">Translate</button>
+                    <button class="modal-btn modal-btn-cancel" id="translate-cancel">${t('Cancel')}</button>
+                    <button class="modal-btn modal-btn-confirm" id="translate-confirm" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);">${t('Translate')}</button>
                 </div>
             </div>
         `;
@@ -6290,7 +6318,7 @@ function showTranslateConfirmDialog(providerName) {
 // Translate all text (headlines + subheadlines) from selected source language to all other project languages
 async function translateAllText() {
     if (state.projectLanguages.length < 2) {
-        await showAppAlert('Add more languages to your project first (via the language menu).', 'info');
+        await showAppAlert(t('Add more languages to your project first (via the language menu).'), 'info');
         return;
     }
 
@@ -6300,7 +6328,7 @@ async function translateAllText() {
     const apiKey = localStorage.getItem(providerConfig.storageKey);
 
     if (!apiKey) {
-        await showAppAlert('Add your LLM API key in Settings to use AI translation.', 'error');
+        await showAppAlert(t('Add your LLM API key in Settings to use AI translation.'), 'error');
         return;
     }
 
@@ -6339,7 +6367,7 @@ async function translateAllText() {
     });
 
     if (textsToTranslate.length === 0) {
-        await showAppAlert(`No text found in ${languageNames[sourceLang] || sourceLang}. Add headlines or subheadlines first.`, 'info');
+        await showAppAlert(t('No text found in {lang}. Add headlines or subheadlines first.', { lang: getLanguageDisplayName(sourceLang) }), 'info');
         return;
     }
 
@@ -6354,8 +6382,8 @@ async function translateAllText() {
                     <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
                 </svg>
             </div>
-            <h3 class="modal-title">Translating...</h3>
-            <p class="modal-message" id="translate-progress-text">Sending to AI...</p>
+            <h3 class="modal-title">${t('Translating...')}</h3>
+            <p class="modal-message" id="translate-progress-text">${t('Sending to AI...')}</p>
             <p class="modal-message" id="translate-progress-detail" style="font-size: 11px; color: var(--text-tertiary); margin-top: 8px;"></p>
         </div>
         <style>
@@ -6376,7 +6404,7 @@ async function translateAllText() {
         if (progressDetail) progressDetail.textContent = detail;
     };
 
-    updateStatus('Sending to AI...', `${textsToTranslate.length} texts to ${targetLangs.length} languages using ${providerConfig.name}`);
+    updateStatus(t('Sending to AI...'), t('{n} texts to {m} languages using {provider}', { n: textsToTranslate.length, m: targetLangs.length, provider: providerConfig.name }));
 
     try {
         // Build a single prompt with all texts
@@ -6441,7 +6469,7 @@ Translate to these language codes: ${targetLangs.join(', ')}`;
             responseText = await translateWithOpenAICompatible(apiKey, prompt);
         }
 
-        updateStatus('Processing response...', 'Parsing translations');
+        updateStatus(t('Processing response...'), t('Parsing translations'));
 
         // Clean up response - remove markdown code blocks and extract JSON
         responseText = responseText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
@@ -6462,7 +6490,7 @@ Translate to these language codes: ${targetLangs.join(', ')}`;
             throw new Error('Failed to parse translation response. The AI may have returned incomplete text.');
         }
 
-        updateStatus('Applying translations...', 'Updating screenshots');
+        updateStatus(t('Applying translations...'), t('Updating screenshots'));
 
         // Apply translations
         let appliedCount = 0;
@@ -6497,7 +6525,7 @@ Translate to these language codes: ${targetLangs.join(', ')}`;
         // Remove progress overlay
         progressOverlay.remove();
 
-        await showAppAlert(`Successfully translated ${appliedCount} text(s)!`, 'success');
+        await showAppAlert(t('Successfully translated {n} text(s)!', { n: appliedCount }), 'success');
 
     } catch (error) {
         console.error('Translation error:', error);
@@ -6506,11 +6534,11 @@ Translate to these language codes: ${targetLangs.join(', ')}`;
         if (error.aiRegionBlocked) {
             await showAppAlert(error.message.replace('AI_REGION_BLOCKED:', ''), 'error');
         } else if (error.message === 'Failed to fetch') {
-            await showAppAlert('Connection failed. Check your API key in Settings.', 'error');
+            await showAppAlert(t('Connection failed. Check your API key in Settings.'), 'error');
         } else if (error.message === 'AI_UNAVAILABLE' || error.message.includes('401') || error.message.includes('403')) {
-            await showAppAlert('Invalid API key. Update it in Settings (gear icon).', 'error');
+            await showAppAlert(t('Invalid API key. Update it in Settings (gear icon).'), 'error');
         } else {
-            await showAppAlert('Translation failed: ' + error.message, 'error');
+            await showAppAlert(t('Translation failed: {msg}', { msg: error.message }), 'error');
         }
     }
 }
@@ -6690,10 +6718,10 @@ function policyAllowsProvider(policy, provider) {
 }
 
 function aiRegionErrorMessage(policy) {
-    if (policy.region === 'china') return 'AI features are unavailable in your App Store region.';
-    if (policy.region === 'unknown') return 'Your App Store region could not be determined, so AI features are disabled.';
-    if (policy.region === 'eu') return 'This AI provider is unavailable in your App Store region.';
-    return 'This AI provider is unavailable.';
+    if (policy.region === 'china') return t('AI features are unavailable in your App Store region.');
+    if (policy.region === 'unknown') return t('Your App Store region could not be determined, so AI features are disabled.');
+    if (policy.region === 'eu') return t('This AI provider is unavailable in your App Store region.');
+    return t('This AI provider is unavailable.');
 }
 
 // Disable the AI entry points when the region forbids AIGC entirely
@@ -7102,7 +7130,7 @@ function createNewScreenshot(img, src, name, lang, deviceType) {
     // Each screenshot gets its own copy of all settings from defaults
     state.screenshots.push({
         image: img || null, // Keep for legacy compatibility
-        name: name || 'Blank Screen',
+        name: name || t('Blank Screen'),
         deviceType: deviceType,
         localizedImages: localizedImages,
         background: JSON.parse(JSON.stringify(state.defaults.background)),
@@ -7130,7 +7158,7 @@ function updateScreenshotList() {
     const titleEl = document.getElementById('screenshots-title');
     if (titleEl) {
         const devName = document.getElementById('output-size-name')?.textContent || '';
-        titleEl.textContent = devName ? 'Screenshots · ' + devName : 'Screenshots';
+        titleEl.textContent = devName ? t('Screenshots') + ' · ' + devName : t('Screenshots');
     }
     const isEmpty = state.screenshots.length === 0;
     noScreenshot.style.display = isEmpty ? 'block' : 'none';
@@ -7148,8 +7176,8 @@ function updateScreenshotList() {
         const hint = document.createElement('div');
         hint.className = 'transfer-hint';
         hint.innerHTML = `
-            <span>Select a screenshot to copy style from</span>
-            <button class="transfer-cancel" onclick="cancelTransfer()">Cancel</button>
+            <span>${t('Select a screenshot to copy style from')}</span>
+            <button class="transfer-cancel" onclick="cancelTransfer()">${t('Cancel')}</button>
         `;
         screenshotList.appendChild(hint);
     }
@@ -7172,7 +7200,7 @@ function updateScreenshotList() {
         // Show different UI in transfer mode
         const buttonsHtml = isTransferMode ? '' : `
             <div class="screenshot-menu-wrapper">
-                <button class="screenshot-menu-btn" data-index="${index}" title="More options">
+                <button class="screenshot-menu-btn" data-index="${index}" title="${t('More options')}">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
                         <circle cx="12" cy="5" r="2"/>
                         <circle cx="12" cy="12" r="2"/>
@@ -7184,7 +7212,7 @@ function updateScreenshotList() {
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2v3M22 22l-5-10-5 10M14 18h6"/>
                         </svg>
-                        Manage Translations...
+                        ${t('Manage Translations...')}
                     </button>
                     <button class="screenshot-menu-item screenshot-replace" data-index="${index}">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -7192,14 +7220,14 @@ function updateScreenshotList() {
                             <polyline points="17 8 12 3 7 8"/>
                             <line x1="12" y1="3" x2="12" y2="15"/>
                         </svg>
-                        Replace Screenshot...
+                        ${t('Replace Screenshot...')}
                     </button>
                     <button class="screenshot-menu-item screenshot-transfer" data-index="${index}">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <rect x="9" y="9" width="13" height="13" rx="2"/>
                             <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
                         </svg>
-                        Copy style from...
+                        ${t('Copy style from...')}
                     </button>
                     <button class="screenshot-menu-item screenshot-apply-all" data-index="${index}">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -7207,20 +7235,20 @@ function updateScreenshotList() {
                             <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
                             <path d="M14 14l2 2 4-4"/>
                         </svg>
-                        Apply style to all...
+                        ${t('Apply style to all...')}
                     </button>
                     <button class="screenshot-menu-item screenshot-duplicate" data-index="${index}">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <rect x="9" y="9" width="13" height="13" rx="2"/>
                             <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
                         </svg>
-                        Duplicate
+                        ${t('Duplicate')}
                     </button>
                     <button class="screenshot-menu-item screenshot-delete danger" data-index="${index}">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M18 6L6 18M6 6l12 12"/>
                         </svg>
-                        Remove
+                        ${t('Remove')}
                     </button>
                 </div>
             </div>
@@ -7259,8 +7287,8 @@ function updateScreenshotList() {
             </div>
             ${thumbHtml}
             <div class="screenshot-info">
-                <div class="screenshot-name">${screenshot.name}</div>
-                <div class="screenshot-device">${isTransferTarget ? 'Click source to copy style' : screenshot.deviceType}${langFlagsHtml}</div>
+                <div class="screenshot-name" data-no-i18n>${screenshot.name}</div>
+                <div class="screenshot-device">${isTransferTarget ? t('Click source to copy style') : screenshot.deviceType}${langFlagsHtml}</div>
             </div>
             ${buttonsHtml}
         `;
@@ -9166,7 +9194,7 @@ async function saveBlob(blob, filename) {    if (window.__TAURI__ && window.__TA
             return true;
         } catch (e) {
             console.error('Native save failed:', e);
-            await showAppAlert('Save failed: ' + e.message, 'error');
+            await showAppAlert(t('Save failed: {msg}', { msg: e.message }), 'error');
             return false;
         }
     }
@@ -9180,7 +9208,7 @@ async function saveBlob(blob, filename) {    if (window.__TAURI__ && window.__TA
 
 async function exportCurrent() {
     if (state.screenshots.length === 0) {
-        await showAppAlert('Please upload a screenshot first', 'info');
+        await showAppAlert(t('Please upload a screenshot first'), 'info');
         return;
     }
 
@@ -9194,7 +9222,7 @@ async function exportCurrent() {
 
 async function exportAll() {
     if (state.screenshots.length === 0) {
-        await showAppAlert('Please upload screenshots first', 'info');
+        await showAppAlert(t('Please upload screenshots first'), 'info');
         return;
     }
 
@@ -9243,8 +9271,8 @@ async function exportAllForLanguage(lang) {
     const total = state.screenshots.length;
 
     // Show progress
-    const langName = languageNames[lang] || lang.toUpperCase();
-    showExportProgress('Exporting...', `Preparing ${langName} screenshots`, 0);
+    const langName = getLanguageDisplayName(lang);
+    showExportProgress(t('Exporting...'), t('Preparing {lang} screenshots', { lang: langName }), 0);
 
     // Save original text languages for each screenshot
     const originalTextLangs = state.screenshots.map(s => ({
@@ -9265,7 +9293,7 @@ async function exportAllForLanguage(lang) {
 
         // Update progress
         const percent = Math.round(((i + 1) / total) * 90); // Reserve 10% for ZIP generation
-        showExportProgress('Exporting...', `Screenshot ${i + 1} of ${total}`, percent);
+        showExportProgress(t('Exporting...'), t('Screenshot {i} of {total}', { i: i + 1, total: total }), percent);
 
         await new Promise(resolve => setTimeout(resolve, 100));
 
@@ -9286,10 +9314,10 @@ async function exportAllForLanguage(lang) {
     updateCanvas();
 
     // Generate ZIP
-    showExportProgress('Generating ZIP...', '', 95);
+    showExportProgress(t('Generating ZIP...'), '', 95);
     const content = await zip.generateAsync({ type: 'blob' });
 
-    showExportProgress('Complete!', '', 100);
+    showExportProgress(t('Complete!'), '', 100);
     await new Promise(resolve => setTimeout(resolve, 1500));
     hideExportProgress();
 
@@ -9308,7 +9336,7 @@ async function exportAllLanguages() {
     let completedItems = 0;
 
     // Show progress
-    showExportProgress('Exporting...', 'Preparing all languages', 0);
+    showExportProgress(t('Exporting...'), t('Preparing all languages'), 0);
 
     // Save original text languages for each screenshot
     const originalTextLangs = state.screenshots.map(s => ({
@@ -9318,7 +9346,7 @@ async function exportAllLanguages() {
 
     for (let langIdx = 0; langIdx < state.projectLanguages.length; langIdx++) {
         const lang = state.projectLanguages[langIdx];
-        const langName = languageNames[lang] || lang.toUpperCase();
+        const langName = getLanguageDisplayName(lang);
 
         // Temporarily switch to this language (images and text)
         state.currentLanguage = lang;
@@ -9333,7 +9361,7 @@ async function exportAllLanguages() {
 
             completedItems++;
             const percent = Math.round((completedItems / totalItems) * 90); // Reserve 10% for ZIP
-            showExportProgress('Exporting...', `${langName}: Screenshot ${i + 1} of ${totalScreenshots}`, percent);
+            showExportProgress(t('Exporting...'), t('{lang}: Screenshot {i} of {total}', { lang: langName, i: i + 1, total: totalScreenshots }), percent);
 
             await new Promise(resolve => setTimeout(resolve, 100));
 
@@ -9356,10 +9384,10 @@ async function exportAllLanguages() {
     updateCanvas();
 
     // Generate ZIP
-    showExportProgress('Generating ZIP...', '', 95);
+    showExportProgress(t('Generating ZIP...'), '', 95);
     const content = await zip.generateAsync({ type: 'blob' });
 
-    showExportProgress('Complete!', '', 100);
+    showExportProgress(t('Complete!'), '', 100);
     await new Promise(resolve => setTimeout(resolve, 1500));
     hideExportProgress();
 

@@ -33,7 +33,7 @@ function showMagicalTitlesTooltip() {
     tooltip.id = 'magical-titles-tooltip';
     tooltip.innerHTML = `
         <button class="feature-tooltip-close" onclick="dismissMagicalTitlesTooltip()">×</button>
-        ✨ Try AI-generated titles!
+        ${t('✨ Try AI-generated titles!')}
     `;
 
     btn.appendChild(tooltip);
@@ -296,7 +296,7 @@ async function generateTitlesWithGoogle(apiKey, images, prompt) {
 function showMagicalTitlesDialog() {
     // Validate screenshots exist
     if (!state.screenshots || state.screenshots.length === 0) {
-        showAppAlert('Please add some screenshots first.', 'info');
+        showAppAlert(t('Please add some screenshots first.'), 'info');
         return;
     }
 
@@ -306,7 +306,7 @@ function showMagicalTitlesDialog() {
     const apiKey = localStorage.getItem(providerConfig.storageKey);
 
     if (!apiKey) {
-        showAppAlert('Please configure your AI API key in Settings first.', 'error');
+        showAppAlert(t('Please configure your AI API key in Settings first.'), 'error');
         return;
     }
 
@@ -317,7 +317,7 @@ function showMagicalTitlesDialog() {
     // Populate language dropdown
     const langSelect = document.getElementById('magical-titles-language');
     langSelect.innerHTML = state.projectLanguages.map(lang => {
-        const langName = languageNames[lang] || lang;
+        const langName = getLanguageDisplayName(lang);
         return `<option value="${lang}">${langName}</option>`;
     }).join('');
 
@@ -362,7 +362,7 @@ async function generateMagicalTitles() {
     }
 
     if (images.length === 0) {
-        await showAppAlert('No screenshot images found. Please upload some screenshots first.', 'error');
+        await showAppAlert(t('No screenshot images found. Please upload some screenshots first.'), 'error');
         return;
     }
 
@@ -408,9 +408,9 @@ Write all titles in ${langName}.`;
                         <path d="M12 2l2.4 7.4H22l-6 4.6 2.3 7-6.3-4.6L5.7 21l2.3-7-6-4.6h7.6z"/>
                     </svg>
                 </div>
-                <h3 class="modal-title">Generating Magical Titles...</h3>
-                <p id="magical-titles-status" style="color: var(--text-secondary); margin-top: 8px;">Analyzing ${images.length} screenshots with AI...</p>
-                <p id="magical-titles-detail" style="color: var(--text-tertiary); font-size: 12px; margin-top: 4px;">Using ${providerConfig.name}</p>
+                <h3 class="modal-title">${t('Generating Magical Titles...')}</h3>
+                <p id="magical-titles-status" style="color: var(--text-secondary); margin-top: 8px;">${t('Analyzing {n} screenshots with AI...', { n: images.length })}</p>
+                <p id="magical-titles-detail" style="color: var(--text-tertiary); font-size: 12px; margin-top: 4px;">${t('Using {provider}', { provider: providerConfig.name })}</p>
             </div>
         </div>
     `;
@@ -427,7 +427,7 @@ Write all titles in ${langName}.`;
         // Call provider-specific API
         let responseText;
 
-        updateStatus('Sending screenshots to AI...', `${images.length} images to analyze`);
+        updateStatus(t('Sending screenshots to AI...'), t('{n} images to analyze', { n: images.length }));
 
         if (provider === 'anthropic') {
             responseText = await generateTitlesWithAnthropic(apiKey, images, prompt);
@@ -436,12 +436,12 @@ Write all titles in ${langName}.`;
         } else if (provider === 'google') {
             responseText = await generateTitlesWithGoogle(apiKey, images, prompt);
         } else if (providerConfig.vision === false) {
-            throw new Error(`${providerConfig.name} does not support image input. Magical Titles needs a vision-capable provider (OpenAI, Gemini, or a VL model such as Qwen-VL / GLM-4.5V).`);
+            throw new Error(t('{provider} does not support image input. Magical Titles needs a vision-capable provider (OpenAI, Gemini, or a VL model such as Qwen-VL / GLM-4.5V).', { provider: providerConfig.name }));
         } else {
             responseText = await generateTitlesWithOpenAICompatible(apiKey, images, prompt);
         }
 
-        updateStatus('Processing response...', 'Parsing generated titles');
+        updateStatus(t('Processing response...'), t('Parsing generated titles'));
 
         // Clean up response - remove markdown code blocks if present
         responseText = responseText.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
@@ -457,7 +457,7 @@ Write all titles in ${langName}.`;
         // Parse JSON
         const titles = JSON.parse(responseText);
 
-        updateStatus('Applying titles...', 'Updating screenshots');
+        updateStatus(t('Applying titles...'), t('Updating screenshots'));
 
         // Apply titles to screenshots
         for (let i = 0; i < state.screenshots.length; i++) {
@@ -496,7 +496,7 @@ Write all titles in ${langName}.`;
         progressOverlay.remove();
 
         // Show success message
-        await showAppAlert(`Generated titles for ${Object.keys(titles).length} screenshots in ${langName}!`, 'success');
+        await showAppAlert(t('Generated titles for {n} screenshots in {lang}!', { n: Object.keys(titles).length, lang: langName }), 'success');
 
     } catch (error) {
         console.error('Magical Titles error:', error);
@@ -505,11 +505,11 @@ Write all titles in ${langName}.`;
         if (error.aiRegionBlocked) {
             await showAppAlert(error.message.replace('AI_REGION_BLOCKED:', ''), 'error');
         } else if (error.message === 'AI_UNAVAILABLE') {
-            await showAppAlert('AI service unavailable. Please check your API key in Settings.', 'error');
+            await showAppAlert(t('AI service unavailable. Please check your API key in Settings.'), 'error');
         } else if (error instanceof SyntaxError) {
-            await showAppAlert('Failed to parse AI response. Please try again.', 'error');
+            await showAppAlert(t('Failed to parse AI response. Please try again.'), 'error');
         } else {
-            await showAppAlert(`Error generating titles: ${error.message}`, 'error');
+            await showAppAlert(t('Error generating titles: {msg}', { msg: error.message }), 'error');
         }
     }
 }

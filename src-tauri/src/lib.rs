@@ -52,6 +52,110 @@ struct OpenState {
     pending: std::sync::Mutex<Option<String>>,
 }
 
+/// UI language of the native chrome (menu bar, window titles).
+/// The frontend syncs its choice via the set_app_locale command; the
+/// value is persisted so the next launch starts in the same language.
+struct LocaleState {
+    locale: std::sync::Mutex<String>,
+}
+
+/// Pick the right string for the current UI locale (en | zh-CN).
+fn l10n<'a>(locale: &str, en: &'a str, zh: &'a str) -> &'a str {
+    if locale == "zh-CN" {
+        zh
+    } else {
+        en
+    }
+}
+
+/// Text for macOS predefined menu items. Passing None keeps the system
+/// default (which follows the OS language); zh-CN overrides it so the
+/// built-in items (Undo, Copy, Close Window, …) match the app language.
+fn l10n_opt<'a>(locale: &str, zh: &'a str) -> Option<&'a str> {
+    if locale == "zh-CN" {
+        Some(zh)
+    } else {
+        None
+    }
+}
+
+/// Localized title for the lazily created child windows.
+fn window_title(locale: &str, window: &str) -> String {
+    match window {
+        "settings" => l10n(locale, "Settings", "设置").to_string(),
+        "about" => l10n(locale, "About ShotsUno", "关于 ShotsUno").to_string(),
+        "new-project" => l10n(locale, "New Project", "新建项目").to_string(),
+        _ => String::new(),
+    }
+}
+
+fn normalize_locale(locale: &str) -> String {
+    let s = locale.trim().to_lowercase();
+    if s.starts_with("zh") {
+        "zh-CN".to_string()
+    } else {
+        "en".to_string()
+    }
+}
+
+/// Locale is persisted as one line in the app config dir so the menu can
+/// be built in the right language before the frontend has run.
+fn saved_locale_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let dir = app.path().app_config_dir().ok()?;
+    Some(dir.join("ui-locale"))
+}
+
+fn read_saved_locale(app: &tauri::AppHandle) -> String {
+    saved_locale_path(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|s| normalize_locale(&s))
+        .unwrap_or_else(|| "en".to_string())
+}
+
+fn persist_locale(app: &tauri::AppHandle, locale: &str) {
+    if let Some(p) = saved_locale_path(app) {
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(p, locale);
+    }
+}
+
+/// Frontend reports the UI language chosen in Settings (en | zh-CN).
+/// Rebuilds the native menu and retitles open child windows.
+#[tauri::command]
+fn set_app_locale(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, LocaleState>,
+    locale: String,
+) -> Result<(), String> {
+    let norm = normalize_locale(&locale);
+    {
+        let mut current = state.locale.lock().unwrap();
+        if *current == norm {
+            return Ok(());
+        }
+        *current = norm.clone();
+    }
+
+    // Rebuild the menu BEFORE persisting: if the rebuild fails we must not
+    // remember a language the native chrome couldn't apply
+    #[cfg(target_os = "macos")]
+    {
+        let menu = build_app_menu(&app, &norm).map_err(|e| e.to_string())?;
+        app.set_menu(menu).map_err(|e| e.to_string())?;
+    }
+
+    persist_locale(&app, &norm);
+
+    for name in ["settings", "about", "new-project"] {
+        if let Some(w) = app.get_webview_window(name) {
+            let _ = w.set_title(&window_title(&norm, name));
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn frontend_ready(state: tauri::State<'_, OpenState>) {
     state.ready.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -60,6 +164,14 @@ fn frontend_ready(state: tauri::State<'_, OpenState>) {
 #[tauri::command]
 fn take_pending_open_file(state: tauri::State<'_, OpenState>) -> Option<String> {
     state.pending.lock().unwrap().take()
+}
+
+/// Whether this is a debug build. The frontend keeps the WKWebView devtools
+/// context menu (Reload / Inspect Element) in debug builds and suppresses
+/// it in release ones.
+#[tauri::command]
+fn is_dev_build() -> bool {
+    cfg!(debug_assertions)
 }
 
 #[tauri::command]
@@ -191,40 +303,87 @@ fn read_project_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| e.to_string())
 }
 
-/// Create (or focus) the New Project window.
-fn show_new_project_window(app: &tauri::AppHandle) {
-    // Modal behaviour: the window is parented to the main window, kept on
-    // top, and the main window is disabled (non-interactive) while open.
-    if let Some(main) = app.get_webview_window("main") {
-        let _ = main.set_enabled(false);
-    }
+fn current_locale(app: &tauri::AppHandle) -> String {
+    app.state::<LocaleState>()
+        .locale
+        .lock()
+        .unwrap()
+        .clone()
+}
 
-    if let Some(w) = app.get_webview_window("new-project") {
+/// Create (or focus) a window that blocks the main window while it is open.
+///
+/// On macOS the window is presented as a native sheet (attached to the main
+/// window). Tauri's `set_enabled(false)` is deliberately not used there: it
+/// fakes modality with a 50%-alpha sheet that dims the whole app and swallows
+/// clicks meant for the dialog.
+fn show_modal_window(
+    app: &tauri::AppHandle,
+    label: &str,
+    url: &str,
+    title: String,
+    width: f64,
+    height: f64,
+) {
+    if let Some(w) = app.get_webview_window(label) {
         let _ = w.show();
         let _ = w.set_focus();
-    } else {
-        let mut builder = tauri::WebviewWindowBuilder::new(
+        return;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let built = tauri::WebviewWindowBuilder::new(
             app,
-            "new-project",
-            tauri::WebviewUrl::App("new-project.html".into()),
+            label,
+            tauri::WebviewUrl::App(url.into()),
         )
-        .title("New Project")
-        .inner_size(560.0, 540.0)
+        .title(title)
+        .inner_size(width, height)
+        .resizable(false)
+        .minimizable(false)
+        .maximizable(false)
+        // Hidden until AppKit presents it as a sheet, so it never flashes
+        // as a normal centered window first
+        .visible(false)
+        .build();
+
+        if let Ok(win) = built {
+            present_as_sheet(app, &win);
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        // No native sheets: disable the parent window so it cannot be used
+        // while the dialog is open.
+        let main = app.get_webview_window("main");
+        if let Some(m) = &main {
+            let _ = m.set_enabled(false);
+        }
+
+        let builder = tauri::WebviewWindowBuilder::new(
+            app,
+            label,
+            tauri::WebviewUrl::App(url.into()),
+        )
+        .title(title)
+        .inner_size(width, height)
         .resizable(false)
         .minimizable(false)
         .maximizable(false)
         .always_on_top(true)
         .center();
 
-        let built = if let Some(main) = app.get_webview_window("main") {
-            builder.parent(&main).and_then(|b| b.build())
-        } else {
-            builder.build()
+        let built = match &main {
+            Some(m) => builder.parent(m).and_then(|b| b.build()),
+            None => builder.build(),
         };
+
         if built.is_err() {
             // Never leave the main window disabled if creation failed
-            if let Some(main) = app.get_webview_window("main") {
-                let _ = main.set_enabled(true);
+            if let Some(m) = &main {
+                let _ = m.set_enabled(true);
             }
         }
         if let Ok(win) = built {
@@ -239,6 +398,42 @@ fn show_new_project_window(app: &tauri::AppHandle) {
             });
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn present_as_sheet(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    use objc2_app_kit::NSWindow;
+
+    let label = window.label().to_string();
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let (Some(main), Some(modal)) = (
+            app_handle.get_webview_window("main"),
+            app_handle.get_webview_window(&label),
+        ) else {
+            return;
+        };
+        let (Ok(main_ns), Ok(modal_ns)) = (main.ns_window(), modal.ns_window()) else {
+            return;
+        };
+        unsafe {
+            let main_window = &*(main_ns.cast::<NSWindow>());
+            let sheet = &*(modal_ns.cast::<NSWindow>());
+            main_window.beginSheet_completionHandler(sheet, None);
+        }
+    });
+}
+
+fn show_new_project_window(app: &tauri::AppHandle) {
+    let locale = current_locale(app);
+    show_modal_window(
+        app,
+        "new-project",
+        "new-project.html",
+        window_title(&locale, "new-project"),
+        560.0,
+        540.0,
+    );
 }
 
 #[tauri::command]
@@ -308,12 +503,181 @@ fn get_system_accent_color() -> Result<std::collections::HashMap<&'static str, S
     Ok(map)
 }
 
+/// Build the full macOS menu bar with labels for the given UI locale.
+/// Called at startup and again whenever set_app_locale switches language.
+fn build_app_menu(
+    handle: &tauri::AppHandle,
+    locale: &str,
+) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    // App menu (macOS)
+    #[cfg(target_os = "macos")]
+    let settings_item = MenuItemBuilder::with_id("settings", l10n(locale, "Settings...", "设置…"))
+        .accelerator("CmdOrCtrl+,")
+        .build(handle)?;
+
+    #[cfg(target_os = "macos")]
+    // Custom About item so the menu opens the in-app About sheet instead of
+    // the empty native panel
+    let about_item = MenuItemBuilder::with_id("about", l10n(locale, "About ShotsUno", "关于 ShotsUno"))
+        .build(handle)?;
+
+    #[cfg(target_os = "macos")]
+    let app_menu = {
+        let services_item =
+            tauri::menu::PredefinedMenuItem::services(handle, l10n_opt(locale, "服务"))?;
+        let hide_item =
+            tauri::menu::PredefinedMenuItem::hide(handle, l10n_opt(locale, "隐藏 ShotsUno"))?;
+        let hide_others_item =
+            tauri::menu::PredefinedMenuItem::hide_others(handle, l10n_opt(locale, "隐藏其他"))?;
+        let show_all_item =
+            tauri::menu::PredefinedMenuItem::show_all(handle, l10n_opt(locale, "全部显示"))?;
+        let quit_item =
+            tauri::menu::PredefinedMenuItem::quit(handle, l10n_opt(locale, "退出 ShotsUno"))?;
+        SubmenuBuilder::new(handle, "ShotsUno")
+            .item(&about_item)
+            .separator()
+            .item(&settings_item)
+            .separator()
+            .item(&services_item)
+            .separator()
+            .item(&hide_item)
+            .item(&hide_others_item)
+            .item(&show_all_item)
+            .separator()
+            .item(&quit_item)
+            .build()?
+    };
+
+    // File menu
+    let new_project = MenuItemBuilder::with_id("new-project", l10n(locale, "New Project", "新建项目"))
+        .accelerator("CmdOrCtrl+N")
+        .build(handle)?;
+    let import_screenshots = MenuItemBuilder::with_id(
+        "import-screenshots",
+        l10n(locale, "Import Screenshots...", "导入截图…"),
+    )
+    .accelerator("CmdOrCtrl+O")
+    .build(handle)?;
+    let open_project = MenuItemBuilder::with_id(
+        "open-project",
+        l10n(locale, "Open Project...", "打开项目…"),
+    )
+    .accelerator("CmdOrCtrl+Shift+O")
+    .build(handle)?;
+    let save_project = MenuItemBuilder::with_id("save-project", l10n(locale, "Save", "存储"))
+        .accelerator("CmdOrCtrl+S")
+        .build(handle)?;
+    let export_current = MenuItemBuilder::with_id(
+        "export-current",
+        l10n(locale, "Export Current", "导出当前"),
+    )
+    .accelerator("CmdOrCtrl+E")
+    .build(handle)?;
+    let export_all = MenuItemBuilder::with_id("export-all", l10n(locale, "Export All", "导出全部"))
+        .accelerator("CmdOrCtrl+Shift+E")
+        .build(handle)?;
+
+    let file_close_item =
+        tauri::menu::PredefinedMenuItem::close_window(handle, l10n_opt(locale, "关闭窗口"))?;
+    let file_menu = SubmenuBuilder::new(handle, l10n(locale, "File", "文件"))
+        .item(&new_project)
+        .item(&open_project)
+        .item(&save_project)
+        .separator()
+        .item(&import_screenshots)
+        .separator()
+        .item(&export_current)
+        .item(&export_all)
+        .separator()
+        .item(&file_close_item)
+        .build()?;
+
+    // Edit menu: predefined items with explicit zh titles (None = system
+    // default on English, which follows the OS language)
+    let undo_item = tauri::menu::PredefinedMenuItem::undo(handle, l10n_opt(locale, "撤销"))?;
+    let redo_item = tauri::menu::PredefinedMenuItem::redo(handle, l10n_opt(locale, "重做"))?;
+    let cut_item = tauri::menu::PredefinedMenuItem::cut(handle, l10n_opt(locale, "剪切"))?;
+    let copy_item = tauri::menu::PredefinedMenuItem::copy(handle, l10n_opt(locale, "拷贝"))?;
+    let paste_item = tauri::menu::PredefinedMenuItem::paste(handle, l10n_opt(locale, "粘贴"))?;
+    let select_all_item =
+        tauri::menu::PredefinedMenuItem::select_all(handle, l10n_opt(locale, "全选"))?;
+    let edit_menu = SubmenuBuilder::new(handle, l10n(locale, "Edit", "编辑"))
+        .item(&undo_item)
+        .item(&redo_item)
+        .separator()
+        .item(&cut_item)
+        .item(&copy_item)
+        .item(&paste_item)
+        .separator()
+        .item(&select_all_item)
+        .build()?;
+
+    // View menu
+    let fullscreen_item =
+        tauri::menu::PredefinedMenuItem::fullscreen(handle, l10n_opt(locale, "进入全屏幕"))?;
+    let view_menu = SubmenuBuilder::new(handle, l10n(locale, "View", "显示"))
+        .item(&fullscreen_item)
+        .build()?;
+
+    // Window menu
+    let minimize_item =
+        tauri::menu::PredefinedMenuItem::minimize(handle, l10n_opt(locale, "最小化"))?;
+    let zoom_item = tauri::menu::PredefinedMenuItem::maximize(handle, l10n_opt(locale, "缩放"))?;
+    let window_close_item =
+        tauri::menu::PredefinedMenuItem::close_window(handle, l10n_opt(locale, "关闭窗口"))?;
+    let window_menu = SubmenuBuilder::new(handle, l10n(locale, "Window", "窗口"))
+        .item(&minimize_item)
+        .item(&zoom_item)
+        .separator()
+        .item(&window_close_item)
+        .build()?;
+
+    // Help menu
+    let documentation =
+        MenuItemBuilder::with_id("documentation", l10n(locale, "Documentation", "文档"))
+            .build(handle)?;
+    let report_issue =
+        MenuItemBuilder::with_id("report-issue", l10n(locale, "Report Issue", "报告问题"))
+            .build(handle)?;
+    let visit_website = MenuItemBuilder::with_id(
+        "visit-website",
+        l10n(locale, "Visit yuzuhub.com", "访问 yuzuhub.com"),
+    )
+    .build(handle)?;
+
+    let help_menu = SubmenuBuilder::new(handle, l10n(locale, "Help", "帮助"))
+        .item(&documentation)
+        .item(&report_issue)
+        .separator()
+        .item(&visit_website)
+        .build()?;
+
+    // Full menu bar
+    let mut builder = MenuBuilder::new(handle);
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.item(&app_menu);
+    }
+    builder
+        .items(&[
+            &file_menu,
+            &edit_menu,
+            &view_menu,
+            &window_menu,
+            &help_menu,
+        ])
+        .build()
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(WatchState { watcher: std::sync::Mutex::new(None) })
         .manage(OpenState {
             ready: std::sync::atomic::AtomicBool::new(false),
             pending: std::sync::Mutex::new(None),
+        })
+        .manage(LocaleState {
+            locale: std::sync::Mutex::new(String::new()),
         })
         .invoke_handler(tauri::generate_handler![
             get_system_accent_color,
@@ -326,7 +690,9 @@ pub fn run() {
             read_binary_file,
             list_directory_images,
             frontend_ready,
-            take_pending_open_file
+            take_pending_open_file,
+            set_app_locale,
+            is_dev_build
         ])
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -351,125 +717,12 @@ pub fn run() {
                 }
             }
 
-            // Build macOS app menu with standard items
-            #[cfg(target_os = "macos")]
-            let settings_item = MenuItemBuilder::with_id("settings", "Settings...")
-                .accelerator("CmdOrCtrl+,")
-                .build(handle)?;
+            // Start the native chrome in the language persisted by the
+            // previous session (the frontend re-syncs it once loaded)
+            let initial_locale = read_saved_locale(handle);
+            *handle.state::<LocaleState>().locale.lock().unwrap() = initial_locale.clone();
 
-            #[cfg(target_os = "macos")]
-            // Custom About item so the menu opens the in-app about modal
-            // (forwarded to the frontend) instead of the empty native panel
-            let about_item =
-                MenuItemBuilder::with_id("about", "About ShotsUno").build(handle)?;
-            let app_menu = {
-                SubmenuBuilder::new(handle, "ShotsUno")
-                    .item(&about_item)
-                    .separator()
-                    .item(&settings_item)
-                    .separator()
-                    .services()
-                    .separator()
-                    .hide()
-                    .hide_others()
-                    .show_all()
-                    .separator()
-                    .quit()
-                    .build()?
-            };
-
-            // Build File menu
-            let new_project = MenuItemBuilder::with_id("new-project", "New Project")
-                .accelerator("CmdOrCtrl+N")
-                .build(handle)?;
-            let import_screenshots =
-                MenuItemBuilder::with_id("import-screenshots", "Import Screenshots...")
-                    .accelerator("CmdOrCtrl+O")
-                    .build(handle)?;
-            let open_project =
-                MenuItemBuilder::with_id("open-project", "Open Project...")
-                    .accelerator("CmdOrCtrl+Shift+O")
-                    .build(handle)?;
-            let save_project =
-                MenuItemBuilder::with_id("save-project", "Save")
-                    .accelerator("CmdOrCtrl+S")
-                    .build(handle)?;
-            let export_current = MenuItemBuilder::with_id("export-current", "Export Current")
-                .accelerator("CmdOrCtrl+E")
-                .build(handle)?;
-            let export_all = MenuItemBuilder::with_id("export-all", "Export All")
-                .accelerator("CmdOrCtrl+Shift+E")
-                .build(handle)?;
-
-            let file_menu = SubmenuBuilder::new(handle, "File")
-                .item(&new_project)
-                .item(&open_project)
-                .item(&save_project)
-                .separator()
-                .item(&import_screenshots)
-                .separator()
-                .item(&export_current)
-                .item(&export_all)
-                .separator()
-                .close_window()
-                .build()?;
-
-            // Build Edit menu
-            let edit_menu = SubmenuBuilder::new(handle, "Edit")
-                .undo()
-                .redo()
-                .separator()
-                .cut()
-                .copy()
-                .paste()
-                .separator()
-                .select_all()
-                .build()?;
-
-            // Build View menu
-            let view_menu = SubmenuBuilder::new(handle, "View")
-                .fullscreen()
-                .build()?;
-
-            // Build Window menu
-            let window_menu = SubmenuBuilder::new(handle, "Window")
-                .minimize()
-                .maximize()
-                .separator()
-                .close_window()
-                .build()?;
-
-            // Build Help menu
-            let documentation = MenuItemBuilder::with_id("documentation", "Documentation")
-                .build(handle)?;
-            let report_issue =
-                MenuItemBuilder::with_id("report-issue", "Report Issue").build(handle)?;
-            let visit_website =
-                MenuItemBuilder::with_id("visit-website", "Visit yuzuhub.com").build(handle)?;
-
-            let help_menu = SubmenuBuilder::new(handle, "Help")
-                .item(&documentation)
-                .item(&report_issue)
-                .separator()
-                .item(&visit_website)
-                .build()?;
-
-            // Build the full menu bar
-            let mut builder = MenuBuilder::new(handle);
-            #[cfg(target_os = "macos")]
-            {
-                builder = builder.item(&app_menu);
-            }
-            let menu = builder
-                .items(&[
-                    &file_menu,
-                    &edit_menu,
-                    &view_menu,
-                    &window_menu,
-                    &help_menu,
-                ])
-                .build()?;
-
+            let menu = build_app_menu(handle, &initial_locale)?;
             app.set_menu(menu)?;
 
             // Handle menu events
@@ -481,44 +734,29 @@ pub fn run() {
                     "new-project" => {
                         show_new_project_window(app_handle);
                     }
-                    // Settings & About open dedicated independent windows
+                    // Settings & About are modal dialogs attached to the
+                    // main window, like the New Project window
                     "settings" => {
-                        if let Some(w) = app_handle.get_webview_window("settings") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        } else {
-                            let _ = tauri::WebviewWindowBuilder::new(
-                                app_handle,
-                                "settings",
-                                tauri::WebviewUrl::App("settings.html".into()),
-                            )
-                            .title("Settings")
-                            .inner_size(720.0, 640.0)
-                            .resizable(false)
-                            .minimizable(false)
-                            .maximizable(false)
-                            .center()
-                            .build();
-                        }
+                        let locale = current_locale(app_handle);
+                        show_modal_window(
+                            app_handle,
+                            "settings",
+                            "settings.html",
+                            window_title(&locale, "settings"),
+                            720.0,
+                            640.0,
+                        );
                     }
                     "about" => {
-                        if let Some(w) = app_handle.get_webview_window("about") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        } else {
-                            let _ = tauri::WebviewWindowBuilder::new(
-                                app_handle,
-                                "about",
-                                tauri::WebviewUrl::App("about.html".into()),
-                            )
-                            .title("About ShotsUno")
-                            .inner_size(420.0, 540.0)
-                            .resizable(false)
-                            .minimizable(false)
-                            .maximizable(false)
-                            .center()
-                            .build();
-                        }
+                        let locale = current_locale(app_handle);
+                        show_modal_window(
+                            app_handle,
+                            "about",
+                            "about.html",
+                            window_title(&locale, "about"),
+                            420.0,
+                            540.0,
+                        );
                     }
                     // Help links open directly in system browser
                     "documentation" => {

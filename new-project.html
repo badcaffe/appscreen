@@ -139,7 +139,18 @@
         <button class="btn btn-create" id="create-btn" disabled>Create</button>
     </div>
 
+    <script src="i18n.js"></script>
+    <script src="locales/zh-CN.js"></script>
+    <script src="context-menu.js"></script>
     <script>
+        I18n.init(); // translates this window's static HTML
+
+        // After a dev-server hot reload the window can lose key status and
+        // render dimmed/unresponsive until clicked — grab focus back
+        try {
+            if (window.__TAURI__) { window.__TAURI__.window.getCurrentWindow().setFocus(); }
+        } catch (e) {}
+
         (function () {
             const UI_FONT_SCALES = { small: 1, medium: 1.1, large: 1.25 };
             const level = localStorage.getItem('uiFontScale') || 'small';
@@ -240,14 +251,14 @@
                 pathDisplay.title = chosenPath;
                 refreshCreateState();
             } catch (e) {
-                showError('Could not open the save dialog: ' + e.message);
+                showError(t('Could not open the save dialog: {msg}', { msg: e.message }));
             }
         }
 
         async function create() {
             const name = nameInput.value.trim();
-            if (!name) { showError('Please enter a project name.'); return; }
-            if (!chosenPath) { showError('Please choose a save location.'); return; }
+            if (!name) { showError(t('Please enter a project name.')); return; }
+            if (!chosenPath) { showError(t('Please choose a save location.')); return; }
             // Hand the request to the main window via localStorage; it owns
             // the IndexedDB project store and creates the .shotsuno file.
             localStorage.setItem('pendingNewProject', JSON.stringify({
@@ -269,7 +280,7 @@
                 el.textContent = watchDir;
                 el.title = watchDir;
             } catch (e) {
-                showError('Could not choose the screenshots folder: ' + e.message);
+                showError(t('Could not choose the screenshots folder: {msg}', { msg: e.message }));
             }
         }
 

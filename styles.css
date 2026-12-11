@@ -5046,8 +5046,35 @@ body.lang-menu-open .resize-handle.active {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    max-height: calc(100vh - 260px);
     overflow-y: auto;
+}
+
+/* While the library tab is active, the panel becomes a flex column so the
+   file list exactly fills the space down to the sidebar padding — a vh
+   magic number kept drifting out of sync with the toolbar layout */
+.sidebar-right .sidebar-content:has(#tab-library.active) {
+    display: flex;
+    flex-direction: column;
+}
+
+.sidebar-right .sidebar-content:has(#tab-library.active) .panel-header {
+    flex-shrink: 0;
+}
+
+.sidebar-right .sidebar-content:has(#tab-library.active) #tab-library {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.sidebar-right .sidebar-content:has(#tab-library.active) .library-header {
+    flex-shrink: 0;
+}
+
+.sidebar-right .sidebar-content:has(#tab-library.active) .library-list {
+    flex: 1 1 auto;
+    min-height: 0;
 }
 
 .library-item {
@@ -5089,13 +5116,6 @@ body.lang-menu-open .resize-handle.active {
     color: var(--text-secondary);
     line-height: 1.5;
     padding: 6px 2px;
-}
-
-.library-hint {
-    font-size: 10px;
-    color: var(--text-secondary);
-    line-height: 1.5;
-    margin-top: 10px;
 }
 
 /* Drop highlight while dragging a library file over the preview */
