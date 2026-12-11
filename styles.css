@@ -2564,31 +2564,46 @@ input[type="range"]::-webkit-slider-thumb {
     to { opacity: 1; transform: translateY(0); }
 }
 
-/* Language picker */
+/* Language picker (lives in the toolbar, left of the tab pills) */
 .language-picker {
     position: relative;
+    flex-shrink: 0;
+    margin-right: 8px;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
 }
 
 .language-btn {
-    width: 32px;
-    height: 32px;
+    height: 100%;
+    padding: 0 10px;
     border: none;
     border-radius: 8px;
-    background: var(--bg-tertiary);
+    background: transparent;
     cursor: pointer;
     display: flex;
     align-items: center;
-    justify-content: center;
+    gap: 6px;
     transition: all 0.2s;
 }
 
 .language-btn:hover {
-    background: var(--bg-primary);
+    background: transparent;
 }
 
-.language-btn-flag {
-    font-size: 18px;
-    line-height: 1;
+.language-btn:hover .language-btn-chevron {
+    opacity: 1;
+}
+
+.language-btn-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-primary);
+    white-space: nowrap;
+}
+
+.language-btn-chevron {
+    opacity: 0.6;
 }
 
 .language-menu {
@@ -2638,10 +2653,6 @@ input[type="range"]::-webkit-slider-thumb {
 .language-menu-item.active {
     background: var(--accent-subtle-strong);
     color: var(--accent);
-}
-
-.language-menu-item .flag {
-    font-size: 16px;
 }
 
 .language-menu-divider {
@@ -4007,6 +4018,9 @@ input[type="range"] {
 
 .sidebar-right .sidebar-content {
     padding: 12px 14px;
+    /* Reserve the scrollbar gutter so elements never shift when a tab's
+       content starts (or stops) scrolling */
+    scrollbar-gutter: stable;
 }
 
 /* --- Native cursor behavior ---------------------------------- */
@@ -4342,6 +4356,12 @@ textarea {
     pointer-events: none;
 }
 
+/* Empty project: the 2D/3D switch stays usable so the 3D device can be
+   previewed before a screenshot is added */
+.sidebar-right.disabled #device-type-selector {
+    pointer-events: auto;
+}
+
 /* --- Settings two-pane layout ----------------------------------- */
 .modal.settings-modal {
     max-width: 660px;
@@ -4553,26 +4573,6 @@ textarea {
     outline: none;
     background: var(--bg-tertiary);
     box-shadow: 0 0 0 1.5px var(--accent);
-}
-
-/* --- Relocated header controls ---------------------------------- */
-/* Language picker: floating at the canvas top-right, below the band */
-.canvas-language-picker {
-    position: absolute;
-    top: 56px;
-    right: 18px;
-    z-index: 50;
-}
-
-.canvas-language-picker .language-btn {
-    background: var(--bg-secondary);
-    border: 1px solid var(--separator);
-    border-radius: 8px;
-    padding: 4px 8px;
-}
-
-.canvas-language-picker .language-btn:hover {
-    background: var(--bg-tertiary);
 }
 
 /* Add-buttons column: two side-by-side, AI titles full-width below */
@@ -5047,6 +5047,8 @@ body.lang-menu-open .resize-handle.active {
     flex-direction: column;
     gap: 4px;
     overflow-y: auto;
+    /* Keep element widths constant whether or not a scrollbar shows */
+    scrollbar-gutter: stable;
 }
 
 /* While the library tab is active, the panel becomes a flex column so the
@@ -5168,6 +5170,10 @@ body.lang-menu-open .resize-handle.active {
 .library-list.grid-view {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+    /* The list fills the sidebar height; keep rows content-sized and leave
+       any leftover space at the bottom instead of stretching every row */
+    grid-auto-rows: max-content;
+    align-content: start;
     gap: 8px;
 }
 

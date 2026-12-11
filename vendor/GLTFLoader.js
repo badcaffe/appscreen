@@ -1740,7 +1740,11 @@
 			this.nodeNamesUsed = {}; // Use an THREE.ImageBitmapLoader if imageBitmaps are supported. Moves much of the
 			// expensive work of uploading a texture to the GPU off the main thread.
 
-			if ( typeof createImageBitmap !== 'undefined' && /Firefox/.test( navigator.userAgent ) === false ) {
+			// The ImageBitmapLoader path fetches blob: URLs, which WKWebView
+			// rejects on the tauri:// custom-scheme origin (embedded GLB
+			// textures then fail with "TypeError: Load failed"). Fall back to
+			// TextureLoader, which loads blob images through <img>.
+			if ( typeof createImageBitmap !== 'undefined' && /Firefox/.test( navigator.userAgent ) === false && location.protocol !== 'tauri:' ) {
 
 				this.textureLoader = new THREE.ImageBitmapLoader( this.options.manager );
 

@@ -484,7 +484,7 @@ fn get_system_accent_color() -> Result<std::collections::HashMap<&'static str, S
     };
 
     let accent_key = read_default("AppleAccentColor").unwrap_or_else(|| "unset".into());
-    let dark = read_default("AppleInterfaceStyle").as_deref() == Some("Dark");
+    let _dark = read_default("AppleInterfaceStyle").as_deref() == Some("Dark");
 
     let (light, dark_color) = match accent_key.as_str() {
         "-1" => ("#7C7C80", "#98989D"),

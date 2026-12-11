@@ -31,7 +31,7 @@
                     let lastToolbarDown = 0;
                     toolbar.addEventListener('mousedown', (e) => {
                         if (e.button !== 0) return;
-                        if (e.target.closest('button, .tabs, input, select')) return;
+                        if (e.target.closest('button, .tabs, input, select, .language-picker')) return;
                         e.preventDefault();
                         const win = window.__TAURI__.window.getCurrentWindow();
                         const now = Date.now();
@@ -101,7 +101,34 @@
                 </div>
             </div>
             <div class="app-toolbar-right">
-                    <div class="tabs">
+                <div class="language-picker" id="language-picker">
+                    <button class="language-btn" id="language-btn" title="Language">
+                        <span class="language-btn-label" id="language-btn-label">English (US)</span>
+                        <svg class="language-btn-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="6 9 12 15 18 9"/>
+                        </svg>
+                    </button>
+                    <div class="language-menu" id="language-menu">
+                        <div class="language-menu-items" id="language-menu-items">
+                            <!-- Language options populated by JS -->
+                        </div>
+                        <div class="language-menu-divider"></div>
+                        <button class="language-menu-edit" id="edit-languages-btn">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
+                                <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                            </svg>
+                            Edit Languages...
+                        </button>
+                        <button class="language-menu-edit" id="translate-all-btn">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2v3M22 22l-5-10-5 10M14 18h6"/>
+                            </svg>
+                            Translate All...
+                        </button>
+                    </div>
+                </div>
+                <div class="tabs">
                         <button class="tab" data-tab="library" title="Screenshots">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
@@ -300,33 +327,6 @@
 
         <!-- Main Canvas Area -->
         <div class="canvas-area">
-            <div class="canvas-language-picker">
-                    <div class="language-picker" id="language-picker">
-                        <button class="language-btn" id="language-btn" title="Language">
-                            <span class="language-btn-flag" id="language-btn-flag">🇺🇸</span>
-                        </button>
-                        <div class="language-menu" id="language-menu">
-                            <div class="language-menu-items" id="language-menu-items">
-                                <!-- Language options populated by JS -->
-                            </div>
-                            <div class="language-menu-divider"></div>
-                            <button class="language-menu-edit" id="edit-languages-btn">
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
-                                    <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/>
-                                </svg>
-                                Edit Languages...
-                            </button>
-                            <div class="language-menu-divider"></div>
-                            <button class="language-menu-edit" id="translate-all-btn">
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2v3M22 22l-5-10-5 10M14 18h6"/>
-                                </svg>
-                                Translate All...
-                            </button>
-                        </div>
-                    </div>
-            </div>
             <div class="preview-strip">
                 <div class="side-preview side-preview-far-left" id="side-preview-far-left">
                     <canvas id="preview-canvas-far-left"></canvas>
@@ -560,19 +560,39 @@
                 <div class="control-group">
                     <label class="control-label">Device Type</label>
                     <div class="btn-group" id="device-type-selector">
-                        <button class="active" data-type="2d">2D</button>
-                        <button data-type="3d">3D</button>
+                        <button class="active" data-device="frameless">Frameless</button>
+                        <button data-device="iphone">iPhone</button>
+                        <button data-device="android">Android</button>
                     </div>
                 </div>
 
-                <div id="rotation-3d-options" style="display: none;">
-                    <div class="control-group">
-                        <label class="control-label">Device Model</label>
-                        <div class="btn-group" id="device-3d-selector">
-                            <button class="active" data-model="iphone">iPhone</button>
-                            <button data-model="samsung">Samsung</button>
-                        </div>
+                <div class="control-group">
+                    <label class="control-label">Screenshot Scale</label>
+                    <div class="control-row">
+                        <input type="range" id="screenshot-scale" min="20" max="150" value="80">
+                        <span class="range-value" id="screenshot-scale-value">80%</span>
                     </div>
+                </div>
+
+                <div class="control-group">
+                    <label class="control-label">Vertical Position</label>
+                    <div class="control-row">
+                        <input type="range" id="screenshot-y" min="-100" max="100" value="5">
+                        <span class="range-value" id="screenshot-y-value">5%</span>
+                    </div>
+                </div>
+
+                <div class="control-group">
+                    <label class="control-label">Horizontal Position</label>
+                    <div class="control-row">
+                        <input type="range" id="screenshot-x" min="-100" max="100" value="0">
+                        <span class="range-value" id="screenshot-x-value">50%</span>
+                    </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div id="rotation-3d-options" style="display: none;">
                     <div class="control-group">
                         <label class="control-label">Rotation X (Tilt)</label>
                         <div class="control-row">
@@ -590,7 +610,7 @@
                     <div class="control-group">
                         <label class="control-label">Rotation Z (Roll)</label>
                         <div class="control-row">
-                            <input type="range" id="rotation-3d-z" min="-45" max="45" value="0">
+                            <input type="range" id="rotation-3d-z" min="-90" max="90" value="0">
                             <span class="range-value" id="rotation-3d-z-value">0°</span>
                         </div>
                     </div>
@@ -663,30 +683,6 @@
 
                 <div class="divider"></div>
 
-                <div class="control-group">
-                    <label class="control-label">Screenshot Scale</label>
-                    <div class="control-row">
-                        <input type="range" id="screenshot-scale" min="20" max="150" value="70">
-                        <span class="range-value" id="screenshot-scale-value">70%</span>
-                    </div>
-                </div>
-
-                <div class="control-group">
-                    <label class="control-label">Vertical Position</label>
-                    <div class="control-row">
-                        <input type="range" id="screenshot-y" min="-100" max="100" value="0">
-                        <span class="range-value" id="screenshot-y-value">55%</span>
-                    </div>
-                </div>
-
-                <div class="control-group">
-                    <label class="control-label">Horizontal Position</label>
-                    <div class="control-row">
-                        <input type="range" id="screenshot-x" min="-100" max="100" value="0">
-                        <span class="range-value" id="screenshot-x-value">50%</span>
-                    </div>
-                </div>
-
                 <div class="control-group" id="frame-color-section" style="display: none;">
                     <label class="control-label">Device Frame Color</label>
                     <div class="frame-color-swatches" id="frame-color-swatches"></div>
@@ -698,15 +694,15 @@
                     <div class="control-group">
                         <label class="control-label">Corner Radius</label>
                         <div class="control-row">
-                            <input type="range" id="corner-radius" min="0" max="100" value="24">
-                            <span class="range-value" id="corner-radius-value">24px</span>
+                            <input type="range" id="corner-radius" min="0" max="100" value="32">
+                            <span class="range-value" id="corner-radius-value">32px</span>
                         </div>
                     </div>
 
                     <div class="control-group">
                         <label class="control-label">Tilt / Rotation</label>
                         <div class="control-row">
-                            <input type="range" id="screenshot-rotation" min="-45" max="45" value="0">
+                            <input type="range" id="screenshot-rotation" min="-90" max="90" value="0">
                             <span class="range-value" id="screenshot-rotation-value">0°</span>
                         </div>
                     </div>
@@ -806,7 +802,7 @@
                     <img src="img/info.svg" width="16" height="16" alt="Info">
                     <div class="tip-content">
                         <strong>Interactive Controls</strong>
-                        <span>Drag on preview to rotate • Alt+drag to move</span>
+                        <span>Drag to move • Option+drag to rotate</span>
                     </div>
                 </div>
             </div>
@@ -1589,8 +1585,8 @@
             <p class="modal-message">This project uses an older format where all screenshots share the same settings. The new format allows each screenshot to have its own background, position, and text settings.</p>
             <p class="modal-message" style="margin-top: 8px;">Would you like to convert this project to the new format?</p>
             <div class="modal-buttons">
-                <button class="modal-btn modal-btn-cancel" onclick="hideMigrationPrompt()">Keep Old Format</button>
-                <button class="modal-btn modal-btn-primary" onclick="convertProject()">Convert Project</button>
+                <button class="modal-btn modal-btn-cancel" id="migration-keep-btn">Keep Old Format</button>
+                <button class="modal-btn modal-btn-primary" id="migration-convert-btn">Convert Project</button>
             </div>
         </div>
     </div>

@@ -94,7 +94,7 @@
 
         // ===== Device tab =====
         'Device Type': '设备类型',
-        'Device Model': '设备型号',
+        'Frameless': '无边框',
         'Rotation X (Tilt)': 'X 轴旋转（俯仰）',
         'Rotation Y (Turn)': 'Y 轴旋转（偏航）',
         'Rotation Z (Roll)': 'Z 轴旋转（翻滚）',
@@ -124,7 +124,7 @@
         'Border Width': '边框宽度',
         'Border Opacity': '边框不透明度',
         'Interactive Controls': '交互控制',
-        'Drag on preview to rotate • Alt+drag to move': '在预览上拖动旋转；Option/Alt+拖动移动',
+        'Drag to move • Option+drag to rotate': '拖动移动位置 • Option+拖动旋转',
 
         // ===== Text tab =====
         'Headline': '标题',

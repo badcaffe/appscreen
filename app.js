@@ -36,12 +36,12 @@ const state = {
             noiseIntensity: 10
         },
         screenshot: {
-            scale: 70,
-            y: 10,
+            scale: 80,
+            y: 5,
             x: 0,
             rotation: 0,
             perspective: 0,
-            cornerRadius: 24,
+            cornerRadius: 32,
             use3D: false,
             device3D: 'iphone',
             rotation3D: { x: 0, y: 0, z: 0 },
@@ -2573,6 +2573,15 @@ function loadState() {
                         );
                         // Ensure elements array exists (may be missing from older saves)
                         if (!state.defaults.elements) state.defaults.elements = [];
+                        // Upgrade untouched 2D defaults (scale 70 / y 10 /
+                        // radius 24) to the new values; projects whose
+                        // defaults the user already customized keep theirs
+                        const d = state.defaults.screenshot;
+                        if (d && !d.use3D && d.scale === 70 && d.y === 10 && d.x === 0 && d.cornerRadius === 24) {
+                            d.scale = 80;
+                            d.y = 5;
+                            d.cornerRadius = 32;
+                        }
                     } else {
                         state.defaults.background = migratedBackground;
                         state.defaults.screenshot = migratedScreenshot;
@@ -2618,6 +2627,9 @@ function convertProject() {
     hideMigrationPrompt();
 }
 
+document.getElementById('migration-keep-btn').addEventListener('click', hideMigrationPrompt);
+document.getElementById('migration-convert-btn').addEventListener('click', convertProject);
+
 // Reset state to defaults (without clearing storage)
 const DEFAULT_APP_METADATA = {
     name: '',
@@ -2658,12 +2670,12 @@ function resetStateToDefaults() {
             noiseIntensity: 10
         },
         screenshot: {
-            scale: 70,
-            y: 10,
+            scale: 80,
+            y: 5,
             x: 0,
             rotation: 0,
             perspective: 0,
-            cornerRadius: 24,
+            cornerRadius: 32,
             shadow: {
                 enabled: true,
                 color: '#000000',
@@ -3091,11 +3103,10 @@ function syncUIWithState() {
     const use3D = ss.use3D || false;
     const device3D = ss.device3D || 'iphone';
     const rotation3D = ss.rotation3D || { x: 0, y: 0, z: 0 };
+    // Merged Device Type control: frameless = 2D, iphone/android = 3D model
+    const deviceKind = !use3D ? 'frameless' : (device3D === 'samsung' ? 'android' : 'iphone');
     document.querySelectorAll('#device-type-selector button').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.type === (use3D ? '3d' : '2d'));
-    });
-    document.querySelectorAll('#device-3d-selector button').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.model === device3D);
+        btn.classList.toggle('active', btn.dataset.device === deviceKind);
     });
     updateFrameColorSwatches(device3D, ss.frameColor);
     document.getElementById('rotation-3d-options').style.display = use3D ? 'block' : 'none';
@@ -4581,10 +4592,10 @@ function setupEventListeners() {
         const menu = document.getElementById('language-menu');
         menu.classList.toggle('visible');
         if (menu.classList.contains('visible')) {
-            // Position menu below button using fixed positioning
+            // Position menu below the button, right-aligned to the toolbar edge
             const rect = btn.getBoundingClientRect();
             menu.style.top = (rect.bottom + 4) + 'px';
-            menu.style.left = rect.left + 'px';
+            menu.style.left = Math.max(8, rect.right - menu.offsetWidth) + 'px';
             updateLanguageMenu();
         }
     });
@@ -5467,14 +5478,31 @@ function setupEventListeners() {
         });
     });
 
-    // Device type selector (2D/3D)
+    // Device type selector (Frameless / iPhone / Android)
     document.querySelectorAll('#device-type-selector button').forEach(btn => {
         btn.addEventListener('click', () => {
             document.querySelectorAll('#device-type-selector button').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
 
-            const use3D = btn.dataset.type === '3d';
-            setScreenshotSetting('use3D', use3D);
+            const kind = btn.dataset.device;            // frameless | iphone | android
+            const use3D = kind !== 'frameless';
+            const device3D = kind === 'android' ? 'samsung' : 'iphone';
+            // Reset frame color to the device's first preset when switching
+            const presets = typeof frameColorPresets !== 'undefined' ? frameColorPresets[device3D] : null;
+            const defaultColor = presets ? presets[0].id : null;
+
+            if (getCurrentScreenshot()) {
+                setScreenshotSetting('use3D', use3D);
+                if (use3D) {
+                    setScreenshotSetting('device3D', device3D);
+                    setScreenshotSetting('frameColor', defaultColor);
+                    updateFrameColorSwatches(device3D, defaultColor);
+                }
+            } else {
+                // Empty project: the choice applies to the default settings
+                state.defaults.screenshot.use3D = use3D;
+                if (use3D) state.defaults.screenshot.device3D = device3D;
+            }
             document.getElementById('rotation-3d-options').style.display = use3D ? 'block' : 'none';
 
             // Hide 2D-only settings in 3D mode, show 3D tip
@@ -5487,36 +5515,17 @@ function setupEventListeners() {
                 showThreeJS(use3D);
             }
 
-            if (use3D && typeof updateScreenTexture === 'function') {
-                updateScreenTexture();
-            }
-
-            updateCanvas();
-        });
-    });
-
-    // 3D device model selector
-    document.querySelectorAll('#device-3d-selector button').forEach(btn => {
-        btn.addEventListener('click', () => {
-            document.querySelectorAll('#device-3d-selector button').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-
-            const device3D = btn.dataset.model;
-            setScreenshotSetting('device3D', device3D);
-
-            // Reset frame color to first preset for new device
-            const presets = typeof frameColorPresets !== 'undefined' ? frameColorPresets[device3D] : null;
-            const defaultColor = presets ? presets[0].id : null;
-            setScreenshotSetting('frameColor', defaultColor);
-            updateFrameColorSwatches(device3D, defaultColor);
-
-            if (typeof switchPhoneModel === 'function') {
-                switchPhoneModel(device3D);
-            }
-
-            // Apply default frame color after model switch
-            if (defaultColor && typeof setPhoneFrameColor === 'function') {
-                setTimeout(() => setPhoneFrameColor(defaultColor, device3D), 100);
+            if (use3D) {
+                if (typeof switchPhoneModel === 'function') {
+                    switchPhoneModel(device3D);
+                }
+                if (typeof updateScreenTexture === 'function') {
+                    updateScreenTexture();
+                }
+                // Apply default frame color after model switch
+                if (defaultColor && typeof setPhoneFrameColor === 'function') {
+                    setTimeout(() => setPhoneFrameColor(defaultColor, device3D), 100);
+                }
             }
 
             updateCanvas();
@@ -5571,7 +5580,7 @@ function updateLanguageMenu() {
     state.projectLanguages.forEach(lang => {
         const btn = document.createElement('button');
         btn.className = 'language-menu-item' + (lang === state.currentLanguage ? ' active' : '');
-        btn.innerHTML = `<span class="flag">${languageFlags[lang] || '🏳️'}</span> ${getLanguageDisplayName(lang)}`;
+        btn.innerHTML = `<span class="name">${getLanguageDisplayName(lang)}</span>`;
         btn.onclick = () => {
             switchGlobalLanguage(lang);
             document.getElementById('language-menu').classList.remove('visible');
@@ -5581,8 +5590,9 @@ function updateLanguageMenu() {
 }
 
 function updateLanguageButton() {
-    const flag = languageFlags[state.currentLanguage] || '🏳️';
-    document.getElementById('language-btn-flag').textContent = flag;
+    // Text-only label (no flag), shown in the toolbar next to the tab pills
+    const label = document.getElementById('language-btn-label');
+    if (label) label.textContent = getLanguageDisplayName(state.currentLanguage);
 }
 
 function switchGlobalLanguage(lang) {
@@ -7177,8 +7187,9 @@ function updateScreenshotList() {
         hint.className = 'transfer-hint';
         hint.innerHTML = `
             <span>${t('Select a screenshot to copy style from')}</span>
-            <button class="transfer-cancel" onclick="cancelTransfer()">${t('Cancel')}</button>
+            <button class="transfer-cancel">${t('Cancel')}</button>
         `;
+        hint.querySelector('.transfer-cancel').addEventListener('click', cancelTransfer);
         screenshotList.appendChild(hint);
     }
 
@@ -7826,21 +7837,19 @@ function updateCanvas() {
     drawElements(ctx, dims, 'behind-screenshot');
 
     // Draw screenshot (2D mode) or 3D phone model
-    if (state.screenshots.length > 0) {
-        const screenshot = state.screenshots[state.selectedIndex];
-        const img = screenshot ? getScreenshotImage(screenshot) : null;
-        const ss = getScreenshotSettings();
-        const use3D = ss.use3D || false;
-        if (use3D && img && typeof renderThreeJSToCanvas === 'function' && phoneModelLoaded) {
-            // In 3D mode, update the screen texture and render the phone model
-            if (typeof updateScreenTexture === 'function') {
-                updateScreenTexture();
-            }
-            renderThreeJSToCanvas(canvas, dims.width, dims.height);
-        } else if (!use3D) {
-            // In 2D mode, draw the screenshot normally
-            drawScreenshot();
+    const ss = getScreenshotSettings();
+    const use3D = ss.use3D || false;
+    if (use3D && typeof renderThreeJSToCanvas === 'function' && phoneModelLoaded) {
+        // In 3D mode, update the screen texture and render the phone model.
+        // Works without a screenshot too (empty project / blank screen):
+        // the model is drawn with its default dark screen.
+        if (typeof updateScreenTexture === 'function') {
+            updateScreenTexture();
         }
+        renderThreeJSToCanvas(canvas, dims.width, dims.height);
+    } else if (!use3D && state.screenshots.length > 0) {
+        // In 2D mode, draw the screenshot normally
+        drawScreenshot();
     }
 
     // Elements above screenshot but behind text
@@ -7873,7 +7882,9 @@ function updateDevicePlaceholder() {
     const el = document.getElementById('device-placeholder');
     const host = document.getElementById('no-screenshot');
     if (!el || !host) return;
-    if (state.screenshots.length > 0) {
+    // In 3D mode the phone model is the preview even without a screenshot
+    const use3D = getScreenshotSettings().use3D || false;
+    if (state.screenshots.length > 0 || use3D) {
         host.style.display = 'none';
         return;
     }

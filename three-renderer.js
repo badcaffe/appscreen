@@ -5,12 +5,16 @@ let threeScene = null;
 let threeCamera = null;
 let phoneModel = null;
 let phonePivot = null;  // Pivot group for rotation around screen center
-let screenMesh = null;
 let customScreenPlane = null;
 let orbitControls = null;
 let isThreeJSInitialized = false;
 let phoneModelLoaded = false;
 let phoneModelLoading = false;
+let phoneModelLoadRetries = 0;
+// Incremented for every model load; stale async callbacks must be ignored
+// (e.g. an in-flight load finishing after the user switched devices, which
+// otherwise leaves both models in the scene at different scales)
+let phoneModelLoadId = 0;
 
 // Screen texture for the screenshot
 let screenTexture = null;
@@ -30,22 +34,23 @@ let phoneModelCache = {};  // { deviceType: { model, pivot, screenPlane, baseSca
 // Device-specific configurations
 const deviceConfigs = {
     iphone: {
-        modelPath: 'models/iphone-15-pro-max.glb',
-        aspectRatio: 1290 / 2796,
-        screenHeightFactor: 0.826,
-        screenOffset: { x: 0.027, y: 0.745, z: 0.098 },
-        positionOffsetFactor: 0.81,
-        cornerRadiusFactor: 0.16,
-        modelRotation: { x: 0, y: 0, z: 0 }  // No correction needed
+        modelPath: 'models/iphone-18-pro-max.glb',
+        // OLED display mesh is 0.0729 x 0.1583 in model units, centered at
+        // (0, 0.0067, -0.0034); the phone faces -Z, so turn it around
+        aspectRatio: 0.0729 / 0.1583,
+        screenHeightFactor: 0.1583 / 4.3,
+        screenOffset: { x: 0, y: 0.0067, z: -0.005 },
+        cornerRadiusFactor: 0.13,
+        modelRotation: { x: 0, y: 180, z: 0 },
+        hiddenMaterials: []  // Sketchfab backdrop/floor grids, if any
     },
     samsung: {
         modelPath: 'models/samsung-galaxy-s25-ultra.glb',
         aspectRatio: 1440 / 3120,
         screenHeightFactor: 0.66,
-        screenOffset: { x: 0, y: 0.0, z: 0.08},  // Will need adjustment
-        positionOffsetFactor: 0.5,
+        screenOffset: { x: 0, y: 0.0, z: 0.08},
         cornerRadiusFactor: 0.04,
-        modelRotation: { x: 0, y: 0, z: 0 }  // Adjust to correct model tilt (in degrees)
+        modelRotation: { x: 0, y: 0, z: 0 }
     }
 };
 
@@ -54,21 +59,21 @@ const deviceConfigs = {
 var frameColorPresets = {
     iphone: [
         { id: 'natural', label: 'Natural Titanium', swatch: '#9d927f',
-          materials: { backpanel: '#9d927f', metalframe: '#5f5950', gray: '#221f1b' } },
+          materials: { 'frosted_glass': '#9d927f', 'metal_tint': '#9d927f', 'anodized_aluminum': '#5f5950', 'tinted_glass': '#221f1b', 'plastic_antena': '#221f1b' } },
         { id: 'blue', label: 'Blue Titanium', swatch: '#3d4d5c',
-          materials: { backpanel: '#394d5f', metalframe: '#3a4553', gray: '#1a1f24' } },
+          materials: { 'frosted_glass': '#394d5f', 'metal_tint': '#394d5f', 'anodized_aluminum': '#3a4553', 'tinted_glass': '#1a1f24', 'plastic_antena': '#1a1f24' } },
         { id: 'white', label: 'White Titanium', swatch: '#e3ddd4',
-          materials: { backpanel: '#e3ddd4', metalframe: '#c4bdb4', gray: '#2a2825' } },
+          materials: { 'frosted_glass': '#e3ddd4', 'metal_tint': '#e3ddd4', 'anodized_aluminum': '#c4bdb4', 'tinted_glass': '#2a2825', 'plastic_antena': '#2a2825' } },
         { id: 'black', label: 'Black Titanium', swatch: '#3a3632',
-          materials: { backpanel: '#3a3632', metalframe: '#2a2725', gray: '#1a1918' } },
+          materials: { 'frosted_glass': '#3a3632', 'metal_tint': '#3a3632', 'anodized_aluminum': '#2a2725', 'tinted_glass': '#1a1918', 'plastic_antena': '#1a1918' } },
         { id: 'desert', label: 'Desert Titanium', swatch: '#c4a882',
-          materials: { backpanel: '#c4a882', metalframe: '#8a7560', gray: '#2a2218' } },
+          materials: { 'frosted_glass': '#c4a882', 'metal_tint': '#c4a882', 'anodized_aluminum': '#8a7560', 'tinted_glass': '#2a2218', 'plastic_antena': '#2a2218' } },
         { id: 'deep-purple', label: 'Deep Purple', swatch: '#5b4a6e',
-          materials: { backpanel: '#5b4a6e', metalframe: '#3d3348', gray: '#1e1825' } },
+          materials: { 'frosted_glass': '#5b4a6e', 'metal_tint': '#5b4a6e', 'anodized_aluminum': '#3d3348', 'tinted_glass': '#1e1825', 'plastic_antena': '#1e1825' } },
         { id: 'gold', label: 'Gold', swatch: '#e3c8a0',
-          materials: { backpanel: '#e3c8a0', metalframe: '#c9a96e', gray: '#2a2418' } },
+          materials: { 'frosted_glass': '#e3c8a0', 'metal_tint': '#e3c8a0', 'anodized_aluminum': '#c9a96e', 'tinted_glass': '#2a2418', 'plastic_antena': '#2a2418' } },
         { id: 'red', label: 'Product Red', swatch: '#c1272d',
-          materials: { backpanel: '#c1272d', metalframe: '#8a1c20', gray: '#1a0a0a' } },
+          materials: { 'frosted_glass': '#c1272d', 'metal_tint': '#c1272d', 'anodized_aluminum': '#8a1c20', 'tinted_glass': '#1a0a0a', 'plastic_antena': '#1a0a0a' } },
     ],
     samsung: [
         { id: 'gray', label: 'Titanium Gray', swatch: '#8a8a8a',
@@ -214,100 +219,122 @@ function initThreeJS() {
     animateThreeJS();
 }
 
+// Remove any phone pivot from the scene except `keep` (default: none).
+// Guards against leftover models from stale loads or interrupted renders.
+function removeStrayPhonePivots(keep) {
+    if (!threeScene) return;
+    const stray = threeScene.children.filter(
+        (c) => c !== keep && c.userData && c.userData.isPhonePivot
+    );
+    stray.forEach((pivot) => {
+        threeScene.remove(pivot);
+        disposeObject3D(pivot);
+    });
+}
+
+function disposeObject3D(root) {
+    root.traverse((child) => {
+        if (!child.isMesh) return;
+        child.geometry?.dispose();
+        const materials = Array.isArray(child.material) ? child.material : [child.material];
+        materials.forEach((m) => {
+            if (!m) return;
+            m.map?.dispose();
+            m.dispose();
+        });
+    });
+}
+
+// Drop helper meshes that ship with some Sketchfab models (backdrop
+// planes, floors) so they neither render nor skew the bounding box used
+// for centering and scaling.
+function preparePhoneModel(scene, deviceType) {
+    const cfg = deviceConfigs[deviceType] || deviceConfigs.iphone;
+    if (!cfg.hiddenMaterials) return scene;
+    const hidden = new Set(cfg.hiddenMaterials);
+    const drop = [];
+    scene.traverse((o) => {
+        if (o.isMesh && hidden.has((o.material && o.material.name) || '')) drop.push(o);
+    });
+    drop.forEach((o) => { if (o.parent) o.parent.remove(o); });
+    return scene;
+}
+
+// Build a centered/scaled model plus its pivot and screen overlay from the
+// per-device alignment constants.
+function assemblePhoneModel(scene, deviceType) {
+    const cfg = deviceConfigs[deviceType] || deviceConfigs.iphone;
+    const model = preparePhoneModel(scene, deviceType);
+
+    const box = new THREE.Box3().setFromObject(model);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    model.position.sub(center);
+
+    const maxDim = Math.max(size.x, size.y, size.z);
+    const baseScale = 3.75 / Math.max(maxDim, 1e-6);
+    model.scale.setScalar(baseScale);
+
+    const offset = cfg.screenOffset;
+    model.position.set(
+        -offset.x * baseScale,
+        -offset.y * baseScale,
+        -offset.z * baseScale
+    );
+
+    const pivot = new THREE.Group();
+    pivot.userData.isPhonePivot = true;
+    pivot.add(model);
+
+    const planeHeight = 4.3 * cfg.screenHeightFactor;
+    const planeWidth = planeHeight * cfg.aspectRatio;
+    const geometry = new THREE.PlaneGeometry(planeWidth, planeHeight);
+    const material = new THREE.MeshBasicMaterial({
+        color: 0x111111,
+        side: THREE.DoubleSide
+    });
+    const screenPlane = new THREE.Mesh(geometry, material);
+    screenPlane.position.set(offset.x, offset.y, offset.z);
+
+    const rot = cfg.modelRotation || { x: 0, y: 0, z: 0 };
+    screenPlane.rotation.set(
+        -rot.x * Math.PI / 180,
+        -rot.y * Math.PI / 180,
+        -rot.z * Math.PI / 180
+    );
+    model.add(screenPlane);
+
+    return { model, pivot, screenPlane, baseScale };
+}
+
 // Load the phone 3D model based on currentDeviceModel
 function loadPhoneModel() {
     if (phoneModelLoading) return; // Prevent double loading
     phoneModelLoading = true;
 
-    const config = deviceConfigs[currentDeviceModel] || deviceConfigs.iphone;
+    const loadId = ++phoneModelLoadId;
+    const deviceType = currentDeviceModel;
+    const config = deviceConfigs[deviceType] || deviceConfigs.iphone;
     const loader = new THREE.GLTFLoader();
 
     loader.load(
         config.modelPath,
         (gltf) => {
-            phoneModelLoading = false;
-            phoneModel = gltf.scene;
-
-            // Center and scale the model
-            const box = new THREE.Box3().setFromObject(phoneModel);
-            const center = box.getCenter(new THREE.Vector3());
-            const size = box.getSize(new THREE.Vector3());
-
-            // Center the model
-            phoneModel.position.sub(center);
-
-            // Scale to fit view (3.75 = 2.5 * 1.5 to match 2D scale at 100%)
-            const maxDim = Math.max(size.x, size.y, size.z);
-            baseModelScale = 3.75 / maxDim;
-            phoneModel.scale.setScalar(baseModelScale);
-
-            // Log all meshes to help identify the screen
-            console.log('Phone model meshes:');
-            let blackMeshes = [];
-            phoneModel.traverse((child) => {
-                if (child.isMesh) {
-                    console.log('  Mesh:', child.name, '| Material:', child.material?.name);
-
-                    // Look for screen mesh - in this model it's likely "black" material
-                    const name = (child.name || '').toLowerCase();
-                    const matName = (child.material?.name || '').toLowerCase();
-
-                    if (matName === 'black') {
-                        blackMeshes.push(child);
-                    }
-
-                    if (name.includes('screen') || name.includes('display') ||
-                        matName.includes('screen') || matName.includes('display') ||
-                        matName.includes('emission') || matName.includes('emissive')) {
-                        screenMesh = child;
-                        console.log('  -> Identified as screen mesh');
-                    }
-                }
-            });
-
-            // Find the front glass - that's where the screen actually is
-            // Don't use black meshes, those are small elements like notch/dynamic island
-            let glassMeshes = [];
-            phoneModel.traverse((child) => {
-                if (child.isMesh) {
-                    const matName = (child.material?.name || '').toLowerCase();
-                    if (matName === 'glass') {
-                        child.geometry.computeBoundingBox();
-                        const box = child.geometry.boundingBox;
-                        const size = new THREE.Vector3();
-                        box.getSize(size);
-                        const area = size.x * size.y;
-                        glassMeshes.push({ mesh: child, area, size });
-                        console.log('  Glass mesh:', child.name, 'size:', size.x.toFixed(3), 'x', size.y.toFixed(3), 'area:', area.toFixed(3));
-                    }
-                }
-            });
-
-            // Use the largest glass mesh (front screen glass)
-            if (glassMeshes.length > 0) {
-                glassMeshes.sort((a, b) => b.area - a.area);
-                screenMesh = glassMeshes[0].mesh;
-                console.log('  -> Using largest glass mesh as screen:', screenMesh.name);
+            if (loadId !== phoneModelLoadId) {
+                disposeObject3D(gltf.scene); // A newer load superseded this one
+                return;
             }
+            phoneModelLoading = false;
+            phoneModelLoadRetries = 0;
 
-            // Create a pivot group for rotation around screen center
-            const config = deviceConfigs[currentDeviceModel] || deviceConfigs.iphone;
-            const screenOffset = config.screenOffset;
+            const built = assemblePhoneModel(gltf.scene, deviceType);
+            phoneModel = built.model;
+            phonePivot = built.pivot;
+            customScreenPlane = built.screenPlane;
+            baseModelScale = built.baseScale;
 
-            phonePivot = new THREE.Group();
-
-            // Offset the phone model so the screen center is at the pivot's origin
-            phoneModel.position.set(
-                -screenOffset.x * baseModelScale,
-                -screenOffset.y * baseModelScale,
-                -screenOffset.z * baseModelScale
-            );
-
-            phonePivot.add(phoneModel);
+            removeStrayPhonePivots(phonePivot);
             threeScene.add(phonePivot);
-
-            // Create a custom screen plane overlay since the model's UV mapping may be incorrect
-            createScreenOverlay();
 
             phoneModelLoaded = true;
 
@@ -341,7 +368,19 @@ function loadPhoneModel() {
             console.log('Loading phone model... ' + percent + '%');
         },
         (error) => {
+            if (loadId !== phoneModelLoadId) return;
             console.error('Error loading phone model:', error);
+            // A failed load must not wedge the session: release the flag and
+            // retry a few times, otherwise 3D stays blank until relaunch
+            phoneModelLoading = false;
+            if (phoneModelLoadRetries < 3) {
+                phoneModelLoadRetries++;
+                setTimeout(() => {
+                    if (loadId === phoneModelLoadId && !phoneModelLoaded && !phoneModelLoading) {
+                        loadPhoneModel();
+                    }
+                }, 1200);
+            }
         }
     );
 }
@@ -358,24 +397,23 @@ function switchPhoneModel(deviceType) {
         return;
     }
 
-    // Update current device type
+    // Update current device type. Invalidate any in-flight load so its
+    // callback cannot add a second model to the scene.
     currentDeviceModel = deviceType;
-    phoneModelLoading = false; // Reset so we can load the new one
+    const loadId = ++phoneModelLoadId;
+    phoneModelLoading = true;
 
     // Remove current pivot (which contains the model) from scene
-    if (phonePivot && threeScene) {
-        threeScene.remove(phonePivot);
-        phonePivot.traverse((child) => {
-            if (child.isMesh) {
-                child.geometry?.dispose();
-                child.material?.dispose();
-            }
-        });
+    if (phonePivot) {
+        threeScene?.remove(phonePivot);
+        disposeObject3D(phonePivot);
         phonePivot = null;
         phoneModel = null;
     }
+    // Drop anything left behind by an interrupted load/render
+    removeStrayPhonePivots(null);
 
-    // Clean up screen plane
+    // Clean up screen plane (normally a child of the removed pivot)
     if (customScreenPlane) {
         if (customScreenPlane.parent) {
             customScreenPlane.parent.remove(customScreenPlane);
@@ -385,7 +423,6 @@ function switchPhoneModel(deviceType) {
         customScreenPlane = null;
     }
 
-    screenMesh = null;
     phoneModelLoaded = false;
 
     // Load new model using the config
@@ -395,35 +432,20 @@ function switchPhoneModel(deviceType) {
     loader.load(
         config.modelPath,
         (gltf) => {
-            phoneModel = gltf.scene;
+            if (loadId !== phoneModelLoadId) {
+                disposeObject3D(gltf.scene); // A newer load superseded this one
+                return;
+            }
+            phoneModelLoading = false;
 
-            // Center and scale the model
-            const box = new THREE.Box3().setFromObject(phoneModel);
-            const center = box.getCenter(new THREE.Vector3());
-            const size = box.getSize(new THREE.Vector3());
+            const built = assemblePhoneModel(gltf.scene, deviceType);
+            phoneModel = built.model;
+            phonePivot = built.pivot;
+            customScreenPlane = built.screenPlane;
+            baseModelScale = built.baseScale;
 
-            phoneModel.position.sub(center);
-
-            const maxDim = Math.max(size.x, size.y, size.z);
-            baseModelScale = 3.75 / maxDim;
-            phoneModel.scale.setScalar(baseModelScale);
-
-            // Create a pivot group for rotation around screen center
-            const screenOffset = config.screenOffset;
-            phonePivot = new THREE.Group();
-
-            // Offset the phone model so the screen center is at the pivot's origin
-            phoneModel.position.set(
-                -screenOffset.x * baseModelScale,
-                -screenOffset.y * baseModelScale,
-                -screenOffset.z * baseModelScale
-            );
-
-            phonePivot.add(phoneModel);
+            removeStrayPhonePivots(phonePivot);
             threeScene.add(phonePivot);
-
-            // Create screen overlay for this device
-            createScreenOverlay();
 
             phoneModelLoaded = true;
 
@@ -456,6 +478,8 @@ function switchPhoneModel(deviceType) {
             console.log('Loading ' + deviceType + ' model... ' + percent + '%');
         },
         (error) => {
+            if (loadId !== phoneModelLoadId) return;
+            phoneModelLoading = false;
             console.error('Error loading ' + deviceType + ' model:', error);
         }
     );
@@ -482,59 +506,13 @@ function loadCachedPhoneModel(deviceType) {
         loader.load(
             config.modelPath,
             (gltf) => {
-                const model = gltf.scene;
-
-                // Center and scale the model
-                const box = new THREE.Box3().setFromObject(model);
-                const center = box.getCenter(new THREE.Vector3());
-                const size = box.getSize(new THREE.Vector3());
-
-                model.position.sub(center);
-
-                const maxDim = Math.max(size.x, size.y, size.z);
-                const modelBaseScale = 3.75 / maxDim;
-                model.scale.setScalar(modelBaseScale);
-
-                // Create pivot for this model
-                const screenOffset = config.screenOffset;
-                const pivot = new THREE.Group();
-
-                model.position.set(
-                    -screenOffset.x * modelBaseScale,
-                    -screenOffset.y * modelBaseScale,
-                    -screenOffset.z * modelBaseScale
-                );
-
-                pivot.add(model);
-
-                // Create screen plane for this model
-                const aspectRatio = config.aspectRatio;
-                const planeHeight = 4.3 * config.screenHeightFactor;
-                const planeWidth = planeHeight * aspectRatio;
-
-                const geometry = new THREE.PlaneGeometry(planeWidth, planeHeight);
-                const material = new THREE.MeshBasicMaterial({
-                    color: 0x111111,
-                    side: THREE.DoubleSide
-                });
-
-                const screenPlane = new THREE.Mesh(geometry, material);
-                screenPlane.position.set(screenOffset.x, screenOffset.y, screenOffset.z);
-
-                const modelRot = config.modelRotation || { x: 0, y: 0, z: 0 };
-                screenPlane.rotation.set(
-                    -modelRot.x * Math.PI / 180,
-                    -modelRot.y * Math.PI / 180,
-                    -modelRot.z * Math.PI / 180
-                );
-
-                model.add(screenPlane);
+                const built = assemblePhoneModel(gltf.scene, deviceType);
 
                 phoneModelCache[deviceType] = {
-                    model: model,
-                    pivot: pivot,
-                    screenPlane: screenPlane,
-                    baseScale: modelBaseScale,
+                    model: built.model,
+                    pivot: built.pivot,
+                    screenPlane: built.screenPlane,
+                    baseScale: built.baseScale,
                     loaded: true,
                     loading: false
                 };
@@ -558,54 +536,6 @@ function loadCachedPhoneModel(deviceType) {
 function preloadAllPhoneModels() {
     const deviceTypes = Object.keys(deviceConfigs);
     return Promise.all(deviceTypes.map(type => loadCachedPhoneModel(type).catch(() => null)));
-}
-
-// Create a custom screen plane overlay with correct UV mapping
-function createScreenOverlay() {
-    if (customScreenPlane) {
-        if (customScreenPlane.parent) {
-            customScreenPlane.parent.remove(customScreenPlane);
-        }
-        customScreenPlane.geometry.dispose();
-        customScreenPlane.material.dispose();
-    }
-
-    const config = deviceConfigs[currentDeviceModel] || deviceConfigs.iphone;
-
-    // Use device-specific aspect ratio and screen size
-    const aspectRatio = config.aspectRatio;
-    const planeHeight = 4.3 * config.screenHeightFactor;
-    const planeWidth = planeHeight * aspectRatio;
-
-    const geometry = new THREE.PlaneGeometry(planeWidth, planeHeight);
-    const material = new THREE.MeshBasicMaterial({
-        color: 0x111111,
-        side: THREE.DoubleSide
-    });
-
-    customScreenPlane = new THREE.Mesh(geometry, material);
-
-    // Position at center of phone, slightly in front of glass
-    const screenOffset = config.screenOffset;
-    customScreenPlane.position.set(screenOffset.x, screenOffset.y, screenOffset.z);
-
-    // Counter-rotate the screen to cancel out the model's base rotation
-    // This keeps the screen facing forward when the pivot applies the base rotation
-    const modelRot = config.modelRotation || { x: 0, y: 0, z: 0 };
-    customScreenPlane.rotation.set(
-        -modelRot.x * Math.PI / 180,
-        -modelRot.y * Math.PI / 180,
-        -modelRot.z * Math.PI / 180
-    );
-
-    // Add directly to phoneModel so it moves with it
-    phoneModel.add(customScreenPlane);
-
-    // basePositionOffset is no longer needed since we use pivot-based rotation
-    basePositionOffset.y = 0;
-
-    console.log('Created screen overlay for ' + currentDeviceModel + ' at:', customScreenPlane.position);
-    console.log('Plane size:', planeWidth.toFixed(4), 'x', planeHeight.toFixed(4));
 }
 
 // Create a rounded corner version of the screenshot
@@ -642,14 +572,33 @@ function createRoundedScreenImage(image, cornerRadius) {
 // Update the screen texture with current screenshot
 function updateScreenTexture() {
     if (!phoneModel) return;
-    if (typeof state === 'undefined' || !state.screenshots.length) return;
 
-    const screenshot = state.screenshots[state.selectedIndex];
+    const screenshot = (typeof state !== 'undefined' && state.screenshots.length)
+        ? state.screenshots[state.selectedIndex]
+        : null;
     // Use getScreenshotImage() for localized image support
-    const screenshotImage = typeof getScreenshotImage === 'function'
-        ? getScreenshotImage(screenshot)
-        : screenshot?.image;
-    if (!screenshot || !screenshotImage) return;
+    const screenshotImage = screenshot
+        ? (typeof getScreenshotImage === 'function' ? getScreenshotImage(screenshot) : screenshot.image)
+        : null;
+
+    if (!screenshot || !screenshotImage) {
+        // No image to show (empty project / blank screen): fall back to the
+        // default dark screen instead of keeping a stale texture
+        if (customScreenPlane && customScreenPlane.material.map) {
+            customScreenPlane.material.map.dispose();
+            customScreenPlane.material.dispose();
+            customScreenPlane.material = new THREE.MeshBasicMaterial({
+                color: 0x111111,
+                side: THREE.DoubleSide
+            });
+            if (screenTexture) {
+                screenTexture.dispose();
+                screenTexture = null;
+            }
+            requestThreeJSRender();
+        }
+        return;
+    }
 
     // Create texture from screenshot
     if (screenTexture) {
@@ -685,19 +634,30 @@ function updateScreenTexture() {
 }
 
 // Set 3D rotation from sliders (in degrees)
+// Models that face away in their file (modelRotation.y = 180) are turned
+// around to face the camera, which mirrors on-screen roll: a positive Z
+// would spin opposite to a model that faces forward natively. Flip the
+// user's Z so the slider means the same for every device.
+function pivotRotationRadians(rotation3D, config) {
+    const modelRot = config.modelRotation || { x: 0, y: 0, z: 0 };
+    const baseY = ((modelRot.y % 360) + 360) % 360;
+    const mirrored = Math.abs(baseY - 180) < 0.5;
+    return {
+        x: (rotation3D.x + modelRot.x) * Math.PI / 180,
+        y: (rotation3D.y + modelRot.y) * Math.PI / 180,
+        z: ((mirrored ? -rotation3D.z : rotation3D.z) + modelRot.z) * Math.PI / 180
+    };
+}
+
 function setThreeJSRotation(rotX, rotY, rotZ) {
     if (!phonePivot) return;
 
     // Add the device's base model rotation to the user's rotation
     const config = deviceConfigs[currentDeviceModel] || deviceConfigs.iphone;
-    const modelRot = config.modelRotation || { x: 0, y: 0, z: 0 };
-
-    console.log('setThreeJSRotation:', currentDeviceModel, 'modelRot:', modelRot, 'user:', rotX, rotY, rotZ);
+    const r = pivotRotationRadians({ x: rotX, y: rotY, z: rotZ }, config);
 
     // Rotate the pivot (which rotates around the screen center)
-    phonePivot.rotation.x = (rotX + modelRot.x) * Math.PI / 180;
-    phonePivot.rotation.y = (rotY + modelRot.y) * Math.PI / 180;
-    phonePivot.rotation.z = (rotZ + modelRot.z) * Math.PI / 180;
+    phonePivot.rotation.set(r.x, r.y, r.z);
 
     // Trigger render update
     requestThreeJSRender();
@@ -770,12 +730,8 @@ function renderThreeJSToCanvas(targetCanvas, width, height) {
             // Rotation: apply 3D rotation from current screenshot settings + model base rotation
             const rotation3D = ss.rotation3D || { x: 0, y: 0, z: 0 };
             const config = deviceConfigs[currentDeviceModel] || deviceConfigs.iphone;
-            const modelRot = config.modelRotation || { x: 0, y: 0, z: 0 };
-            phonePivot.rotation.set(
-                (rotation3D.x + modelRot.x) * Math.PI / 180,
-                (rotation3D.y + modelRot.y) * Math.PI / 180,
-                (rotation3D.z + modelRot.z) * Math.PI / 180
-            );
+            const r = pivotRotationRadians(rotation3D, config);
+            phonePivot.rotation.set(r.x, r.y, r.z);
         }
     }
 
@@ -896,12 +852,8 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
 
     // Apply rotation for this screenshot + model base rotation
     const rotation3D = ss.rotation3D || { x: 0, y: 0, z: 0 };
-    const modelRot = config.modelRotation || { x: 0, y: 0, z: 0 };
-    pivotToUse.rotation.set(
-        (rotation3D.x + modelRot.x) * Math.PI / 180,
-        (rotation3D.y + modelRot.y) * Math.PI / 180,
-        (rotation3D.z + modelRot.z) * Math.PI / 180
-    );
+    const r = pivotRotationRadians(rotation3D, config);
+    pivotToUse.rotation.set(r.x, r.y, r.z);
 
     // Apply scale and position (matching 2D behavior)
     const screenshotScale = ss.scale / 100;
@@ -988,6 +940,9 @@ function showThreeJS(show) {
 
     if (show && !isThreeJSInitialized) {
         initThreeJS();
+    } else if (show && !phoneModelLoaded && !phoneModelLoading) {
+        // Initial load failed earlier (or was never started): try again
+        loadPhoneModel();
     }
 
     // Apply current rotation and background
@@ -1044,7 +999,9 @@ function disposeThreeJS() {
     phoneModelLoaded = false;
 }
 
-// Interactive rotation/movement for 2D canvas in 3D mode
+// Interactive drag on the preview canvas: plain drag moves the screenshot
+// (works in both Frameless 2D and 3D modes), Option/Alt+drag rotates
+// (3D only).
 let isDragging3D = false;
 let isAltDragging = false;
 let lastMouseX = 0;
@@ -1064,18 +1021,18 @@ function setup3DCanvasInteraction() {
     if (!canvas) return;
 
     canvas.addEventListener('mousedown', (e) => {
-        if (typeof state !== 'undefined' && getUse3D()) {
-            isDragging3D = true;
-            isAltDragging = e.altKey;
-            lastMouseX = e.clientX;
-            lastMouseY = e.clientY;
-            canvas.style.cursor = isAltDragging ? 'move' : 'grabbing';
-        }
+        if (typeof state === 'undefined') return;
+        isDragging3D = true;
+        // Rotation only applies to the 3D device; 2D drag is always move
+        isAltDragging = e.altKey && getUse3D();
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        canvas.style.cursor = 'grabbing';
     });
 
     canvas.addEventListener('mousemove', (e) => {
-        if (!isDragging3D || typeof state === 'undefined' || !getUse3D()) return;
-        // Don't rotate 3D device while dragging an element
+        if (!isDragging3D || typeof state === 'undefined') return;
+        // Don't move the screenshot while dragging an element
         const wrapper = document.getElementById('canvas-wrapper');
         if (wrapper && wrapper.classList.contains('element-dragging')) {
             isDragging3D = false;
@@ -1094,17 +1051,7 @@ function setup3DCanvasInteraction() {
         if (!ss) return;
 
         if (isAltDragging) {
-            // Alt+drag: move position (x, y)
-            ss.x = Math.max(0, Math.min(100, ss.x + deltaX * 0.2));
-            ss.y = Math.max(0, Math.min(100, ss.y + deltaY * 0.2));
-
-            // Update sliders
-            document.getElementById('screenshot-x').value = ss.x;
-            document.getElementById('screenshot-x-value').textContent = Math.round(ss.x) + '%';
-            document.getElementById('screenshot-y').value = ss.y;
-            document.getElementById('screenshot-y-value').textContent = Math.round(ss.y) + '%';
-        } else {
-            // Regular drag: rotate
+            // Option+drag (3D): rotate
             if (!ss.rotation3D) ss.rotation3D = { x: 0, y: 0, z: 0 };
 
             ss.rotation3D.y = Math.max(-45, Math.min(45, ss.rotation3D.y + deltaX * 0.5));
@@ -1118,6 +1065,38 @@ function setup3DCanvasInteraction() {
 
             // Apply rotation directly to model (fast path - skip full updateCanvas)
             setThreeJSRotation(ss.rotation3D.x, ss.rotation3D.y, ss.rotation3D.z);
+        } else {
+            // Plain drag: move position (symmetric ±100, 0 = center).
+            // The ss.y direction matches in 2D and 3D (positive = down).
+            const rect = canvas.getBoundingClientRect();
+            let factorX = 200 / rect.width;
+            let factorY = 200 / rect.height;
+
+            if (getUse3D()) {
+                // 1:1 tracking: convert mouse pixels to x/y units through
+                // the 3D camera projection, so the device follows the mouse
+                const container = document.getElementById('threejs-container');
+                const h = (container && container.clientHeight) || rect.height;
+                const visibleH = 2 * (threeCamera ? threeCamera.position.z : 6) *
+                    Math.tan(((threeCamera ? threeCamera.fov : 35) / 2) * Math.PI / 180);
+                const pxPerWorld = h / visibleH;
+                const scale = (ss.scale || 70) / 100;
+                // Same space the positioning code uses; keep a floor so the
+                // factor stays finite when the device fills the view
+                const spaceX = Math.max((1 - scale) * 0.9, 0.05);
+                const spaceY = Math.max((1 - scale) * 2, 0.05);
+                factorX = 100 / (spaceX * pxPerWorld);
+                factorY = 100 / (spaceY * pxPerWorld);
+            }
+
+            ss.x = Math.max(-100, Math.min(100, ss.x + deltaX * factorX));
+            ss.y = Math.max(-100, Math.min(100, ss.y + deltaY * factorY));
+
+            // Update sliders
+            document.getElementById('screenshot-x').value = ss.x;
+            document.getElementById('screenshot-x-value').textContent = Math.round(ss.x) + '%';
+            document.getElementById('screenshot-y').value = ss.y;
+            document.getElementById('screenshot-y-value').textContent = Math.round(ss.y) + '%';
         }
 
         // Throttle updateCanvas calls using requestAnimationFrame
@@ -1136,7 +1115,7 @@ function setup3DCanvasInteraction() {
         if (isDragging3D) {
             isDragging3D = false;
             isAltDragging = false;
-            canvas.style.cursor = getUse3D() ? 'grab' : '';
+            canvas.style.cursor = 'grab';
         }
     });
 
@@ -1148,11 +1127,9 @@ function setup3DCanvasInteraction() {
         }
     });
 
-    // Change cursor when hovering in 3D mode
+    // Draggable in every device mode — show the move cursor on hover
     canvas.addEventListener('mouseenter', () => {
-        if (typeof state !== 'undefined' && getUse3D()) {
-            canvas.style.cursor = 'grab';
-        }
+        canvas.style.cursor = 'grab';
     });
 }
 

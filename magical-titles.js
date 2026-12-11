@@ -32,9 +32,11 @@ function showMagicalTitlesTooltip() {
     tooltip.className = 'feature-tooltip';
     tooltip.id = 'magical-titles-tooltip';
     tooltip.innerHTML = `
-        <button class="feature-tooltip-close" onclick="dismissMagicalTitlesTooltip()">×</button>
+        <button class="feature-tooltip-close">×</button>
         ${t('✨ Try AI-generated titles!')}
     `;
+    tooltip.querySelector('.feature-tooltip-close')
+        .addEventListener('click', dismissMagicalTitlesTooltip);
 
     btn.appendChild(tooltip);
 

@@ -58,9 +58,9 @@ Open `http://localhost:8000` in browser. Opening `index.html` directly from file
 4. `drawNoise()` - optional noise texture overlay
 
 **3D rendering (in three-renderer.js):**
-- Uses Three.js with GLTFLoader for iPhone 15 Pro Max model
+- Uses Three.js with GLTFLoader for the iPhone 18 Pro Max model
 - `initThreeJS()` - initializes scene, camera, renderer, and lights
-- `loadPhoneModel()` - loads the 3D iPhone model from `models/iphone-15-pro-max.glb`
+- `loadPhoneModel()` - loads the 3D iPhone model from `models/iphone-18-pro-max.glb`
 - `renderThreeJSToCanvas()` - renders 3D scene to export canvas with full resolution
 - `renderThreeJSForScreenshot()` - renders 3D for specific screenshot (side previews)
 - Drag-to-rotate interaction on the 3D preview canvas

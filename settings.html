@@ -362,6 +362,14 @@
         }
         document.getElementById('cancel-btn').addEventListener('click', closeWindow);
 
+        // Sheets have no title-bar controls; Esc is the standard dismiss key
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                closeWindow();
+            }
+        });
+
         I18n.init(); // translates this window's static HTML
         renderProviderSections();
         loadSettingsIntoForm();

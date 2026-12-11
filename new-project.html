@@ -286,6 +286,14 @@
 
         document.getElementById('choose-watch-btn').addEventListener('click', chooseWatchDir);
         document.getElementById('choose-btn').addEventListener('click', chooseLocation);
+
+        // Sheets have no title-bar controls; Esc is the standard dismiss key
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                closeWindow();
+            }
+        });
         nameInput.addEventListener('input', () => {
             updateDefaultSavePath();
             refreshCreateState();

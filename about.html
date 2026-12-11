@@ -151,7 +151,7 @@
 
             <div class="os-item">
                 <h3>Three.js<span class="tag">MIT</span></h3>
-                <p>3D rendering engine powering the interactive iPhone and Samsung device mockups.</p>
+                <p>3D rendering engine powering the interactive iPhone and Android device mockups.</p>
                 <p><a href="https://threejs.org" target="_blank">threejs.org</a></p>
             </div>
 
@@ -168,9 +168,9 @@
             </div>
 
             <div class="os-item">
-                <h3>iPhone 15 Pro Max 3D Model<span class="tag">CC BY 4.0</span></h3>
-                <p>Device mockup asset by MajdyModels.</p>
-                <p><a href="https://sketchfab.com/majdymodels" target="_blank">sketchfab.com/majdymodels</a></p>
+                <h3>iPhone 18 Pro Max 3D Model<span class="tag">CC BY 4.0</span></h3>
+                <p>Device mockup asset by Ranguel.</p>
+                <p><a href="https://sketchfab.com/Ranguel" target="_blank">sketchfab.com/Ranguel</a></p>
             </div>
 
             <div class="os-item">
@@ -182,7 +182,7 @@
     </div>
 
     <div class="footer">
-        <button class="close-btn" onclick="closeWindow()">Close</button>
+        <button class="close-btn" id="close-btn">Close</button>
     </div>
 
     <script src="i18n.js"></script>
@@ -214,6 +214,16 @@
             } catch (e) {}
             window.close();
         }
+
+        document.getElementById('close-btn').addEventListener('click', closeWindow);
+
+        // Sheets have no title-bar controls; Esc is the standard dismiss key
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                closeWindow();
+            }
+        });
     </script>
 </body>
 </html>
