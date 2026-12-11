@@ -274,7 +274,6 @@ function updateScreenshotTranslationsList() {
 
     state.projectLanguages.forEach(lang => {
         const hasImage = screenshot.localizedImages?.[lang]?.image;
-        const flag = languageFlags[lang] || '🏳️';
         const name = getLanguageDisplayName(lang);
 
         const item = document.createElement('div');
@@ -297,7 +296,6 @@ function updateScreenshotTranslationsList() {
                     <img src="${thumbCanvas.toDataURL()}" alt="${name}">
                 </div>
                 <div class="translation-info">
-                    <span class="flag">${flag}</span>
                     <span class="name">${name}</span>
                 </div>
                 <button class="translation-remove" title="${t('Remove {name} screenshot', { name: name })}">
@@ -320,7 +318,6 @@ function updateScreenshotTranslationsList() {
                     </svg>
                 </div>
                 <div class="translation-info">
-                    <span class="flag">${flag}</span>
                     <span class="name">${name}</span>
                 </div>
                 <button class="translation-upload" title="${t('Upload {name} screenshot', { name: name })}">
@@ -410,9 +407,7 @@ function showExportLanguageDialog(callback) {
     // Update current language display
     const currentLangDisplay = document.getElementById('export-current-lang');
     if (currentLangDisplay) {
-        const flag = languageFlags[state.currentLanguage] || '🏳️';
-        const name = getLanguageDisplayName(state.currentLanguage);
-        currentLangDisplay.textContent = `${flag} ${name}`;
+        currentLangDisplay.textContent = getLanguageDisplayName(state.currentLanguage);
     }
 
     modal.classList.add('visible');
@@ -498,8 +493,7 @@ function showDuplicateDialog(params) {
                 existingName.textContent = existingLangName;
             } else {
                 // Show that no image exists for this language yet
-                const flag = languageFlags[params.detectedLang] || '🏳️';
-                existingName.textContent = t('No {flag} image', { flag: flag });
+                existingName.textContent = t('No image yet');
             }
         }
         if (newName) {
@@ -508,9 +502,9 @@ function showDuplicateDialog(params) {
 
         // Set replace description with the localized language name
         if (replaceDesc) {
-            const flag = languageFlags[params.detectedLang] || '🏳️';
-            const name = getLanguageDisplayName(params.detectedLang);
-            replaceDesc.textContent = t('Replace the {lang} version', { lang: `${flag} ${name}` });
+            replaceDesc.textContent = t('Replace the {lang} version', {
+                lang: getLanguageDisplayName(params.detectedLang)
+            });
         }
 
         // Store params for handlers

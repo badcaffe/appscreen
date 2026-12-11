@@ -714,13 +714,19 @@ function renderThreeJSToCanvas(targetCanvas, width, height) {
             const screenshotScale = ss.scale / 100;
             phonePivot.scale.setScalar(screenshotScale);
 
-            // Position: match 2D behavior where available space depends on (1 - scale)
-            // This ensures same percentages look the same in 2D and 3D
-            // X uses smaller factor (1.1) since canvas is taller than wide (400x700 aspect)
-            const availableSpaceY = (1 - screenshotScale) * 2;
-            const availableSpaceX = (1 - screenshotScale) * 0.9;
-            const xOffset = (ss.x / 100) * availableSpaceX;
-            const yOffset = -(ss.y / 100) * availableSpaceY; // Inverted for 3D
+            // Position travel per ±100 must match the 2D canvas semantics:
+            // at ±100 the device just slides fully out of the view (device
+            // edge meets canvas edge), i.e. travel = (view + device) / 2.
+            // Device world size ≈ 2 high × 0.9 wide at scale 1 (same model
+            // proportions the old space approximation was based on).
+            const visibleH = 2 * threeCamera.position.z * Math.tan((threeCamera.fov / 2) * Math.PI / 180);
+            const visibleW = visibleH * threeCamera.aspect;
+            const deviceH = 2 * screenshotScale;
+            const deviceW = 0.9 * screenshotScale;
+            const travelX = (visibleW + deviceW) / 2;
+            const travelY = (visibleH + deviceH) / 2;
+            const xOffset = (ss.x / 100) * travelX;
+            const yOffset = -(ss.y / 100) * travelY; // minus keeps y positive = down
             phonePivot.position.set(
                 xOffset + basePositionOffset.x,
                 yOffset + basePositionOffset.y,
@@ -855,13 +861,18 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
     const r = pivotRotationRadians(rotation3D, config);
     pivotToUse.rotation.set(r.x, r.y, r.z);
 
-    // Apply scale and position (matching 2D behavior)
+    // Apply scale and position (travel per ±100 matches 2D: device fully
+    // exits the view at the extremes)
     const screenshotScale = ss.scale / 100;
     pivotToUse.scale.setScalar(screenshotScale);
-    const availableSpaceY = (1 - screenshotScale) * 2;
-    const availableSpaceX = (1 - screenshotScale) * 0.9;
-    const xOffset = (ss.x / 100) * availableSpaceX;
-    const yOffset = -(ss.y / 100) * availableSpaceY;
+    const visibleH = 2 * threeCamera.position.z * Math.tan((threeCamera.fov / 2) * Math.PI / 180);
+    const visibleW = visibleH * threeCamera.aspect;
+    const deviceH = 2 * screenshotScale;
+    const deviceW = 0.9 * screenshotScale;
+    const travelX = (visibleW + deviceW) / 2;
+    const travelY = (visibleH + deviceH) / 2;
+    const xOffset = (ss.x / 100) * travelX;
+    const yOffset = -(ss.y / 100) * travelY;
     pivotToUse.position.set(
         xOffset + basePositionOffset.x,
         yOffset + basePositionOffset.y,
@@ -1074,19 +1085,21 @@ function setup3DCanvasInteraction() {
 
             if (getUse3D()) {
                 // 1:1 tracking: convert mouse pixels to x/y units through
-                // the 3D camera projection, so the device follows the mouse
+                // the 3D camera projection, so the device follows the mouse.
+                // Same travel-per-100 the positioning code uses.
                 const container = document.getElementById('threejs-container');
                 const h = (container && container.clientHeight) || rect.height;
                 const visibleH = 2 * (threeCamera ? threeCamera.position.z : 6) *
                     Math.tan(((threeCamera ? threeCamera.fov : 35) / 2) * Math.PI / 180);
+                const visibleW = visibleH * (threeCamera ? threeCamera.aspect : 400 / 700);
                 const pxPerWorld = h / visibleH;
                 const scale = (ss.scale || 70) / 100;
-                // Same space the positioning code uses; keep a floor so the
-                // factor stays finite when the device fills the view
-                const spaceX = Math.max((1 - scale) * 0.9, 0.05);
-                const spaceY = Math.max((1 - scale) * 2, 0.05);
-                factorX = 100 / (spaceX * pxPerWorld);
-                factorY = 100 / (spaceY * pxPerWorld);
+                const deviceH = 2 * scale;
+                const deviceW = 0.9 * scale;
+                const travelX = Math.max((visibleW + deviceW) / 2, 0.05);
+                const travelY = Math.max((visibleH + deviceH) / 2, 0.05);
+                factorX = 100 / (travelX * pxPerWorld);
+                factorY = 100 / (travelY * pxPerWorld);
             }
 
             ss.x = Math.max(-100, Math.min(100, ss.x + deltaX * factorX));

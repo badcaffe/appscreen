@@ -338,9 +338,9 @@
         'Upload localized versions of this screenshot for each language.': '为每种语言上传此截图的本地化版本。',
         'Remove {name} screenshot': '移除{name}截图',
         'Upload {name} screenshot': '上传{name}截图',
-        'No {flag} image': '暂无 {flag} 图片',
+        'No image yet': '暂无图片',
         'Screenshot Already Exists': '截图已存在',
-        'Replace the {lang} version': '替换 {lang}版本',
+        'Replace the {lang} version': '替换{lang}版本',
         'A screenshot with this filename already exists. What would you like to do?': '已存在同名截图文件。你想怎么处理？',
         'Existing': '现有文件',
         'New': '新文件',
@@ -415,6 +415,7 @@
         'Could not choose the screenshots folder: {msg}': '无法选择截图文件夹：{msg}',
 
         // ===== Content language names =====
+        'English': '英语',
         'English (US)': '英语（美国）',
         'English (UK)': '英语（英国）',
         'German': '德语',
@@ -422,7 +423,6 @@
         'Spanish': '西班牙语',
         'Italian': '意大利语',
         'Portuguese': '葡萄牙语',
-        'Portuguese (BR)': '葡萄牙语（巴西）',
         'Dutch': '荷兰语',
         'Russian': '俄语',
         'Japanese': '日语',
@@ -432,15 +432,10 @@
         'Arabic': '阿拉伯语',
         'Hindi': '印地语',
         'Turkish': '土耳其语',
-        'Polish': '波兰语',
-        'Swedish': '瑞典语',
-        'Danish': '丹麦语',
-        'Norwegian': '挪威语',
         'Finnish': '芬兰语',
         'Thai': '泰语',
         'Vietnamese': '越南语',
         'Indonesian': '印度尼西亚语',
-        'Ukrainian': '乌克兰语',
 
         // ===== Main window title =====
         'App Store Screenshot Generator': 'App Store 截图生成器',

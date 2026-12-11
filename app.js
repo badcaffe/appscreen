@@ -5631,13 +5631,11 @@ function updateLanguagesList() {
         const item = document.createElement('div');
         item.className = 'language-item';
 
-        const flag = languageFlags[lang] || '🏳️';
         const name = getLanguageDisplayName(lang);
         const isCurrent = lang === state.currentLanguage;
         const isOnly = state.projectLanguages.length === 1;
 
         item.innerHTML = `
-            <span class="flag">${flag}</span>
             <span class="name">${name}</span>
             ${isCurrent ? `<span class="current-badge">${t('Current')}</span>` : ''}
             <button class="remove-btn" ${isOnly ? 'disabled' : ''} title="${isOnly ? t('Cannot remove the only language') : t('Remove language')}">
@@ -5660,21 +5658,31 @@ function updateAddLanguageSelect() {
     const select = document.getElementById('add-language-select');
     select.innerHTML = '<option value="">' + t('Add a language...') + '</option>';
 
-    // Add all available languages that aren't already in the project
+    // Text-only options, sorted alphabetically by the English name (stable
+    // across UI languages). English (UK)/(US) merge into a single "English"
+    // entry that is always listed — selecting it while English is already
+    // in the project is a no-op.
+    const entries = [{ lang: 'en', sortKey: 'English' }];
     Object.keys(languageNames).forEach(lang => {
-        if (!state.projectLanguages.includes(lang)) {
-            const flag = languageFlags[lang] || '🏳️';
-            const name = getLanguageDisplayName(lang);
-            const option = document.createElement('option');
-            option.value = lang;
-            option.textContent = `${flag} ${name}`;
-            select.appendChild(option);
-        }
+        if (lang === 'en' || lang === 'en-gb') return; // merged above
+        if (state.projectLanguages.includes(lang)) return;
+        entries.push({ lang, sortKey: languageNames[lang] });
+    });
+    entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+
+    entries.forEach(({ lang }) => {
+        const option = document.createElement('option');
+        option.value = lang;
+        option.textContent = lang === 'en' ? t('English') : getLanguageDisplayName(lang);
+        select.appendChild(option);
     });
 }
 
 function addProjectLanguage(lang) {
     if (!lang || state.projectLanguages.includes(lang)) return;
+    // The merged "English" add-menu entry is a no-op when the legacy
+    // English (UK) variant is already in the project
+    if (lang === 'en' && state.projectLanguages.includes('en-gb')) return;
 
     state.projectLanguages.push(lang);
 
@@ -5859,13 +5867,15 @@ let currentTranslateTarget = null;
 
 const languageNames = {
     'en': 'English (US)', 'en-gb': 'English (UK)', 'de': 'German', 'fr': 'French',
-    'es': 'Spanish', 'it': 'Italian', 'pt': 'Portuguese', 'pt-br': 'Portuguese (BR)',
+    'es': 'Spanish', 'it': 'Italian', 'pt': 'Portuguese',
     'nl': 'Dutch', 'ru': 'Russian', 'ja': 'Japanese', 'ko': 'Korean',
     'zh': 'Chinese (Simplified)', 'zh-tw': 'Chinese (Traditional)', 'ar': 'Arabic',
-    'hi': 'Hindi', 'tr': 'Turkish', 'pl': 'Polish', 'sv': 'Swedish',
-    'da': 'Danish', 'no': 'Norwegian', 'fi': 'Finnish', 'th': 'Thai',
-    'vi': 'Vietnamese', 'id': 'Indonesian', 'uk': 'Ukrainian'
+    'hi': 'Hindi', 'tr': 'Turkish', 'fi': 'Finnish', 'th': 'Thai',
+    'vi': 'Vietnamese', 'id': 'Indonesian'
 };
+// Removed from the add menu (and the map above): Portuguese (BR), Polish,
+// Swedish, Danish, Norwegian, Ukrainian. en-gb stays for legacy projects
+// that already contain it; new adds use the merged "English" entry.
 
 // UI display name for a content language; zh-CN.js translates the English
 // names above. AI prompts keep using languageNames so the model gets English.
@@ -5899,7 +5909,7 @@ function openTranslateModal(target) {
     languages.forEach((lang, index) => {
         const option = document.createElement('option');
         option.value = lang;
-        option.textContent = `${languageFlags[lang]} ${getLanguageDisplayName(lang)}`;
+        option.textContent = getLanguageDisplayName(lang);
         if (index === 0) option.selected = true;
         sourceSelect.appendChild(option);
     });
@@ -5917,7 +5927,6 @@ function openTranslateModal(target) {
         item.dataset.lang = lang;
         item.innerHTML = `
             <div class="translate-target-header">
-                <span class="flag">${languageFlags[lang]}</span>
                 <span>${getLanguageDisplayName(lang)}</span>
             </div>
             <textarea placeholder="${t('Enter {lang} translation...', { lang: getLanguageDisplayName(lang) })}">${texts[lang] || ''}</textarea>
@@ -6222,10 +6231,9 @@ function showTranslateConfirmDialog(providerName) {
 
         // Build language options
         const languageOptions = state.projectLanguages.map(lang => {
-            const flag = languageFlags[lang] || '🏳️';
             const name = getLanguageDisplayName(lang);
             const selected = lang === defaultLang ? 'selected' : '';
-            return `<option value="${lang}" ${selected}>${flag} ${name}</option>`;
+            return `<option value="${lang}" ${selected}>${name}</option>`;
         }).join('');
 
         // Count texts for each language
@@ -7270,14 +7278,12 @@ function updateScreenshotList() {
         const thumbSrc = thumbImg?.src || '';
         const isBlank = !thumbSrc;
 
-        // Build language flags indicator
-        const availableLangs = getAvailableLanguagesForScreenshot(screenshot);
+        // Build translation completeness indicator (flags removed; the
+        // checkmark marks screenshots localized for every project language)
         const isComplete = isScreenshotComplete(screenshot);
         let langFlagsHtml = '';
-        if (state.projectLanguages.length > 1) {
-            const flags = availableLangs.map(lang => languageFlags[lang] || '🏳️').join('');
-            const checkmark = isComplete ? '<span class="screenshot-complete">✓</span>' : '';
-            langFlagsHtml = `<span class="screenshot-lang-flags">${flags}${checkmark}</span>`;
+        if (state.projectLanguages.length > 1 && isComplete) {
+            langFlagsHtml = '<span class="screenshot-lang-flags"><span class="screenshot-complete">✓</span></span>';
         }
 
         const thumbHtml = isBlank
