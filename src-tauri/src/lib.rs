@@ -85,6 +85,7 @@ fn window_title(locale: &str, window: &str) -> String {
         "settings" => l10n(locale, "Settings", "设置").to_string(),
         "about" => l10n(locale, "About ShotsUno", "关于 ShotsUno").to_string(),
         "new-project" => l10n(locale, "New Project", "新建项目").to_string(),
+        "languages" => l10n(locale, "Project Languages", "项目语言").to_string(),
         _ => String::new(),
     }
 }
@@ -148,7 +149,7 @@ fn set_app_locale(
 
     persist_locale(&app, &norm);
 
-    for name in ["settings", "about", "new-project"] {
+    for name in ["settings", "about", "new-project", "languages"] {
         if let Some(w) = app.get_webview_window(name) {
             let _ = w.set_title(&window_title(&norm, name));
         }
@@ -441,6 +442,23 @@ fn open_new_project_window(app: tauri::AppHandle) {
     show_new_project_window(&app);
 }
 
+fn show_languages_window(app: &tauri::AppHandle) {
+    let locale = current_locale(app);
+    show_modal_window(
+        app,
+        "languages",
+        "languages.html",
+        window_title(&locale, "languages"),
+        520.0,
+        520.0,
+    );
+}
+
+#[tauri::command]
+fn open_languages_window(app: tauri::AppHandle) {
+    show_languages_window(&app);
+}
+
 /// Returns the App Store storefront country code (ISO 3166-1 alpha-3),
 /// e.g. "CHN", "USA", "DEU". None when unavailable (fail-closed for AI).
 #[tauri::command]
@@ -615,8 +633,22 @@ fn build_app_menu(
     // View menu
     let fullscreen_item =
         tauri::menu::PredefinedMenuItem::fullscreen(handle, l10n_opt(locale, "进入全屏幕"))?;
+    let zoom_in_item = MenuItemBuilder::with_id("zoom-in", l10n(locale, "Zoom In", "放大"))
+        .accelerator("CmdOrCtrl+=")
+        .build(handle)?;
+    let zoom_out_item = MenuItemBuilder::with_id("zoom-out", l10n(locale, "Zoom Out", "缩小"))
+        .accelerator("CmdOrCtrl+-")
+        .build(handle)?;
+    let zoom_reset_item =
+        MenuItemBuilder::with_id("zoom-reset", l10n(locale, "Actual Size", "实际大小"))
+            .accelerator("CmdOrCtrl+0")
+            .build(handle)?;
     let view_menu = SubmenuBuilder::new(handle, l10n(locale, "View", "显示"))
         .item(&fullscreen_item)
+        .separator()
+        .item(&zoom_in_item)
+        .item(&zoom_out_item)
+        .item(&zoom_reset_item)
         .build()?;
 
     // Window menu
@@ -685,6 +717,7 @@ pub fn run() {
             save_project_file,
             read_project_file,
             open_new_project_window,
+            open_languages_window,
             get_default_watch_dir,
             set_watch_dir,
             read_binary_file,

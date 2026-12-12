@@ -6,7 +6,8 @@
     "main",
     "settings",
     "about",
-    "new-project"
+    "new-project",
+    "languages"
   ],
   "permissions": [
     "core:default",

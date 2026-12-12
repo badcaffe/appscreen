@@ -6,11 +6,11 @@ const state = {
     },
     // Per-device-group screenshot sets. state.screenshots always refs the
     // active group's array, so the rest of the codebase stays untouched.
-    deviceGroups: { 'iphone-6.9': { screenshots: [] } },
+    deviceGroups: { 'iphone-di-large': { screenshots: [] } },
     screenshots: [],
     selectedIndex: 0,
     transferTarget: null, // Index of screenshot waiting to receive style transfer
-    outputDevice: 'iphone-6.9',
+    outputDevice: 'iphone-di-large',
     currentLanguage: 'en', // Global current language for all text
     projectLanguages: ['en'], // Languages available in this project
     customWidth: 1290,
@@ -532,7 +532,21 @@ function moveElementLayer(id, direction) {
 // Inspector sliders: 0.1 step and click-to-edit value labels.
 // The value spans are already kept in sync by the per-slider handlers, so
 // editing writes back into the range and re-dispatches an input event.
+let inspectorBlurWired = false;
+
 function enhanceInspectorRanges() {
+    // Clicking anywhere outside a focused editable value box blurs it —
+    // some custom controls swallow the focus change otherwise
+    if (!inspectorBlurWired) {
+        inspectorBlurWired = true;
+        document.addEventListener('pointerdown', (e) => {
+            const active = document.activeElement;
+            if (active && active.classList && active.classList.contains('range-value-editable') &&
+                !active.contains(e.target)) {
+                active.blur();
+            }
+        }, true);
+    }
     document.querySelectorAll('.sidebar-right input[type="range"]').forEach(range => {
         range.setAttribute('step', '0.1');
         const valueEl = document.getElementById(range.id + '-value');
@@ -1294,11 +1308,14 @@ function updateElementFontPickerPreview(el) {
 
 // Device dimensions
 const deviceDimensions = {
-    'iphone-6.9': { width: 1320, height: 2868 },
-    'iphone-6.7': { width: 1290, height: 2796 },
-    'iphone-6.5': { width: 1284, height: 2778 },
-    'iphone-5.5': { width: 1242, height: 2208 },
-    'ipad-12.9': { width: 2048, height: 2732 },
+    // Four App Store Connect iPhone screenshot classes (portrait)
+    'iphone-di-large': { width: 1320, height: 2868 },   // Dynamic Island (large)
+    'iphone-di-medium': { width: 1206, height: 2622 },  // Dynamic Island (medium)
+    'iphone-fid-large': { width: 1284, height: 2778 },  // Face ID (large)
+    'iphone-fid-medium': { width: 1170, height: 2532 },  // Face ID (medium)
+    'iphone-duo': { width: 2007, height: 2853 },         // Duo inner display
+    'ipad-13': { width: 2064, height: 2752 },            // iPad 13"
+    'ipad-12.9': { width: 2048, height: 2732 },           // iPad Pro 12.9"
     'ipad-11': { width: 1668, height: 2388 },
     'android-phone': { width: 1080, height: 1920 },
     'android-phone-hd': { width: 1440, height: 2560 },
@@ -1309,6 +1326,17 @@ const deviceDimensions = {
     'web-hero': { width: 1920, height: 1080 },
     'web-feature': { width: 1024, height: 500 }
 };
+
+// Portrait/landscape sizes that look tablet-ish by aspect ratio but are
+// iPhones (the folding Duo has a tall inner display).
+function detectDeviceTypeFromDimensions(w, h) {
+    const key = w + 'x' + h;
+    if (key === '1398x2034' || key === '2034x1398' ||
+        key === '2007x2853' || key === '2853x2007') {
+        return 'iPhone';
+    }
+    return w / h > 0.6 ? 'iPad' : 'iPhone';
+}
 
 // DOM elements
 const canvas = document.getElementById('preview-canvas');
@@ -1702,6 +1730,137 @@ function updatePanelHeader(tab) {
 // canvas replaces the current screenshot.
 const _libraryThumbCache = new Map(); // path -> object URL
 
+// ===== Screenshot library size groups =============================
+// Exact-pixel whitelists (portrait + landscape transposed). Each size maps
+// to the device model it belongs to; groups are by display design. Any
+// other resolution lands in "other".
+// One group per model family; the display name carries the Face ID /
+// Dynamic Island / iPad generation marker so the group header says which
+// device it is.
+const LIBRARY_SIZE_GROUPS = [
+    { id: 'iphone-14', name: 'iPhone 14 (Face ID)', sizes: ['1170x2532', '2532x1170'] },
+    { id: 'iphone-14-plus', name: 'iPhone 14 Plus (Face ID)', sizes: ['1284x2778', '2778x1284'] },
+    { id: 'iphone-14-15-pro-15-16', name: 'iPhone 15/16 & 14/15 Pro (Dynamic Island)',
+        sizes: ['1179x2556', '2556x1179'] },
+    { id: 'iphone-14-15-pro-max-15-16-plus', name: 'iPhone 14/15 Pro Max & 15/16 plus (Dynamic Island)',
+        sizes: ['1290x2796', '2796x1290'] },
+    { id: 'iphone-16-17-18-pro', name: 'iPhone 16/17/18 Pro (Dynamic Island)',
+        sizes: ['1206x2622', '2622x1206'] },
+    { id: 'iphone-16-17-18-pro-max', name: 'iPhone 16/17/18 Pro Max (Dynamic Island)',
+        sizes: ['1320x2868', '2868x1320'] },
+    // 1920x886 / 886x1920 are App Preview sizes, not screenshot sizes, so
+    // they intentionally stay out of the screenshot groups.
+    { id: 'iphone-duo', name: 'iPhone Duo',
+        sizes: ['1398x2034', '2034x1398', '2007x2853', '2853x2007'] },
+    { id: 'ipad-mini-a17-pro', name: 'iPad mini A17 Pro',
+        sizes: ['1488x2266', '2266x1488'] },
+    { id: 'ipad-mini-a20-pro', name: 'iPad mini A20 Pro',
+        sizes: ['1512x2316', '2316x1512'] },
+    { id: 'ipad-a16-air-11', name: 'iPad A16 & iPad Air 11"',
+        sizes: ['1640x2360', '2360x1640'] },
+    { id: 'ipad-pro-11-m2', name: 'iPad Pro 11" M2',
+        sizes: ['1668x2388', '2388x1668'] },
+    { id: 'ipad-pro-11-m4-m5', name: 'iPad Pro 11" M4/M5',
+        sizes: ['1668x2420', '2420x1668'] },
+    { id: 'ipad-pro-12-9-m2-air-13', name: 'iPad Pro 12.9" M2 & iPad Air 13"',
+        sizes: ['2048x2732', '2732x2048'] },
+    { id: 'ipad-pro-13-m4-m5', name: 'iPad Pro 13" M4/M5',
+        sizes: ['2064x2752', '2752x2064'] }
+];
+
+function classifyScreenshotSize(w, h) {
+    const key = w + 'x' + h;
+    for (const g of LIBRARY_SIZE_GROUPS) {
+        if (g.sizes.includes(key)) {
+            return { group: g.id, model: g.name };
+        }
+    }
+    return { group: 'other', model: null };
+}
+
+// Pixel dimensions cache keyed by path + mtime, so re-renders (watcher
+// auto-refresh) don't re-decode images
+const _librarySizeCache = new Map();
+
+async function readImageSize(f) {
+    const key = f.path + '|' + f.modified;
+    const cached = _librarySizeCache.get(key);
+    if (cached) return cached;
+    try {
+        // Reuse (and warm) the thumbnail object URL, then decode dimensions
+        let url = _libraryThumbCache.get(f.path);
+        if (!url) {
+            const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path: f.path });
+            const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+            url = URL.createObjectURL(new Blob([view]));
+            _libraryThumbCache.set(f.path, url);
+        }
+        const dims = await new Promise((resolve) => {
+            const image = new Image();
+            image.onload = () => resolve({ w: image.naturalWidth, h: image.naturalHeight });
+            image.onerror = () => resolve(null);
+            image.src = url;
+        });
+        const result = dims
+            ? { w: dims.w, h: dims.h, ...classifyScreenshotSize(dims.w, dims.h) }
+            : { w: 0, h: 0, group: 'other', model: null };
+        _librarySizeCache.set(key, result);
+        return result;
+    } catch (e) {
+        const result = { w: 0, h: 0, group: 'other', model: null };
+        _librarySizeCache.set(key, result);
+        return result;
+    }
+}
+
+// Collapsed state of library groups (ids), persisted across re-renders
+// and sessions
+const libraryCollapsedGroups = (() => {
+    try {
+        const raw = JSON.parse(localStorage.getItem('libraryCollapsedGroups') || '[]');
+        return new Set(Array.isArray(raw) ? raw : []);
+    } catch (e) { return new Set(); }
+})();
+
+function saveLibraryCollapsedGroups() {
+    try {
+        localStorage.setItem('libraryCollapsedGroups', JSON.stringify([...libraryCollapsedGroups]));
+    } catch (e) { /* ignore */ }
+}
+
+function renderLibraryGroupHeader(name, count, isOther, groupId) {
+    const header = document.createElement('div');
+    const collapsed = groupId ? libraryCollapsedGroups.has(groupId) : false;
+    header.className = 'library-group-header' + (isOther ? ' other' : '') + (collapsed ? ' collapsed' : '');
+    header.innerHTML = `
+        <svg class="library-group-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <polyline points="9 6 15 12 9 18"/>
+        </svg>
+    `;
+    const label = document.createElement('span');
+    label.className = 'library-group-name';
+    label.textContent = name;
+    const meta = document.createElement('span');
+    meta.className = 'library-group-count';
+    meta.textContent = isOther ? t('Unmatched') : t('{n} files', { n: count });
+    header.appendChild(label);
+    header.appendChild(meta);
+
+    if (groupId) {
+        header.addEventListener('click', () => {
+            if (libraryCollapsedGroups.has(groupId)) libraryCollapsedGroups.delete(groupId);
+            else libraryCollapsedGroups.add(groupId);
+            saveLibraryCollapsedGroups();
+            // Toggle in place — no full re-render, keeps scroll position
+            const groupEl = header.closest('.library-group');
+            const nowCollapsed = libraryCollapsedGroups.has(groupId);
+            header.classList.toggle('collapsed', nowCollapsed);
+            if (groupEl) groupEl.classList.toggle('collapsed', nowCollapsed);
+        });
+    }
+    return header;
+}
+
 async function renderLibraryList() {
     const list = document.getElementById('library-list');
     const folderEl = document.getElementById('library-folder');
@@ -1729,22 +1888,38 @@ async function renderLibraryList() {
         return;
     }
 
-    for (const f of files.slice(0, 200)) {
+    const scoped = files.slice(0, 200);
+
+    // Classify every file by its original pixel dimensions (exact size
+    // whitelist; no rescaling, no aspect guessing)
+    const withGroups = await Promise.all(scoped.map(async f => {
+        const dims = await readImageSize(f);
+        return { ...f, w: dims.w, h: dims.h, group: dims.group, model: dims.model };
+    }));
+
+    const buildItem = (f) => {
         const item = document.createElement('div');
         item.className = 'library-item';
         item.setAttribute('data-no-i18n', ''); // filenames are user data
         item.draggable = true;
         item.dataset.path = f.path;
-        item.title = f.name;
+        item.title = f.model ? `${f.name} · ${f.model}` : f.name;
 
+        const thumbFrame = document.createElement('span');
+        thumbFrame.className = 'library-thumb-frame';
         const thumb = document.createElement('img');
         thumb.className = 'library-thumb';
         thumb.draggable = false;
+        if (isDuoFoldedThumbSize(f.w, f.h)) thumb.classList.add('duo-folded-thumb');
+        if (f.w > f.h) thumb.classList.add('thumb-landscape');
+        else if (f.h > f.w) thumb.classList.add('thumb-portrait');
+        else if (f.w) thumb.classList.add('thumb-square');
         const name = document.createElement('span');
         name.className = 'library-name';
         name.textContent = f.name;
 
-        item.appendChild(thumb);
+        thumbFrame.appendChild(thumb);
+        item.appendChild(thumbFrame);
         item.appendChild(name);
 
         // Lazy thumbnail via the Rust reader (fs scope does not apply)
@@ -1774,7 +1949,25 @@ async function renderLibraryList() {
             document.getElementById('canvas-wrapper')?.classList.remove('library-drop-active');
         });
 
-        list.appendChild(item);
+        return item;
+    };
+
+    // Render groups in display order, "other" last
+    const groups = [
+        ...LIBRARY_SIZE_GROUPS.map(g => ({ id: g.id, name: t(g.name), isOther: false,
+            files: withGroups.filter(f => f.group === g.id) })),
+        { id: 'other', name: t('Other'), isOther: true,
+            files: withGroups.filter(f => f.group === 'other') }
+    ];
+    for (const g of groups) {
+        if (!g.files.length) continue;
+        // Each group is one wrapper so collapsing hides only its own rows
+        const groupEl = document.createElement('div');
+        groupEl.className = 'library-group' + (libraryCollapsedGroups.has(g.id) ? ' collapsed' : '');
+        groupEl.dataset.group = g.id;
+        groupEl.appendChild(renderLibraryGroupHeader(g.name, g.files.length, g.isOther, g.id));
+        for (const f of g.files) groupEl.appendChild(buildItem(f));
+        list.appendChild(groupEl);
     }
 }
 
@@ -1830,22 +2023,75 @@ async function startProjectWatching() {
     }
 }
 
-// ===== Project subsections =======================================
-// Device screenshot groups and Meta Data live under the expanded
-// project as independent collapsible subsections.
-const subsectionExpanded = {}; // key -> bool (device id, 'meta')
-const projectCollapsed = {}; // projectId -> true when explicitly collapsed
+// ===== Project tree ===============================================
+// Top-level sections (Previews / Screenshots / Meta Data) are static;
+// only the device groups under Screenshots collapse.
+const subsectionExpanded = {}; // key -> bool (device id or 'others')
 
 // Cached so it survives being detached while collapsed
 let _screenshotSectionEl = null;
 
-function subsectionKey(device) { return device; }
+// Fixed taxonomy under Screenshots. The four iPhone sizes are always
+// present; every other output size lives under "Others".
+const PRIMARY_DEVICE_IDS = [
+    'iphone-di-large',
+    'iphone-di-medium',
+    'iphone-fid-large',
+    'iphone-fid-medium',
+    'iphone-duo',
+    'ipad-13',
+    'ipad-12.9',
+    'ipad-11'
+];
+
+const PRIMARY_DEVICE_LABELS = {
+    'iphone-di-large': 'iPhone with Dynamic Island (large display)',
+    'iphone-di-medium': 'iPhone with Dynamic Island (medium display)',
+    'iphone-fid-large': 'iPhone with Face ID (large display)',
+    'iphone-fid-medium': 'iPhone with Face ID (medium display)',
+    'iphone-duo': 'iPhone Duo',
+    'ipad-13': 'iPad (13" display)',
+    'ipad-12.9': 'iPad Pro (2nd Gen) (12.9" display)',
+    'ipad-11': 'iPad (11" display)'
+};
+
+function groupShots(device) {
+    return state.deviceGroups[device]?.screenshots || [];
+}
+
+// The Duo's folded/outer display has a flat hinge edge on the left and
+// heavily rounded corners on the free (right) edge. Only the portrait
+// folded screenshot gets this thumbnail silhouette.
+function isDuoFoldedThumbSize(w, h) {
+    return Number(w) === 1398 && Number(h) === 2034;
+}
+
+function markDuoFoldedThumb(img) {
+    if (!img || img.tagName !== 'IMG') return;
+    const apply = () => {
+        if (isDuoFoldedThumbSize(img.naturalWidth, img.naturalHeight)) {
+            img.classList.add('duo-folded-thumb');
+        }
+        if (img.naturalWidth && img.naturalHeight) {
+            img.classList.toggle('thumb-portrait', img.naturalHeight > img.naturalWidth);
+            img.classList.toggle('thumb-landscape', img.naturalWidth > img.naturalHeight);
+            img.classList.toggle('thumb-square', img.naturalWidth === img.naturalHeight);
+        }
+    };
+    if (img.complete && img.naturalWidth) apply();
+    else img.addEventListener('load', apply, { once: true });
+}
 
 function subsectionIsExpanded(key) {
     const stored = subsectionExpanded[key];
     if (stored !== undefined) return stored;
-    if (key === 'meta') return false;
-    return key === state.outputDevice;
+    // Empty inactive groups start collapsed; the active group and groups
+    // with screenshots start expanded. "Others" starts expanded only when
+    // it actually has a group to show.
+    if (key === 'others') {
+        return Object.keys(state.deviceGroups).some(device => !PRIMARY_DEVICE_IDS.includes(device));
+    }
+    return key === state.outputDevice || groupShots(key).length > 0;
 }
 
 function toggleSubsection(key) {
@@ -1865,123 +2111,308 @@ async function activateGroupAndSelect(device, index) {
     updateProjectSelector();
 }
 
+function deviceOptionLabel(option) {
+    if (!option) return '';
+    return (option.dataset.fullName ||
+        option.querySelector('.device-option-name')?.textContent ||
+        option.dataset.device || '').trim();
+}
+
 function deviceNameMap() {
     const map = {};
     document.querySelectorAll('.output-size-menu .device-option').forEach(o => {
-        map[o.dataset.device] = (o.querySelector('.device-option-name')?.textContent || o.dataset.device).trim();
+        map[o.dataset.device] = deviceOptionLabel(o) || o.dataset.device;
     });
     return map;
 }
 
-function renderSubsections(wrap, sectionEl) {
-    const names = deviceNameMap();
-    const devices = Object.keys(state.deviceGroups);
+function setOtherDevicesSubmenuOpen(open) {
+    const submenu = document.getElementById('other-devices-submenu');
+    const toggle = document.getElementById('other-devices-toggle');
+    if (!submenu || !toggle) return;
+    submenu.classList.toggle('open', open);
+    toggle.classList.toggle('open', open);
+    toggle.setAttribute('aria-expanded', String(open));
+}
 
-    devices.forEach(device => {
-        const expanded = subsectionIsExpanded(device);
-        const shots = state.deviceGroups[device].screenshots || [];
+function updateOtherDevicesGroupState() {
+    const submenu = document.getElementById('other-devices-submenu');
+    const toggle = document.getElementById('other-devices-toggle');
+    if (!submenu || !toggle) return;
+    const hasSelection = !!submenu.querySelector(`.device-option[data-device="${state.outputDevice}"]`);
+    toggle.classList.toggle('has-selection', hasSelection);
+}
 
-        const header = document.createElement('div');
-        header.className = 'subsection-row' + (device === state.outputDevice ? ' active-group' : '');
-        header.innerHTML = `
-            <svg class="subsection-chevron${expanded ? ' open' : ''}" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <polyline points="9 6 15 12 9 18"/>
+// Full-fidelity row for a screenshot in a NON-active device group: same
+// thumbnail / drag handle / menu chrome as the active list. Any interaction
+// (row or menu button) activates that group and selects the screenshot, so
+// the regular handlers take over; drag-reorder stays with the active group.
+function buildInactiveGroupItem(device, shot, index) {
+    const item = document.createElement('div');
+    item.className = 'screenshot-item';
+
+    const thumbImg = getScreenshotImage(shot);
+    const thumbSrc = thumbImg?.src || '';
+    const isBlank = !thumbSrc;
+
+    let langFlagsHtml = '';
+    if (state.projectLanguages.length > 1 && isScreenshotComplete(shot)) {
+        langFlagsHtml = '<span class="screenshot-lang-flags"><span class="screenshot-complete">✓</span></span>';
+    }
+
+    const thumbHtml = isBlank
+        ? `<div class="screenshot-thumb blank-thumb">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <rect x="3" y="3" width="18" height="18" rx="2"/>
+                </svg>
+              </div>`
+        : `<span class="screenshot-thumb-frame"><img class="screenshot-thumb" src="${thumbSrc}" alt="${shot.name}"></span>`;
+
+    item.innerHTML = `
+        <div class="drag-handle">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="9" cy="6" r="2"/><circle cx="15" cy="6" r="2"/>
+                <circle cx="9" cy="12" r="2"/><circle cx="15" cy="12" r="2"/>
+                <circle cx="9" cy="18" r="2"/><circle cx="15" cy="18" r="2"/>
             </svg>
-            <span class="subsection-name">${t('Screenshots')} · ${names[device] || device}</span>
-            <span class="subsection-count">${shots.length}</span>`;
-        header.addEventListener('click', () => toggleSubsection(device));
-        wrap.appendChild(header);
+        </div>
+        ${thumbHtml}
+        <div class="screenshot-info">
+            <div class="screenshot-name" data-no-i18n>${shot.name || t('Blank Screen')}</div>
+            <div class="screenshot-device">${shot.deviceType}${langFlagsHtml}</div>
+        </div>
+        <div class="screenshot-menu-wrapper">
+            <button class="screenshot-menu-btn" title="${t('More options')}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                    <circle cx="12" cy="5" r="2"/>
+                    <circle cx="12" cy="12" r="2"/>
+                    <circle cx="12" cy="19" r="2"/>
+                </svg>
+            </button>
+        </div>
+    `;
 
-        if (!expanded) return;
+    markDuoFoldedThumb(item.querySelector('.screenshot-thumb'));
 
-        if (device === state.outputDevice) {
-            // The full interactive list (with menus/drag) for the active group
-            if (sectionEl) {
-                wrap.appendChild(sectionEl);
-                sectionEl.style.display = 'block';
-            }
-        } else {
-            // Compact rows for other groups; clicking activates the group
-            const list = document.createElement('div');
-            list.className = 'subsection-list';
-            shots.forEach((shot, index) => {
-                const item = document.createElement('div');
-                item.className = 'subsection-item';
-                item.setAttribute('data-no-i18n', ''); // screenshot names are user data
-                item.textContent = shot.name || t('Blank Screen');
-                item.addEventListener('click', () => activateGroupAndSelect(device, index));
-                list.appendChild(item);
-            });
-            if (shots.length === 0) {
-                const empty = document.createElement('div');
-                empty.className = 'subsection-empty';
-                empty.textContent = t('No screenshots in this group yet');
-                list.appendChild(empty);
-            }
-            wrap.appendChild(list);
-        }
+    item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        activateGroupAndSelect(device, index);
     });
 
-    // ---- Meta Data subsection ----
-    const metaExpanded = subsectionIsExpanded('meta');
-    const metaHeader = document.createElement('div');
-    metaHeader.className = 'subsection-row';
-    metaHeader.innerHTML = `
-        <svg class="subsection-chevron${metaExpanded ? ' open' : ''}" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+    const menuBtn = item.querySelector('.screenshot-menu-btn');
+    menuBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        // Activate the group, then open the freshly rendered row's menu
+        activateGroupAndSelect(device, index).then(() => {
+            const btn = document.querySelector(
+                `#screenshot-list .screenshot-item[data-index="${index}"] .screenshot-menu-btn`);
+            if (btn) btn.click();
+        });
+    });
+
+    return item;
+}
+
+function createTreeSection(wrap, title) {
+    const section = document.createElement('section');
+    section.className = 'tree-section';
+
+    const header = document.createElement('h2');
+    header.className = 'tree-section-title';
+    header.textContent = title;
+    section.appendChild(header);
+
+    const body = document.createElement('div');
+    body.className = 'tree-section-body';
+    section.appendChild(body);
+
+    wrap.appendChild(section);
+    return body;
+}
+
+function createGroupHeader(device, name, count, expanded) {
+    const header = document.createElement('div');
+    header.className = 'subsection-row' + (device === state.outputDevice ? ' active-group' : '');
+    header.title = name;
+    header.innerHTML = `
+        <svg class="subsection-chevron${expanded ? ' open' : ''}" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <polyline points="9 6 15 12 9 18"/>
         </svg>
-        <span class="subsection-name">${t('Meta Data')}</span>`;
-    metaHeader.addEventListener('click', () => toggleSubsection('meta'));
-    wrap.appendChild(metaHeader);
-
-    if (metaExpanded) {
-        const body = document.createElement('div');
-        body.className = 'subsection-meta';
-        body.innerHTML = `
-            <div class="meta-field">
-                <label>${t('Name')}</label>
-                <input type="text" data-meta="name" value="${escapeHtmlAttr(state.appMetadata.name)}" placeholder="${t('App name')}">
-            </div>
-            <div class="meta-field">
-                <label>${t('Subtitle')}</label>
-                <input type="text" data-meta="subtitle" value="${escapeHtmlAttr(state.appMetadata.subtitle)}" placeholder="${t('30 characters max')}">
-            </div>
-            <div class="meta-field">
-                <label>${t('Description')}</label>
-                <textarea data-meta="description" rows="4" placeholder="${t('App description')}">${escapeHtmlText(state.appMetadata.description)}</textarea>
-            </div>
-            <div class="meta-field">
-                <label>${t("What's new")}</label>
-                <textarea data-meta="whatsNew" rows="3" placeholder="${t('Release notes')}">${escapeHtmlText(state.appMetadata.whatsNew)}</textarea>
-            </div>
-            <div class="meta-field">
-                <label>${t('Keywords')}</label>
-                <input type="text" data-meta="keywords" value="${escapeHtmlAttr(state.appMetadata.keywords)}" placeholder="${t('keyword1,keyword2')}">
-            </div>
-            <div class="meta-field">
-                <label>${t('App Version')}</label>
-                <input type="text" data-meta="appVersion" value="${escapeHtmlAttr(state.appMetadata.appVersion)}" placeholder="1.0.0">
-            </div>`;
-        body.querySelectorAll('[data-meta]').forEach(input => {
-            input.addEventListener('input', () => {
-                state.appMetadata[input.dataset.meta] = input.value;
-                saveState();
-            });
-        });
-        wrap.appendChild(body);
+        <span class="subsection-name"></span>
+        <span class="subsection-count">${count}</span>`;
+    const nameEl = header.querySelector('.subsection-name');
+    const variant = name.match(/^(.*?)\s*(\([^)]*\))$/);
+    if (variant) {
+        nameEl.append(document.createTextNode(variant[1] + ' '));
+        const variantEl = document.createElement('span');
+        variantEl.className = 'subsection-variant';
+        variantEl.textContent = variant[2];
+        nameEl.appendChild(variantEl);
+    } else {
+        nameEl.textContent = name;
     }
+    return header;
+}
+
+function renderDeviceGroup(parent, device, names, sectionEl) {
+    const shots = groupShots(device);
+    const expanded = subsectionIsExpanded(device);
+    const name = names[device] || PRIMARY_DEVICE_LABELS[device] || device;
+
+    const header = createGroupHeader(device, name, shots.length, expanded);
+    header.addEventListener('click', () => {
+        // Clicking a device category selects it even when it has no
+        // screenshots yet. Only an already-active category toggles.
+        if (device !== state.outputDevice) {
+            subsectionExpanded[device] = true;
+            switchDeviceGroup(device);
+            return;
+        }
+        toggleSubsection(device);
+    });
+    parent.appendChild(header);
+
+    if (!expanded) return;
+
+    if (device === state.outputDevice && sectionEl) {
+        // The full interactive list (with menus/drag) for the active group
+        parent.appendChild(sectionEl);
+        sectionEl.style.display = 'block';
+        return;
+    }
+
+    // Other groups show the same full-fidelity rows (thumbnail, drag
+    // handle, menu chrome); interacting with one activates that group first
+    const list = document.createElement('div');
+    list.className = 'subsection-list';
+    shots.forEach((shot, index) => {
+        list.appendChild(buildInactiveGroupItem(device, shot, index));
+    });
+    if (shots.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'subsection-empty';
+        empty.textContent = t('No screenshots in this group yet');
+        list.appendChild(empty);
+    }
+    parent.appendChild(list);
+}
+
+function renderMetaFields(parent) {
+    const body = document.createElement('div');
+    body.className = 'subsection-meta';
+    body.innerHTML = `
+        <div class="meta-field">
+            <label>${t('Name')}</label>
+            <input type="text" data-meta="name" value="${escapeHtmlAttr(state.appMetadata.name)}" placeholder="${t('App name')}">
+        </div>
+        <div class="meta-field">
+            <label>${t('Subtitle')}</label>
+            <input type="text" data-meta="subtitle" value="${escapeHtmlAttr(state.appMetadata.subtitle)}" placeholder="${t('30 characters max')}">
+        </div>
+        <div class="meta-field">
+            <label>${t('Description')}</label>
+            <textarea data-meta="description" rows="4" placeholder="${t('App description')}">${escapeHtmlText(state.appMetadata.description)}</textarea>
+        </div>
+        <div class="meta-field">
+            <label>${t("What's new")}</label>
+            <textarea data-meta="whatsNew" rows="3" placeholder="${t('Release notes')}">${escapeHtmlText(state.appMetadata.whatsNew)}</textarea>
+        </div>
+        <div class="meta-field">
+            <label>${t('Keywords')}</label>
+            <input type="text" data-meta="keywords" value="${escapeHtmlAttr(state.appMetadata.keywords)}" placeholder="${t('keyword1,keyword2')}">
+        </div>
+        <div class="meta-field">
+            <label>${t('App Version')}</label>
+            <input type="text" data-meta="appVersion" value="${escapeHtmlAttr(state.appMetadata.appVersion)}" placeholder="1.0.0">
+        </div>`;
+    body.querySelectorAll('[data-meta]').forEach(input => {
+        input.addEventListener('input', () => {
+            state.appMetadata[input.dataset.meta] = input.value;
+            saveState();
+        });
+    });
+    parent.appendChild(body);
+}
+
+function renderSubsections(wrap, sectionEl) {
+    const names = deviceNameMap();
+
+    // --- Previews (reserved for a later version) ---
+    const previewsBody = createTreeSection(wrap, t('Previews'));
+    const previewsEmpty = document.createElement('div');
+    previewsEmpty.className = 'tree-empty';
+    previewsEmpty.textContent = t('Coming soon');
+    previewsBody.appendChild(previewsEmpty);
+
+    // --- Screenshots ---
+    const screenshotsBody = createTreeSection(wrap, t('Screenshots'));
+    const groupList = document.createElement('div');
+    groupList.className = 'tree-group-list';
+    screenshotsBody.appendChild(groupList);
+
+    PRIMARY_DEVICE_IDS.forEach(device => {
+        renderDeviceGroup(groupList, device, names, sectionEl);
+    });
+
+    // --- Others: every non-iPhone output size ---
+    const otherDevices = Object.keys(state.deviceGroups)
+        .filter(device => !PRIMARY_DEVICE_IDS.includes(device));
+    const menuOrder = Object.keys(names);
+    otherDevices.sort((a, b) => {
+        const aIndex = menuOrder.indexOf(a);
+        const bIndex = menuOrder.indexOf(b);
+        return (aIndex === -1 ? Number.MAX_SAFE_INTEGER : aIndex) -
+            (bIndex === -1 ? Number.MAX_SAFE_INTEGER : bIndex);
+    });
+
+    const otherCount = otherDevices.reduce((total, device) => total + groupShots(device).length, 0);
+    const othersExpanded = subsectionIsExpanded('others');
+    const othersHeader = createGroupHeader('others', t('Others'), otherCount, othersExpanded);
+    othersHeader.addEventListener('click', () => toggleSubsection('others'));
+    groupList.appendChild(othersHeader);
+
+    if (othersExpanded) {
+        const othersList = document.createElement('div');
+        othersList.className = 'tree-group-list others-device-list';
+        if (otherDevices.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'subsection-empty';
+            empty.textContent = t('No screenshots in this group yet');
+            othersList.appendChild(empty);
+        } else {
+            otherDevices.forEach(device => {
+                renderDeviceGroup(othersList, device, names, sectionEl);
+            });
+        }
+        groupList.appendChild(othersList);
+    }
+
+    // --- Meta Data (always visible; no accordion) ---
+    const metaBody = createTreeSection(wrap, t('Meta Data'));
+    renderMetaFields(metaBody);
+}
+
+// Project avatar fallback: first letter/number of the name, or a custom
+// project.icon when one is set by a future picker.
+function projectIconText(project) {
+    if (project && project.icon) return String(project.icon);
+    const name = String(project?.name || '').trim();
+    const match = name.match(/[\p{L}\p{N}]/u);
+    return (match ? match[0] : '?').toUpperCase();
 }
 
 function updateProjectSelector() {
-    const container = document.getElementById('project-accordion');
-    if (!container) return;
+    const container = document.getElementById('project-tree');
+    const selectorHost = document.getElementById('project-selector');
+    if (!container || !selectorHost) return;
 
-    // No project open: show a quiet empty state instead of a project row
+    // No project open: quiet empty state, selector hidden
     if (projects.length === 0) {
         _screenshotSectionEl = _screenshotSectionEl || document.getElementById('screenshot-section');
         if (_screenshotSectionEl?.parentElement) {
             _screenshotSectionEl.parentElement.removeChild(_screenshotSectionEl);
         }
+        selectorHost.innerHTML = '';
         container.innerHTML = '';
         const empty = document.createElement('div');
         empty.className = 'projects-empty';
@@ -1997,9 +2428,9 @@ function updateProjectSelector() {
         container.appendChild(empty);
         return;
     }
+
     // Detach the screenshot section (holds the file input + list) before
     // clearing, otherwise innerHTML='' destroys it and its listeners.
-    // The element is cached so a collapsed section can be re-attached.
     if (!_screenshotSectionEl) {
         _screenshotSectionEl = document.getElementById('screenshot-section');
     }
@@ -2008,106 +2439,86 @@ function updateProjectSelector() {
         section.parentElement.removeChild(section);
     }
     container.innerHTML = '';
+    selectorHost.innerHTML = '';
 
-    projects.forEach(project => {
-        const isExpanded = project.id === currentProjectId && !projectCollapsed[project.id];
-        const row = document.createElement('div');
-        row.className = 'project-row' + (isExpanded ? ' expanded' : '');
-        row.dataset.projectId = project.id;
+    const current = projects.find(p => p.id === currentProjectId) || projects[0];
 
-        const name = document.createElement('span');
-        name.className = 'project-row-name';
-        name.setAttribute('data-no-i18n', ''); // project names are user data
-        name.textContent = project.name;
-        row.appendChild(name);
+    // --- Project dropdown (top of the sidebar) -------------------------
+    const btn = document.createElement('button');
+    btn.className = 'project-selector-btn';
+    btn.title = t('Select Project');
+    btn.innerHTML = `
+        <span class="project-selector-avatar" data-no-i18n aria-hidden="true"></span>
+        <span class="project-selector-name" data-no-i18n></span>
+        <svg class="project-selector-chevron lucide lucide-chevron-down" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m6 9 6 6 6-6"/>
+        </svg>`;
+    btn.querySelector('.project-selector-name').textContent = current.name;
+    btn.querySelector('.project-selector-avatar').textContent = projectIconText(current);
 
-        // "..." actions menu
-        const wrap = document.createElement('div');
-        wrap.className = 'project-row-menu-wrap';
-        wrap.innerHTML = `
-            <button class="project-row-menu-btn" title="${t('Project actions')}">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                    <circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>
-                </svg>
-            </button>
-            <div class="project-row-menu">
-                <button class="project-row-menu-item" data-action="rename">${t('Rename…')}</button>
-                <button class="project-row-menu-item" data-action="close">${t('Close')}</button>
-            </div>`;
-        row.appendChild(wrap);
+    const menu = document.createElement('div');
+    menu.className = 'project-selector-menu';
 
-        // Explicit expand/collapse button (far right)
-        const chevronBtn = document.createElement('button');
-        chevronBtn.className = 'project-row-chevron-btn' + (isExpanded ? ' open' : '');
-        chevronBtn.title = isExpanded ? t('Collapse') : t('Expand');
-        chevronBtn.innerHTML = `
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <polyline points="9 6 15 12 9 18"/>
+    projects.forEach(p => {
+        const item = document.createElement('button');
+        item.className = 'project-selector-item' + (p.id === current.id ? ' active' : '');
+        item.dataset.projectId = p.id;
+        item.innerHTML = `<span class="name" data-no-i18n></span>
+            <svg class="check lucide lucide-check" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 6 9 17l-5-5"/>
             </svg>`;
-        chevronBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            if (isExpanded) {
-                projectCollapsed[project.id] = true;
-                updateProjectSelector();
-            } else if (project.id === currentProjectId) {
-                delete projectCollapsed[project.id];
-                updateProjectSelector();
-            } else {
-                delete projectCollapsed[project.id];
-                switchProject(project.id);
-            }
-        });
-        row.appendChild(chevronBtn);
-
-        const menuBtn = wrap.querySelector('.project-row-menu-btn');
-        const menu = wrap.querySelector('.project-row-menu');
-        menuBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            document.querySelectorAll('.project-row-menu.open').forEach(m => {
-                if (m !== menu) m.classList.remove('open');
-            });
-            menu.classList.toggle('open');
-        });
-        wrap.querySelector('[data-action="rename"]').addEventListener('click', (e) => {
+        item.querySelector('.name').textContent = p.name;
+        if (p.id !== current.id) item.querySelector('.check').style.visibility = 'hidden';
+        item.addEventListener('click', (e) => {
             e.stopPropagation();
             menu.classList.remove('open');
-            openRenameProjectModal(project.id);
+            if (p.id !== currentProjectId) switchProject(p.id);
         });
-        wrap.querySelector('[data-action="close"]').addEventListener('click', (e) => {
-            e.stopPropagation();
-            menu.classList.remove('open');
-            closeProject(project.id);
-        });
-
-        // Click on the row expands it (accordion: only one open at a time)
-        if (!isExpanded) {
-            row.addEventListener('click', () => {
-                switchProject(project.id);
-            });
-        } else {
-            name.addEventListener('click', () => {
-                if (projectCollapsed[project.id]) {
-                    delete projectCollapsed[project.id];
-                    updateProjectSelector();
-                }
-            });
-        }
-
-        container.appendChild(row);
-
-        // Expanded project: subsections follow its row
-        if (isExpanded) {
-            const subs = document.createElement('div');
-            subs.className = 'project-subsections';
-            renderSubsections(subs, section);
-            container.appendChild(subs);
-        }
+        menu.appendChild(item);
     });
+
+    const divider = document.createElement('div');
+    divider.className = 'project-selector-divider';
+    menu.appendChild(divider);
+
+    const renameBtn = document.createElement('button');
+    renameBtn.className = 'project-selector-action';
+    renameBtn.textContent = t('Rename…');
+    renameBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        menu.classList.remove('open');
+        openRenameProjectModal(current.id);
+    });
+    menu.appendChild(renameBtn);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'project-selector-action';
+    closeBtn.textContent = t('Close');
+    closeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        menu.classList.remove('open');
+        closeProject(current.id);
+    });
+    menu.appendChild(closeBtn);
+
+    btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        menu.classList.toggle('open');
+    });
+
+    const selector = document.createElement('div');
+    selector.className = 'project-selector';
+    selector.appendChild(btn);
+    selector.appendChild(menu);
+    selectorHost.appendChild(selector);
+
+    // --- Tree of the selected project ----------------------------------
+    renderSubsections(container, section);
 }
 
-// Close project row menus when clicking elsewhere
+// Close the project dropdown when clicking elsewhere
 document.addEventListener('click', () => {
-    document.querySelectorAll('.project-row-menu.open').forEach(m => m.classList.remove('open'));
+    document.querySelectorAll('.project-selector-menu.open').forEach(m => m.classList.remove('open'));
 });
 
 // Upgrade gradients that still match the old app default (i.e. never
@@ -2193,6 +2604,66 @@ async function init() {
 // Re-render the UI that is built from JS after a UI-language switch.
 // (Static HTML text is retranslated by I18n's DOM walker; these functions
 // cover the innerHTML templates above.)
+// ===== Left sidebar collapse ======================================
+const SIDEBAR_COLLAPSED_KEY = 'sidebarCollapsed';
+
+function updateSidebarToggleLabel() {
+    const btn = document.getElementById('sidebar-toggle-btn');
+    if (!btn) return;
+    const collapsed = document.querySelector('.app-container')?.classList.contains('sidebar-collapsed');
+    const label = collapsed ? t('Expand Sidebar') : t('Collapse Sidebar');
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('aria-expanded', String(!collapsed));
+}
+
+function setSidebarCollapsed(collapsed, persist = true) {
+    const app = document.querySelector('.app-container');
+    if (!app) return;
+    app.classList.toggle('sidebar-collapsed', collapsed);
+    updateSidebarToggleLabel();
+    if (persist) {
+        try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? '1' : '0'); } catch (e) { /* ignore */ }
+    }
+    // The canvas preview sizes itself from the available width
+    requestAnimationFrame(() => {
+        if (typeof updateCanvas === 'function') updateCanvas();
+    });
+}
+
+// Keep macOS Live Text / Data Detectors out of image thumbnails. The app
+// still handles right-clicks on screenshot rows with its own menu.
+function setupThumbnailContextMenu() {
+    window.addEventListener('contextmenu', (e) => {
+        const target = e.target instanceof Element ? e.target : null;
+        if (!target) return;
+        if (target.closest('.screenshot-thumb, .screenshot-thumb-frame, .library-thumb, .library-thumb-frame')) {
+            e.preventDefault();
+        }
+    }, true);
+}
+
+function setupSidebarToggle() {
+    const btn = document.getElementById('sidebar-toggle-btn');
+    if (btn) {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            // Drop hover/focus fill first: the button is about to move to the
+            // opposite side, and it must not paint selected at the new spot.
+            if (e.detail > 0) btn.blur();
+            btn.classList.add('suppress-hover');
+            requestAnimationFrame(() => {
+                const app = document.querySelector('.app-container');
+                setSidebarCollapsed(!app.classList.contains('sidebar-collapsed'));
+                requestAnimationFrame(() => btn.classList.remove('suppress-hover'));
+            });
+        });
+    }
+    let collapsed = false;
+    try { collapsed = localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'; } catch (e) { /* ignore */ }
+    setSidebarCollapsed(collapsed, false);
+}
+
 function onUiLanguageChanged() {
     updatePanelHeader(localStorage.getItem('activeTab') || 'background');
     updateProjectSelector();
@@ -2202,11 +2673,14 @@ function onUiLanguageChanged() {
     updatePopoutsList();
     updateLanguageMenu();
     renderLibraryList();
+    updateSidebarToggleLabel();
 }
 
 function initSync() {
     I18n.init({ onChange: onUiLanguageChanged });
     setupEventListeners();
+    setupSidebarToggle();
+    setupThumbnailContextMenu();
     setupElementEventListeners();
     setupPopoutEventListeners();
     setupSliderResetButtons();
@@ -2349,7 +2823,7 @@ function loadState() {
                 if (parsed) {
                     // Normalize pre-v3 records into device groups (v3)
                     if (!parsed.deviceGroups && Array.isArray(parsed.screenshots)) {
-                        const dev = parsed.outputDevice || 'iphone-6.9';
+                        const dev = parsed.outputDevice || 'iphone-di-large';
                         parsed.deviceGroups = { [dev]: { screenshots: parsed.screenshots } };
                         parsed.outputDevice = dev;
                     }
@@ -2555,7 +3029,7 @@ function loadState() {
                     }
 
                     state.selectedIndex = parsed.selectedIndex || 0;
-                    state.outputDevice = parsed.outputDevice || state.activeDevice || 'iphone-6.9';
+                    state.outputDevice = parsed.outputDevice || state.activeDevice || 'iphone-di-large';
                     state.activeDevice = state.outputDevice;
                     state.customWidth = parsed.customWidth || 1320;
                     state.customHeight = parsed.customHeight || 2868;
@@ -2642,10 +3116,10 @@ const DEFAULT_APP_METADATA = {
 
 function resetStateToDefaults() {
     state.appMetadata = JSON.parse(JSON.stringify(DEFAULT_APP_METADATA));
-    state.deviceGroups = { 'iphone-6.9': { screenshots: [] } };
-    state.screenshots = state.deviceGroups['iphone-6.9'].screenshots;
+    state.deviceGroups = { 'iphone-di-large': { screenshots: [] } };
+    state.screenshots = state.deviceGroups['iphone-di-large'].screenshots;
     state.selectedIndex = 0;
-    state.outputDevice = 'iphone-6.9';
+    state.outputDevice = 'iphone-di-large';
     state.customWidth = 1320;
     state.customHeight = 2868;
     state.currentLanguage = 'en';
@@ -2960,13 +3434,14 @@ function syncUIWithState() {
     // Update dropdown trigger text
     const selectedOption = document.querySelector(`.output-size-menu .device-option[data-device="${state.outputDevice}"]`);
     if (selectedOption) {
-        document.getElementById('output-size-name').textContent = selectedOption.querySelector('.device-option-name').textContent;
+        document.getElementById('output-size-name').textContent = deviceOptionLabel(selectedOption);
         if (state.outputDevice === 'custom') {
             document.getElementById('output-size-dims').textContent = `${state.customWidth} × ${state.customHeight}`;
         } else {
             document.getElementById('output-size-dims').textContent = selectedOption.querySelector('.device-option-size').textContent;
         }
     }
+    updateOtherDevicesGroupState();
 
     // Show/hide custom inputs
     const customInputs = document.getElementById('custom-size-inputs');
@@ -3021,6 +3496,8 @@ function syncUIWithState() {
     document.getElementById('corner-radius-value').textContent = formatValue(ss.cornerRadius) + 'px';
     document.getElementById('screenshot-rotation').value = ss.rotation;
     document.getElementById('screenshot-rotation-value').textContent = formatValue(ss.rotation) + '°';
+    document.getElementById('screenshot-perspective').value = ss.perspective;
+    document.getElementById('screenshot-perspective-value').textContent = formatValue(ss.perspective);
 
     // Shadow
     document.getElementById('shadow-toggle').classList.toggle('active', ss.shadow.enabled);
@@ -3119,7 +3596,6 @@ function syncUIWithState() {
 
     // Hide 2D-only settings in 3D mode, show 3D tip
     document.getElementById('2d-only-settings').style.display = use3D ? 'none' : 'block';
-    document.getElementById('position-presets-section').style.display = use3D ? 'none' : 'block';
     document.getElementById('frame-color-section').style.display = use3D ? 'block' : 'none';
     document.getElementById('3d-tip').style.display = use3D ? 'flex' : 'none';
 
@@ -4646,20 +5122,6 @@ function setupEventListeners() {
         if (e.target.id === 'magical-titles-modal') hideMagicalTitlesDialog();
     });
 
-    // Languages modal events
-    document.getElementById('languages-modal-close').addEventListener('click', closeLanguagesModal);
-    document.getElementById('languages-modal-done').addEventListener('click', closeLanguagesModal);
-    document.getElementById('languages-modal').addEventListener('click', (e) => {
-        if (e.target.id === 'languages-modal') closeLanguagesModal();
-    });
-
-    document.getElementById('add-language-select').addEventListener('change', (e) => {
-        if (e.target.value) {
-            addProjectLanguage(e.target.value);
-            e.target.value = '';
-        }
-    });
-
     // Screenshot translations modal events
     document.getElementById('screenshot-translations-modal-close').addEventListener('click', closeScreenshotTranslationsModal);
     document.getElementById('screenshot-translations-modal-done').addEventListener('click', closeScreenshotTranslationsModal);
@@ -4757,19 +5219,92 @@ function setupEventListeners() {
         }
     }
     processPendingNewProject();
+
+    // The languages window hands its result back the same way
+    function processLanguagesWindowResult() {
+        const raw = localStorage.getItem('__languagesWindowResult');
+        if (!raw) return;
+        localStorage.removeItem('__languagesWindowResult');
+        applyLanguagesWindowResult(raw);
+    }
+    processLanguagesWindowResult();
+
     window.addEventListener('storage', (e) => {
         if (e.key === 'pendingNewProject' && e.newValue) processPendingNewProject();
+        if (e.key === '__languagesWindowResult' && e.newValue) processLanguagesWindowResult();
     });
 
     let lastPolicyRefresh = 0;
     window.addEventListener('focus', () => {
         syncWindowPrefs();
         processPendingNewProject();
+        processLanguagesWindowResult();
         if (Date.now() - lastPolicyRefresh > 1000) {
             lastPolicyRefresh = Date.now();
             applyAiRegionUi();
         }
     });
+
+    // ===== Center-canvas zoom (view aid, not exported) =================
+    // Ctrl/⌘ + / -, Ctrl+wheel and the View ▸ Zoom menu items. Applied as
+    // a CSS transform on the wrapper, so exports always stay full resolution.
+    let canvasZoom = (() => {
+        const v = parseFloat(localStorage.getItem('canvasZoom'));
+        return Number.isFinite(v) ? Math.min(4, Math.max(0.25, v)) : 1;
+    })();
+    let canvasPanX = 0;
+    let canvasPanY = 0;
+    function applyCanvasZoom() {
+        const wrapper = document.getElementById('canvas-wrapper');
+        if (wrapper) wrapper.style.transform = `translate(${canvasPanX}px, ${canvasPanY}px) scale(${canvasZoom})`;
+        try { localStorage.setItem('canvasZoom', String(canvasZoom)); } catch (e) { /* ignore */ }
+    }
+    function setCanvasZoom(z) {
+        canvasZoom = Math.min(4, Math.max(0.25, z));
+        applyCanvasZoom();
+    }
+    // Ctrl+drag panning (called from the canvas pointer handlers while the
+    // pointer is captured). Session-only: reloading recenters the canvas.
+    window.appCanvasPanBy = (dx, dy) => {
+        canvasPanX += dx;
+        canvasPanY += dy;
+        applyCanvasZoom();
+    };
+    window.appZoomIn = () => setCanvasZoom(canvasZoom * 1.15);
+    window.appZoomOut = () => setCanvasZoom(canvasZoom / 1.15);
+    window.appZoomReset = () => {
+        canvasPanX = 0;
+        canvasPanY = 0;
+        setCanvasZoom(1);
+    };
+    const canvasWheel = (e) => {
+        // Ctrl/⌘ + wheel: zoom the canvas view
+        if (e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            setCanvasZoom(canvasZoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+            return;
+        }
+        // Plain wheel over the canvas: adjust the device scale
+        e.preventDefault();
+        const ss = getScreenshotSettings();
+        const step = Math.max(-5, Math.min(5, -e.deltaY / 25));
+        if (!step) return;
+        const next = Math.min(150, Math.max(20, (ss.scale || 70) + step));
+        if (next === ss.scale) return;
+        setScreenshotSetting('scale', next);
+        document.getElementById('screenshot-scale').value = next;
+        document.getElementById('screenshot-scale-value').textContent = formatValue(next) + '%';
+        updateCanvas();
+    };
+    // One listener on the wrapper covers the three.js container via bubbling
+    document.getElementById('canvas-wrapper')?.addEventListener('wheel', canvasWheel, { passive: false });
+    window.addEventListener('keydown', (e) => {
+        if (!(e.metaKey || e.ctrlKey)) return;
+        if (e.key === '=' || e.key === '+') { e.preventDefault(); window.appZoomIn(); }
+        else if (e.key === '-') { e.preventDefault(); window.appZoomOut(); }
+        else if (e.key === '0') { e.preventDefault(); window.appZoomReset(); }
+    });
+    applyCanvasZoom();
 
     // Library tab: render on activation; refresh button
     {
@@ -4859,10 +5394,24 @@ function setupEventListeners() {
 
     outputTrigger.addEventListener('click', (e) => {
         e.stopPropagation();
+        const opening = !outputDropdown.classList.contains('open');
         outputDropdown.classList.toggle('open');
+        // If the active output size lives under Other Devices, reveal it
+        if (opening) {
+            const submenu = document.getElementById('other-devices-submenu');
+            if (submenu?.querySelector(`.device-option[data-device="${state.outputDevice}"]`)) {
+                setOtherDevicesSubmenuOpen(true);
+            }
+        }
         // Close project dropdown if open
         const pd = document.getElementById('project-dropdown');
         if (pd) pd.classList.remove('open');
+    });
+
+    document.getElementById('other-devices-toggle')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const submenu = document.getElementById('other-devices-submenu');
+        if (submenu) setOtherDevicesSubmenuOpen(!submenu.classList.contains('open'));
     });
 
     // Close dropdown when clicking outside
@@ -4883,7 +5432,7 @@ function setupEventListeners() {
             switchDeviceGroup(opt.dataset.device);
 
             // Update trigger text
-            document.getElementById('output-size-name').textContent = opt.querySelector('.device-option-name').textContent;
+            document.getElementById('output-size-name').textContent = deviceOptionLabel(opt);
             document.getElementById('output-size-dims').textContent = opt.querySelector('.device-option-size').textContent;
 
             // Show/hide custom inputs
@@ -5216,6 +5765,12 @@ function setupEventListeners() {
         updateCanvas();
     });
 
+    document.getElementById('screenshot-perspective').addEventListener('input', (e) => {
+        setScreenshotSetting('perspective', parseFloat(e.target.value));
+        document.getElementById('screenshot-perspective-value').textContent = formatValue(e.target.value);
+        updateCanvas();
+    });
+
     // Shadow toggle
     document.getElementById('shadow-toggle').addEventListener('click', function () {
         this.classList.toggle('active');
@@ -5507,8 +6062,7 @@ function setupEventListeners() {
 
             // Hide 2D-only settings in 3D mode, show 3D tip
             document.getElementById('2d-only-settings').style.display = use3D ? 'none' : 'block';
-            document.getElementById('position-presets-section').style.display = use3D ? 'none' : 'block';
-            document.getElementById('frame-color-section').style.display = use3D ? 'block' : 'none';
+                    document.getElementById('frame-color-section').style.display = use3D ? 'block' : 'none';
             document.getElementById('3d-tip').style.display = use3D ? 'flex' : 'none';
 
             if (typeof showThreeJS === 'function') {
@@ -5519,13 +6073,9 @@ function setupEventListeners() {
                 if (typeof switchPhoneModel === 'function') {
                     switchPhoneModel(device3D);
                 }
-                if (typeof updateScreenTexture === 'function') {
-                    updateScreenTexture();
-                }
-                // Apply default frame color after model switch
-                if (defaultColor && typeof setPhoneFrameColor === 'function') {
-                    setTimeout(() => setPhoneFrameColor(defaultColor, device3D), 100);
-                }
+            } else if (typeof cancelModelSwitch === 'function') {
+                // Leaving 3D: drop any pending switch / fade
+                cancelModelSwitch();
             }
 
             updateCanvas();
@@ -5611,71 +6161,46 @@ function switchGlobalLanguage(lang) {
     saveState();
 }
 
-// Languages modal functions
+// Project Languages lives in its own window (like New Project). The main
+// window hands over the current list and applies the returned result.
 function openLanguagesModal() {
-    document.getElementById('language-menu').classList.remove('visible');
-    document.getElementById('languages-modal').classList.add('visible');
-    updateLanguagesList();
-    updateAddLanguageSelect();
+    document.getElementById('language-menu')?.classList.remove('visible');
+    try {
+        localStorage.setItem('__languagesWindowInit', JSON.stringify({
+            languages: state.projectLanguages.slice(),
+            current: state.currentLanguage
+        }));
+    } catch (e) { /* ignore */ }
+    if (window.__TAURI__) {
+        window.__TAURI__.core.invoke('open_languages_window');
+    } else {
+        // Browser preview: plain page window
+        window.open('languages.html', 'project-languages',
+            'width=520,height=520,resizable=no');
+    }
 }
 
-function closeLanguagesModal() {
-    document.getElementById('languages-modal').classList.remove('visible');
-}
+// Apply the language list returned by the languages window: add the new
+// entries, remove the dropped ones (keeping one language at minimum) and
+// switch the current language if it disappeared.
+function applyLanguagesWindowResult(raw) {
+    let payload;
+    try { payload = JSON.parse(raw); } catch (e) { return; }
+    if (!payload || !Array.isArray(payload.languages) || payload.languages.length === 0) return;
+    const next = payload.languages.filter(l => typeof l === 'string');
+    const prev = state.projectLanguages.slice();
 
-function updateLanguagesList() {
-    const container = document.getElementById('languages-list');
-    container.innerHTML = '';
-
-    state.projectLanguages.forEach(lang => {
-        const item = document.createElement('div');
-        item.className = 'language-item';
-
-        const name = getLanguageDisplayName(lang);
-        const isCurrent = lang === state.currentLanguage;
-        const isOnly = state.projectLanguages.length === 1;
-
-        item.innerHTML = `
-            <span class="name">${name}</span>
-            ${isCurrent ? `<span class="current-badge">${t('Current')}</span>` : ''}
-            <button class="remove-btn" ${isOnly ? 'disabled' : ''} title="${isOnly ? t('Cannot remove the only language') : t('Remove language')}">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M18 6L6 18M6 6l12 12"/>
-                </svg>
-            </button>
-        `;
-
-        const removeBtn = item.querySelector('.remove-btn');
-        if (!isOnly) {
-            removeBtn.addEventListener('click', () => removeProjectLanguage(lang));
-        }
-
-        container.appendChild(item);
+    next.filter(l => !prev.includes(l)).forEach(l => addProjectLanguage(l));
+    prev.filter(l => !next.includes(l)).forEach(l => {
+        if (state.projectLanguages.includes(l)) removeProjectLanguage(l);
     });
-}
 
-function updateAddLanguageSelect() {
-    const select = document.getElementById('add-language-select');
-    select.innerHTML = '<option value="">' + t('Add a language...') + '</option>';
-
-    // Text-only options, sorted alphabetically by the English name (stable
-    // across UI languages). English (UK)/(US) merge into a single "English"
-    // entry that is always listed — selecting it while English is already
-    // in the project is a no-op.
-    const entries = [{ lang: 'en', sortKey: 'English' }];
-    Object.keys(languageNames).forEach(lang => {
-        if (lang === 'en' || lang === 'en-gb') return; // merged above
-        if (state.projectLanguages.includes(lang)) return;
-        entries.push({ lang, sortKey: languageNames[lang] });
-    });
-    entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-
-    entries.forEach(({ lang }) => {
-        const option = document.createElement('option');
-        option.value = lang;
-        option.textContent = lang === 'en' ? t('English') : getLanguageDisplayName(lang);
-        select.appendChild(option);
-    });
+    const wanted = payload.current;
+    if (wanted && state.projectLanguages.includes(wanted) && wanted !== state.currentLanguage) {
+        switchGlobalLanguage(wanted);
+    }
+    updateLanguageMenu();
+    saveState();
 }
 
 function addProjectLanguage(lang) {
@@ -5712,8 +6237,6 @@ function addProjectLanguage(lang) {
         state.defaults.text.subheadlines[lang] = '';
     }
 
-    updateLanguagesList();
-    updateAddLanguageSelect();
     updateLanguageMenu();
     saveState();
 }
@@ -5762,8 +6285,6 @@ function removeProjectLanguage(lang) {
             delete state.defaults.text.subheadlines[lang];
         }
 
-        updateLanguagesList();
-        updateAddLanguageSelect();
         updateLanguageMenu();
         updateLanguageButton();
         syncUIWithState();
@@ -6261,22 +6782,22 @@ function showTranslateConfirmDialog(providerName) {
                 <p class="modal-message" style="margin-bottom: 16px;">${t('Translate headlines and subheadlines from one language to all other project languages.')}</p>
 
                 <div style="margin-bottom: 16px;">
-                    <label style="display: block; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px;">${t('Source Language')}</label>
-                    <select id="translate-source-lang" style="width: 100%; padding: 10px 12px; background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: 8px; color: var(--text-primary); font-size: 14px; cursor: pointer;">
+                    <label style="display: block; font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); margin-bottom: 6px;">${t('Source Language')}</label>
+                    <select id="translate-source-lang" style="width: 100%; padding: 10px 12px; background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: 8px; color: var(--text-primary); font-size: calc(14px * var(--ui-font-scale, 1)); cursor: pointer;">
                         ${languageOptions}
                     </select>
                 </div>
 
                 <div style="background: var(--bg-tertiary); border-radius: 8px; padding: 12px; margin-bottom: 16px;">
-                    <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px;">
+                    <div style="display: flex; justify-content: space-between; font-size: calc(13px * var(--ui-font-scale, 1)); margin-bottom: 4px;">
                         <span style="color: var(--text-secondary);">${t('Texts to translate:')}</span>
                         <span id="translate-text-count" style="color: var(--text-primary); font-weight: 500;">${initialCount}</span>
                     </div>
-                    <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px;">
+                    <div style="display: flex; justify-content: space-between; font-size: calc(13px * var(--ui-font-scale, 1)); margin-bottom: 4px;">
                         <span style="color: var(--text-secondary);">${t('Target languages:')}</span>
                         <span style="color: var(--text-primary); font-weight: 500;">${targetCount}</span>
                     </div>
-                    <div style="display: flex; justify-content: space-between; font-size: 13px;">
+                    <div style="display: flex; justify-content: space-between; font-size: calc(13px * var(--ui-font-scale, 1));">
                         <span style="color: var(--text-secondary);">${t('Provider:')}</span>
                         <span style="color: var(--text-primary); font-weight: 500;">${providerName}</span>
                     </div>
@@ -6402,7 +6923,7 @@ async function translateAllText() {
             </div>
             <h3 class="modal-title">${t('Translating...')}</h3>
             <p class="modal-message" id="translate-progress-text">${t('Sending to AI...')}</p>
-            <p class="modal-message" id="translate-progress-detail" style="font-size: 11px; color: var(--text-tertiary); margin-top: 8px;"></p>
+            <p class="modal-message" id="translate-progress-detail" style="font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 8px;"></p>
         </div>
         <style>
             @keyframes spin {
@@ -6828,10 +7349,11 @@ const UI_FONT_SCALES = { small: 1, medium: 1.1, large: 1.25 };
 
 function applyUiFontScale(level) {
     const scale = UI_FONT_SCALES[level] || 1;
-    document.documentElement.style.zoom = scale;
-    // Zoomed layout makes 100vh overflow the window; expose the factor so
-    // full-height containers can divide by it
-    document.documentElement.style.setProperty('--ui-zoom', scale);
+    // Only text scales: zooming the whole web view breaks alignment with
+    // native traffic lights and shrinks the usable layout.
+    document.documentElement.style.zoom = '';
+    document.documentElement.style.removeProperty('--ui-zoom');
+    document.documentElement.style.setProperty('--ui-font-scale', scale);
 }
 
 function applyStoredUiFontScale() {
@@ -6926,7 +7448,9 @@ function updateTextUI(text) {
 }
 
 function applyPositionPreset(preset) {
-    const presets = {
+    // Per-mode payloads: Frameless uses the 2D transform parameters,
+    // iPhone/Android map the same looks onto the 3D rotation
+    const frameless = {
         'centered': { scale: 70, x: 0, y: 0, rotation: 0, perspective: 0 },
         'bleed-bottom': { scale: 85, x: 0, y: 70, rotation: 0, perspective: 0 },
         'bleed-top': { scale: 85, x: 0, y: -70, rotation: 0, perspective: 0 },
@@ -6936,15 +7460,34 @@ function applyPositionPreset(preset) {
         'perspective': { scale: 65, x: 0, y: 0, rotation: 0, perspective: 15 },
         'float-bottom': { scale: 55, x: 0, y: 20, rotation: 0, perspective: 0 }
     };
+    const threeD = {
+        'centered': { scale: 70, x: 0, y: 0, rotation3D: { x: 0, y: 0, z: 0 } },
+        'bleed-bottom': { scale: 85, x: 0, y: 70, rotation3D: { x: 0, y: 0, z: 0 } },
+        'bleed-top': { scale: 85, x: 0, y: -70, rotation3D: { x: 0, y: 0, z: 0 } },
+        'float-center': { scale: 60, x: 0, y: 0, rotation3D: { x: 0, y: 0, z: 0 } },
+        'tilt-left': { scale: 65, x: -12, y: 0, rotation3D: { x: 0, y: -18, z: 0 } },
+        'tilt-right': { scale: 65, x: 12, y: 0, rotation3D: { x: 0, y: 18, z: 0 } },
+        'perspective': { scale: 65, x: 0, y: 0, rotation3D: { x: 15, y: 0, z: 0 } },
+        'float-bottom': { scale: 55, x: 0, y: 30, rotation3D: { x: 12, y: 0, z: 0 } }
+    };
 
-    const p = presets[preset];
+    const ss = getScreenshotSettings();
+    const use3D = ss?.use3D || false;
+    const p = (use3D ? threeD : frameless)[preset];
     if (!p) return;
 
     setScreenshotSetting('scale', p.scale);
     setScreenshotSetting('x', p.x);
     setScreenshotSetting('y', p.y);
-    setScreenshotSetting('rotation', p.rotation);
-    setScreenshotSetting('perspective', p.perspective);
+    if (use3D) {
+        setScreenshotSetting('rotation3D', { ...p.rotation3D });
+        setScreenshotSetting('rotation', 0);
+        setScreenshotSetting('perspective', 0);
+    } else {
+        setScreenshotSetting('rotation', p.rotation);
+        setScreenshotSetting('perspective', p.perspective);
+        setScreenshotSetting('rotation3D', { x: 0, y: 0, z: 0 });
+    }
 
     // Update UI controls
     document.getElementById('screenshot-scale').value = p.scale;
@@ -6953,8 +7496,17 @@ function applyPositionPreset(preset) {
     document.getElementById('screenshot-x-value').textContent = formatValue(p.x) + '%';
     document.getElementById('screenshot-y').value = p.y;
     document.getElementById('screenshot-y-value').textContent = formatValue(p.y) + '%';
-    document.getElementById('screenshot-rotation').value = p.rotation;
-    document.getElementById('screenshot-rotation-value').textContent = formatValue(p.rotation) + '°';
+    document.getElementById('screenshot-rotation').value = ss.rotation;
+    document.getElementById('screenshot-rotation-value').textContent = formatValue(ss.rotation) + '°';
+    document.getElementById('screenshot-perspective').value = ss.perspective;
+    document.getElementById('screenshot-perspective-value').textContent = formatValue(ss.perspective);
+    const r3 = ss.rotation3D || { x: 0, y: 0, z: 0 };
+    document.getElementById('rotation-3d-x').value = r3.x;
+    document.getElementById('rotation-3d-x-value').textContent = formatValue(r3.x) + '°';
+    document.getElementById('rotation-3d-y').value = r3.y;
+    document.getElementById('rotation-3d-y-value').textContent = formatValue(r3.y) + '°';
+    document.getElementById('rotation-3d-z').value = r3.z;
+    document.getElementById('rotation-3d-z-value').textContent = formatValue(r3.z) + '°';
 
     updateCanvas();
 }
@@ -7005,12 +7557,8 @@ async function processDesktopImageFile(fileData) {
     return new Promise((resolve) => {
         const img = new Image();
         img.onload = async () => {
-            // Detect device type based on aspect ratio
-            const ratio = img.width / img.height;
-            let deviceType = 'iPhone';
-            if (ratio > 0.6) {
-                deviceType = 'iPad';
-            }
+            // Detect device type based on dimensions
+            const deviceType = detectDeviceTypeFromDimensions(img.width, img.height);
 
             // Detect language from filename
             const detectedLang = detectLanguageFromFilename(fileData.name);
@@ -7070,12 +7618,8 @@ async function processImageFile(file) {
         reader.onload = async (e) => {
             const img = new Image();
             img.onload = async () => {
-                // Detect device type based on aspect ratio
-                const ratio = img.width / img.height;
-                let deviceType = 'iPhone';
-                if (ratio > 0.6) {
-                    deviceType = 'iPad';
-                }
+                // Detect device type based on dimensions
+                const deviceType = detectDeviceTypeFromDimensions(img.width, img.height);
 
                 // Detect language from filename
                 const detectedLang = detectLanguageFromFilename(file.name);
@@ -7292,7 +7836,7 @@ function updateScreenshotList() {
                     <rect x="3" y="3" width="18" height="18" rx="2"/>
                 </svg>
               </div>`
-            : `<img class="screenshot-thumb" src="${thumbSrc}" alt="${screenshot.name}">`;
+            : `<span class="screenshot-thumb-frame"><img class="screenshot-thumb" src="${thumbSrc}" alt="${screenshot.name}"></span>`;
 
         item.innerHTML = `
             <div class="drag-handle">
@@ -7309,6 +7853,8 @@ function updateScreenshotList() {
             </div>
             ${buttonsHtml}
         `;
+
+        markDuoFoldedThumb(item.querySelector('.screenshot-thumb'));
 
         // Drag and drop handlers
         item.addEventListener('dragstart', (e) => {
@@ -7814,19 +8360,25 @@ function updateCanvas() {
         canvas.height = dims.height;
     }
 
-    // Keep the canvas status bar (device · size) in sync
+    // Keep the canvas status bar device name in sync
     const statusDevice = document.getElementById('statusbar-device');
-    const statusDims = document.getElementById('statusbar-dims');
-    if (statusDevice && statusDims) {
+    if (statusDevice) {
         const deviceEl = document.getElementById('output-size-name');
-        const dimsEl = document.getElementById('output-size-dims');
         statusDevice.textContent = deviceEl ? deviceEl.textContent : '';
-        statusDims.textContent = dimsEl ? `${dimsEl.textContent} px` : `${dims.width} × ${dims.height} px`;
     }
 
-    // Scale for preview
-    const maxPreviewWidth = 400;
-    const maxPreviewHeight = 700;
+    // Scale for preview — fit the actually available canvas-area height
+    // (the old fixed 400×700 cap overflowed the area and left a blank
+    // band above the canvas, since the strip is vertically centered)
+    let maxPreviewWidth = 400;
+    let maxPreviewHeight = 700;
+    const areaEl = document.querySelector('.canvas-area');
+    if (areaEl) {
+        const cs = getComputedStyle(areaEl);
+        const availH = areaEl.clientHeight -
+            parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+        maxPreviewHeight = Math.max(320, Math.min(700, availH - 4));
+    }
     const scale = Math.min(maxPreviewWidth / dims.width, maxPreviewHeight / dims.height);
     canvas.style.width = (dims.width * scale) + 'px';
     canvas.style.height = (dims.height * scale) + 'px';
@@ -7845,14 +8397,37 @@ function updateCanvas() {
     // Draw screenshot (2D mode) or 3D phone model
     const ss = getScreenshotSettings();
     const use3D = ss.use3D || false;
-    if (use3D && typeof renderThreeJSToCanvas === 'function' && phoneModelLoaded) {
+    if (use3D && typeof renderThreeJSToCanvas === 'function' && phoneModelLoaded
+        && typeof isModelCrossFading === 'function' && isModelCrossFading()) {
+        // Device switch in progress: blend outgoing and incoming models
+        renderModelCrossFade(canvas, dims.width, dims.height);
+    } else if (use3D && typeof renderThreeJSToCanvas === 'function' && phoneModelLoaded) {
         // In 3D mode, update the screen texture and render the phone model.
         // Works without a screenshot too (empty project / blank screen):
         // the model is drawn with its default dark screen.
         if (typeof updateScreenTexture === 'function') {
             updateScreenTexture();
         }
-        renderThreeJSToCanvas(canvas, dims.width, dims.height);
+        // Drop shadow at composite time: the three.js render has an alpha
+        // background, so drawing it with canvas shadow settings produces
+        // the same silhouette shadow the 2D screenshot gets
+        const shadow = ss.shadow;
+        if (shadow && shadow.enabled && shadow.opacity > 0) {
+            const tmp = document.createElement('canvas');
+            tmp.width = dims.width;
+            tmp.height = dims.height;
+            renderThreeJSToCanvas(tmp, dims.width, dims.height);
+            const shadowOpacity = shadow.opacity / 100;
+            ctx.save();
+            ctx.shadowColor = shadow.color + Math.round(shadowOpacity * 255).toString(16).padStart(2, '0');
+            ctx.shadowBlur = shadow.blur;
+            ctx.shadowOffsetX = shadow.x;
+            ctx.shadowOffsetY = shadow.y;
+            ctx.drawImage(tmp, 0, 0);
+            ctx.restore();
+        } else {
+            renderThreeJSToCanvas(canvas, dims.width, dims.height);
+        }
     } else if (!use3D && state.screenshots.length > 0) {
         // In 2D mode, draw the screenshot normally
         drawScreenshot();
@@ -7872,8 +8447,10 @@ function updateCanvas() {
 
     updateDevicePlaceholder();
 
-    // Update side previews once per frame
-    if (!updateCanvas._previewScheduled) {
+    // Update side previews once per frame (skip while models cross-fade:
+    // both pivots are in the scene and would leak into the previews)
+    const crossFading = typeof isModelCrossFading === 'function' && isModelCrossFading();
+    if (!crossFading && !updateCanvas._previewScheduled) {
         updateCanvas._previewScheduled = true;
         requestAnimationFrame(() => {
             updateCanvas._previewScheduled = false;
@@ -8240,6 +8817,48 @@ function drawNoiseToContext(context, dims, intensity) {
     context.putImageData(imageData, 0, 0);
 }
 
+// ===== Trapezoid perspective (Canvas 2D) ==========================
+// Affine transforms can only produce a parallelogram, so a perspective
+// tilt is drawn as horizontal slices whose width interpolates from a
+// narrower far edge to the full near edge (straight-edge trapezoid).
+function perspectiveTrapezoidPoints(x, y, w, h, amount) {
+    const k = (Math.abs(amount) / 100) * 0.5;   // far-edge narrowing at amount 100
+    const inset = (k * w) / 2;
+    const farTop = amount > 0;                  // + = top is the far edge
+    if (farTop) {
+        return {
+            pts: [[x + inset, y], [x + w - inset, y], [x + w, y + h], [x, y + h]],
+            farTop
+        };
+    }
+    return {
+        pts: [[x, y], [x + w, y], [x + w - inset, y + h], [x + inset, y + h]],
+        farTop
+    };
+}
+
+function trapezoidPath(ctx, pts) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+}
+
+function drawPerspectiveSlices(ctx, img, x, y, w, h, k, farTop) {
+    const slices = 32;
+    const sliceH = h / slices;
+    const srcSliceH = img.height / slices;
+    for (let i = 0; i < slices; i++) {
+        const vMid = (i + 0.5) / slices;
+        const narrow = k * (farTop ? (1 - vMid) : vMid); // 0 at the near edge
+        const widthV = w * (1 - narrow);
+        const xV = x + (w - widthV) / 2;
+        const yV = y + sliceH * i;
+        // +1px overlap hides seams between adjacent slices
+        ctx.drawImage(img, 0, srcSliceH * i, img.width, srcSliceH, xV, yV - 0.5, widthV, sliceH + 1);
+    }
+}
+
 function drawScreenshotToContext(context, dims, img, settings) {
     if (!img) return;
 
@@ -8271,10 +8890,12 @@ function drawScreenshotToContext(context, dims, img, settings) {
         context.rotate(settings.rotation * Math.PI / 180);
     }
 
-    // Apply perspective (simulated with scale transform)
-    if (settings.perspective !== 0) {
-        context.transform(1, settings.perspective * 0.01, 0, 1, 0, 0);
-    }
+    // Perspective uses slice-drawn trapezoid geometry instead of the old
+    // shear transform (which could only ever produce a parallelogram)
+    const trap = settings.perspective !== 0
+        ? perspectiveTrapezoidPoints(x, y, imgWidth, imgHeight, settings.perspective)
+        : null;
+    const k = trap ? (Math.abs(settings.perspective) / 100) * 0.5 : 0;
 
     context.translate(-centerX, -centerY);
 
@@ -8290,10 +8911,14 @@ function drawScreenshotToContext(context, dims, img, settings) {
         context.shadowOffsetX = settings.shadow.x;
         context.shadowOffsetY = settings.shadow.y;
 
-        // Draw filled rounded rect for shadow
+        // Draw filled shape for shadow (trapezoid or rounded rect)
         context.fillStyle = '#000';
         context.beginPath();
-        context.roundRect(x, y, imgWidth, imgHeight, radius);
+        if (trap) {
+            trapezoidPath(context, trap.pts);
+        } else {
+            context.roundRect(x, y, imgWidth, imgHeight, radius);
+        }
         context.fill();
 
         // Reset shadow before drawing image
@@ -8305,9 +8930,16 @@ function drawScreenshotToContext(context, dims, img, settings) {
 
     // Clip and draw image
     context.beginPath();
-    context.roundRect(x, y, imgWidth, imgHeight, radius);
-    context.clip();
-    context.drawImage(img, x, y, imgWidth, imgHeight);
+    if (trap) {
+        // Corner radius does not combine with the trapezoid silhouette
+        trapezoidPath(context, trap.pts);
+        context.clip();
+        drawPerspectiveSlices(context, img, x, y, imgWidth, imgHeight, k, trap.farTop);
+    } else {
+        context.roundRect(x, y, imgWidth, imgHeight, radius);
+        context.clip();
+        context.drawImage(img, x, y, imgWidth, imgHeight);
+    }
 
     context.restore();
 
@@ -9229,10 +9861,15 @@ async function exportCurrent() {
         return;
     }
 
-    // Ensure canvas is up-to-date (especially important for 3D mode)
+    // Settle any device cross-fade, then render the 3D layer supersampled so
+    // shallow edges are smooth in the exported PNG
+    if (typeof isModelCrossFading === 'function' && isModelCrossFading()) finishCrossFade();
+    if (typeof setThreeRenderSupersample === 'function') setThreeRenderSupersample(2);
     updateCanvas();
 
     const dataUrl = canvas.toDataURL('image/png');
+    if (typeof setThreeRenderSupersample === 'function') setThreeRenderSupersample(1);
+    updateCanvas();
     const blob = await (await fetch(dataUrl)).blob();
     await saveBlob(blob, `screenshot-${state.selectedIndex + 1}.png`);
 }
@@ -9304,6 +9941,10 @@ async function exportAllForLanguage(lang) {
         s.text.currentSubheadlineLang = lang;
     });
 
+    // Smooth shallow edges in every exported PNG
+    if (typeof isModelCrossFading === 'function' && isModelCrossFading()) finishCrossFade();
+    if (typeof setThreeRenderSupersample === 'function') setThreeRenderSupersample(2);
+
     for (let i = 0; i < state.screenshots.length; i++) {
         state.selectedIndex = i;
         updateCanvas();
@@ -9320,6 +9961,8 @@ async function exportAllForLanguage(lang) {
 
         zip.file(`screenshot-${i + 1}.png`, base64Data, { base64: true });
     }
+
+    if (typeof setThreeRenderSupersample === 'function') setThreeRenderSupersample(1);
 
     // Restore original settings
     state.selectedIndex = originalIndex;
@@ -9541,7 +10184,7 @@ async function loadIconPreview(item, name) {
             svg.style.height = '20px';
         }
     } catch (e) {
-        item.innerHTML = `<span style="font-size: 9px; color: var(--text-tertiary);">${name}</span>`;
+        item.innerHTML = `<span style="font-size: calc(9px * var(--ui-font-scale, 1)); color: var(--text-tertiary);">${name}</span>`;
     }
 }
 

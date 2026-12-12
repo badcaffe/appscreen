@@ -63,15 +63,15 @@
             margin-bottom: 10px;
             -webkit-user-drag: none;
         }
-        .hero h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.2px; }
-        .hero .version { font-size: 11px; color: var(--text-secondary); margin-top: 4px; }
-        .hero .copyright { font-size: 10px; color: var(--text-tertiary); margin-top: 2px; }
+        .hero h1 { font-size: calc(20px * var(--ui-font-scale, 1)); font-weight: 700; letter-spacing: -0.2px; }
+        .hero .version { font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-secondary); margin-top: 4px; }
+        .hero .copyright { font-size: calc(10px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 2px; }
 
         /* --- Scrollable open source list --- */
         .os-list-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
         .os-list-title {
             flex-shrink: 0;
-            font-size: 11px; font-weight: 600;
+            font-size: calc(11px * var(--ui-font-scale, 1)); font-weight: 600;
             color: var(--text-secondary);
             padding: 10px 18px 6px;
         }
@@ -86,9 +86,9 @@
             padding: 10px 12px;
             margin-bottom: 8px;
         }
-        .os-item h3 { font-size: 12px; font-weight: 600; }
+        .os-item h3 { font-size: calc(12px * var(--ui-font-scale, 1)); font-weight: 600; }
         .os-item .tag {
-            font-size: 9px; font-weight: 500;
+            font-size: calc(9px * var(--ui-font-scale, 1)); font-weight: 500;
             color: var(--text-secondary);
             background: var(--separator);
             border-radius: 4px;
@@ -97,7 +97,7 @@
             vertical-align: 1px;
         }
         .os-item p {
-            font-size: 11px;
+            font-size: calc(11px * var(--ui-font-scale, 1));
             color: var(--text-secondary);
             line-height: 1.45;
             margin-top: 4px;
@@ -116,7 +116,7 @@
             width: 100%; padding: 8px 16px;
             background: var(--accent); color: #fff;
             border: none; border-radius: 7px;
-            font-size: 13px; font-weight: 600; cursor: pointer;
+            font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 600; cursor: pointer;
         }
         .close-btn:active { filter: brightness(0.9); }
 
@@ -195,8 +195,9 @@
             const UI_FONT_SCALES = { small: 1, medium: 1.1, large: 1.25 };
             const level = localStorage.getItem('uiFontScale') || 'small';
             const scale = UI_FONT_SCALES[level] || 1;
-            document.documentElement.style.zoom = scale;
-            document.documentElement.style.setProperty('--ui-zoom', scale);
+            document.documentElement.style.zoom = '';
+            document.documentElement.style.removeProperty('--ui-zoom');
+            document.documentElement.style.setProperty('--ui-font-scale', scale);
 
             const stored = localStorage.getItem('effectiveTheme');
             const pref = localStorage.getItem('themePreference') || 'auto';

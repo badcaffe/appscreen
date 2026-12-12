@@ -15,6 +15,8 @@ let phoneModelLoadRetries = 0;
 // (e.g. an in-flight load finishing after the user switched devices, which
 // otherwise leaves both models in the scene at different scales)
 let phoneModelLoadId = 0;
+// >1 renders the phone supersampled before compositing (used for exports)
+let threeRenderSupersample = 1;
 
 // Screen texture for the screenshot
 let screenTexture = null;
@@ -36,12 +38,16 @@ const deviceConfigs = {
     iphone: {
         modelPath: 'models/iphone-18-pro-max.glb',
         // OLED display mesh is 0.0729 x 0.1583 in model units, centered at
-        // (0, 0.0067, -0.0034); the phone faces -Z, so turn it around
+        // (0, 0.0067, -0.0034); the display faces -Z, so turn it to camera
         aspectRatio: 0.0729 / 0.1583,
         screenHeightFactor: 0.1583 / 4.3,
         screenOffset: { x: 0, y: 0.0067, z: -0.005 },
-        cornerRadiusFactor: 0.13,
+        cornerRadiusFactor: 0.15,
         modelRotation: { x: 0, y: 180, z: 0 },
+        // The model bakes its Dynamic Island into the display image, which
+        // our screenshot plane covers — paint it back on top. Coordinates
+        // are normalized to the screen image.
+        screenCutout: { shape: 'pill', cx: 0.5, cy: 0.037, w: 0.215, h: 0.036 },
         hiddenMaterials: []  // Sketchfab backdrop/floor grids, if any
     },
     samsung: {
@@ -50,7 +56,9 @@ const deviceConfigs = {
         screenHeightFactor: 0.66,
         screenOffset: { x: 0, y: 0.0, z: 0.08},
         cornerRadiusFactor: 0.04,
-        modelRotation: { x: 0, y: 0, z: 0 }
+        modelRotation: { x: 0, y: 0, z: 0 },
+        // Punch-hole selfie camera baked into the model's display image
+        screenCutout: { shape: 'circle', cx: 0.5, cy: 0.0153, w: 0.0455, h: 0.0455 }
     }
 };
 
@@ -156,16 +164,16 @@ function initThreeJS() {
     threeCamera = new THREE.PerspectiveCamera(35, aspect, 0.1, 1000);
     threeCamera.position.set(0, 0, 6);
 
-    // Create renderer - disable antialiasing for faster interactive performance
-    // Quality rendering is done at export time with higher resolution
+    // MSAA keeps the frame edges smooth when the device is rotated
+    // (especially visible at full export resolution)
     threeRenderer = new THREE.WebGLRenderer({
-        antialias: false,  // Disable for better performance
+        antialias: true,
         alpha: true,
         preserveDrawingBuffer: true,
         powerPreference: 'high-performance'
     });
     threeRenderer.setSize(400, 700);
-    // Use device pixel ratio of 1 for fastest interactive rendering
+    // 1:1 with the output canvas — MSAA does the smoothing
     threeRenderer.setPixelRatio(1);
     threeRenderer.outputEncoding = THREE.sRGBEncoding;
     threeRenderer.toneMapping = THREE.NoToneMapping;
@@ -304,6 +312,12 @@ function assemblePhoneModel(scene, deviceType) {
     );
     model.add(screenPlane);
 
+    // Reference sizes with the pivot at scale 1, used to align the visible
+    // screen (not the device shell) with the 2D screenshot size
+    pivot.userData.screenHeightAtScale1 = planeHeight * baseScale;
+    pivot.userData.frameHeightAtScale1 = size.y * baseScale;
+    pivot.userData.frameWidthAtScale1 = size.x * baseScale;
+
     return { model, pivot, screenPlane, baseScale };
 }
 
@@ -385,6 +399,174 @@ function loadPhoneModel() {
     );
 }
 
+// ----- Device switching with a cross-fade -----------------------------
+// The outgoing model stays on screen while the incoming one loads, then the
+// two are blended over CROSS_FADE_MS so nothing disappears in between.
+let pendingDeviceModel = null;
+let crossFadeState = null;
+const CROSS_FADE_MS = 260;
+
+function isModelCrossFading() {
+    return !!crossFadeState;
+}
+
+// Raise to render supersampled (export); 1 keeps the live preview fast.
+function setThreeRenderSupersample(factor) {
+    threeRenderSupersample = factor > 1 ? factor : 1;
+}
+
+// Leaving 3D / aborting: drop a pending load and settle any running fade
+function cancelModelSwitch() {
+    if (crossFadeState) finishCrossFade();
+    if (pendingDeviceModel) {
+        pendingDeviceModel = null;
+        phoneModelLoadId++; // invalidates the in-flight load
+        phoneModelLoading = false;
+    }
+}
+
+// Pre-paint the incoming model with the current screenshot and frame color.
+// Uses the global model refs internally, so swap them for the duration.
+function applyModelAppearance(built, deviceType) {
+    const savedModel = phoneModel;
+    const savedPlane = customScreenPlane;
+    phoneModel = built.model;
+    customScreenPlane = built.screenPlane;
+    try {
+        const ss = typeof getScreenshotSettings === 'function'
+            ? getScreenshotSettings()
+            : (typeof state !== 'undefined' ? state.defaults && state.defaults.screenshot : null);
+        if (ss && ss.frameColor && typeof setPhoneFrameColor === 'function') {
+            setPhoneFrameColor(ss.frameColor, deviceType);
+        }
+        if (typeof state !== 'undefined' && state.screenshots.length > 0
+            && typeof updateScreenTexture === 'function') {
+            updateScreenTexture();
+        }
+    } finally {
+        phoneModel = savedModel;
+        customScreenPlane = savedPlane;
+    }
+}
+
+function adoptModel(built, deviceType) {
+    phonePivot = built.pivot;
+    phoneModel = built.model;
+    customScreenPlane = built.screenPlane;
+    baseModelScale = built.baseScale;
+    removeStrayPhonePivots(phonePivot);
+    threeScene.add(phonePivot);
+    currentDeviceModel = deviceType;
+    phoneModelLoaded = true;
+
+    if (typeof state !== 'undefined') {
+        updateThreeJSBackground();
+        const ss = typeof getScreenshotSettings === 'function' ? getScreenshotSettings() : state.defaults && state.defaults.screenshot;
+        const rotation3D = (ss && ss.rotation3D) || { x: 0, y: 0, z: 0 };
+        setThreeJSRotation(rotation3D.x, rotation3D.y, rotation3D.z);
+    }
+    if (typeof updateCanvas === 'function' && !window.suppressSwitchModelUpdate) {
+        updateCanvas();
+    }
+}
+
+function renderModelCrossFade(targetCanvas, width, height) {
+    const st = crossFadeState;
+    if (!st) return;
+    const ctx = targetCanvas.getContext('2d');
+    const savedPivot = phonePivot;
+
+    // Outgoing model
+    st.oldPivot.visible = true;
+    st.newPivot.visible = false;
+    phonePivot = st.oldPivot;
+    ctx.globalAlpha = 1 - st.alpha;
+    renderThreeJSToCanvas(targetCanvas, width, height, st.previousDeviceType);
+
+    // Incoming model
+    st.oldPivot.visible = false;
+    st.newPivot.visible = true;
+    phonePivot = st.newPivot;
+    ctx.globalAlpha = st.alpha;
+    renderThreeJSToCanvas(targetCanvas, width, height, st.deviceType);
+
+    ctx.globalAlpha = 1;
+    phonePivot = savedPivot;
+}
+
+function finishCrossFade() {
+    const st = crossFadeState;
+    if (!st) return;
+    cancelAnimationFrame(st.raf);
+    crossFadeState = null;
+
+    threeScene.remove(st.oldPivot);
+    disposeObject3D(st.oldPivot);
+
+    st.newPivot.visible = true;
+    st.newPivot.position.set(0, 0, 0);
+    st.newPivot.scale.setScalar(1);
+
+    phonePivot = st.newPivot;
+    phoneModel = st.built.model;
+    customScreenPlane = st.built.screenPlane;
+    baseModelScale = st.built.baseScale;
+    currentDeviceModel = st.deviceType;
+    phoneModelLoaded = true;
+    phoneModelLoading = false;
+    pendingDeviceModel = null;
+
+    removeStrayPhonePivots(st.newPivot);
+
+    if (typeof state !== 'undefined') {
+        updateThreeJSBackground();
+        const ss = typeof getScreenshotSettings === 'function' ? getScreenshotSettings() : state.defaults && state.defaults.screenshot;
+        const rotation3D = (ss && ss.rotation3D) || { x: 0, y: 0, z: 0 };
+        setThreeJSRotation(rotation3D.x, rotation3D.y, rotation3D.z);
+        if (ss && ss.frameColor && typeof setPhoneFrameColor === 'function') {
+            setPhoneFrameColor(ss.frameColor, st.deviceType);
+        }
+        if (state.screenshots.length > 0 && typeof updateScreenTexture === 'function') {
+            updateScreenTexture();
+        }
+    }
+    if (typeof updateCanvas === 'function') updateCanvas();
+}
+
+function startCrossFade(oldPivot, built, deviceType, previousDeviceType) {
+    // Start the incoming model exactly where the outgoing one sits
+    built.pivot.position.copy(oldPivot.position);
+    built.pivot.rotation.copy(oldPivot.rotation);
+    built.pivot.scale.copy(oldPivot.scale);
+    built.pivot.visible = false;
+    threeScene.add(built.pivot);
+
+    crossFadeState = {
+        oldPivot,
+        newPivot: built.pivot,
+        built,
+        deviceType,
+        previousDeviceType,
+        startedAt: performance.now(),
+        alpha: 0,
+        raf: 0
+    };
+
+    const step = (now) => {
+        const st = crossFadeState;
+        if (!st) return;
+        const t = Math.min(1, (now - st.startedAt) / CROSS_FADE_MS);
+        st.alpha = t * t * (3 - 2 * t); // smoothstep
+        if (typeof updateCanvas === 'function') updateCanvas();
+        if (t < 1) {
+            st.raf = requestAnimationFrame(step);
+        } else {
+            finishCrossFade();
+        }
+    };
+    crossFadeState.raf = requestAnimationFrame(step);
+}
+
 // Switch to a different phone model
 function switchPhoneModel(deviceType) {
     if (!deviceConfigs[deviceType]) {
@@ -392,41 +574,25 @@ function switchPhoneModel(deviceType) {
         return;
     }
 
-    // Skip if same device and already loaded or loading
-    if (currentDeviceModel === deviceType && (phoneModelLoaded || phoneModelLoading)) {
-        return;
-    }
+    // Already on its way to this device
+    if (pendingDeviceModel === deviceType) return;
 
-    // Update current device type. Invalidate any in-flight load so its
-    // callback cannot add a second model to the scene.
-    currentDeviceModel = deviceType;
+    // Settle any fade that is still running before starting a new switch
+    if (crossFadeState) finishCrossFade();
+    if (currentDeviceModel === deviceType && (phoneModelLoaded || phoneModelLoading)) return;
+
+    const previousDeviceType = currentDeviceModel;
+    const oldPivot = phonePivot;
+    const hadModel = phoneModelLoaded && !!oldPivot;
+
+    pendingDeviceModel = deviceType;
     const loadId = ++phoneModelLoadId;
     phoneModelLoading = true;
 
-    // Remove current pivot (which contains the model) from scene
-    if (phonePivot) {
-        threeScene?.remove(phonePivot);
-        disposeObject3D(phonePivot);
-        phonePivot = null;
-        phoneModel = null;
-    }
-    // Drop anything left behind by an interrupted load/render
-    removeStrayPhonePivots(null);
+    // Note: the outgoing model stays untouched (and visible) until the
+    // incoming one is ready, so the canvas never goes blank meanwhile.
 
-    // Clean up screen plane (normally a child of the removed pivot)
-    if (customScreenPlane) {
-        if (customScreenPlane.parent) {
-            customScreenPlane.parent.remove(customScreenPlane);
-        }
-        customScreenPlane.geometry?.dispose();
-        customScreenPlane.material?.dispose();
-        customScreenPlane = null;
-    }
-
-    phoneModelLoaded = false;
-
-    // Load new model using the config
-    const config = deviceConfigs[currentDeviceModel];
+    const config = deviceConfigs[deviceType];
     const loader = new THREE.GLTFLoader();
 
     loader.load(
@@ -439,39 +605,18 @@ function switchPhoneModel(deviceType) {
             phoneModelLoading = false;
 
             const built = assemblePhoneModel(gltf.scene, deviceType);
-            phoneModel = built.model;
-            phonePivot = built.pivot;
-            customScreenPlane = built.screenPlane;
-            baseModelScale = built.baseScale;
+            applyModelAppearance(built, deviceType);
 
-            removeStrayPhonePivots(phonePivot);
-            threeScene.add(phonePivot);
-
-            phoneModelLoaded = true;
-
-            // Apply settings
-            if (typeof state !== 'undefined') {
-                updateThreeJSBackground();
-                const ss = typeof getScreenshotSettings === 'function' ? getScreenshotSettings() : state.defaults?.screenshot;
-                const rotation3D = ss?.rotation3D || { x: 0, y: 0, z: 0 };
-                setThreeJSRotation(rotation3D.x, rotation3D.y, rotation3D.z);
-
-                // Apply frame color
-                if (ss?.frameColor) {
-                    setPhoneFrameColor(ss.frameColor, currentDeviceModel);
-                }
-
-                if (state.screenshots.length > 0) {
-                    updateScreenTexture();
-                }
-
-                // Only call updateCanvas if not suppressed (e.g., during slide transitions)
-                if (typeof updateCanvas === 'function' && !window.suppressSwitchModelUpdate) {
-                    updateCanvas();
-                }
+            if (!hadModel) {
+                pendingDeviceModel = null;
+                adoptModel(built, deviceType);
+                return;
             }
 
-            console.log(deviceType + ' model loaded successfully');
+            // Drop any strays but keep the outgoing model in place
+            removeStrayPhonePivots(oldPivot);
+            startCrossFade(oldPivot, built, deviceType, previousDeviceType);
+            console.log(deviceType + ' model loaded, cross-fading');
         },
         (progress) => {
             const percent = Math.round(progress.loaded / progress.total * 100);
@@ -480,6 +625,9 @@ function switchPhoneModel(deviceType) {
         (error) => {
             if (loadId !== phoneModelLoadId) return;
             phoneModelLoading = false;
+            pendingDeviceModel = null;
+            // Keep showing the outgoing model; the UI state is rolled back
+            // by the caller on the next sync.
             console.error('Error loading ' + deviceType + ' model:', error);
         }
     );
@@ -539,7 +687,7 @@ function preloadAllPhoneModels() {
 }
 
 // Create a rounded corner version of the screenshot
-function createRoundedScreenImage(image, cornerRadius) {
+function createRoundedScreenImage(image, cornerRadius, deviceType) {
     const canvas = document.createElement('canvas');
     canvas.width = image.width;
     canvas.height = image.height;
@@ -551,22 +699,48 @@ function createRoundedScreenImage(image, cornerRadius) {
     const r = cornerRadius;
 
     ctx.beginPath();
+    // True circular corners (arcTo) — quadratic curves read as squarer
+    // corners, which shows against the device frame's curvature
     ctx.moveTo(r, 0);
-    ctx.lineTo(w - r, 0);
-    ctx.quadraticCurveTo(w, 0, w, r);
-    ctx.lineTo(w, h - r);
-    ctx.quadraticCurveTo(w, h, w - r, h);
-    ctx.lineTo(r, h);
-    ctx.quadraticCurveTo(0, h, 0, h - r);
-    ctx.lineTo(0, r);
-    ctx.quadraticCurveTo(0, 0, r, 0);
+    ctx.arcTo(w, 0, w, h, r);
+    ctx.arcTo(w, h, 0, h, r);
+    ctx.arcTo(0, h, 0, 0, r);
+    ctx.arcTo(0, 0, w, 0, r);
     ctx.closePath();
 
     // Clip to rounded rectangle and draw image
     ctx.clip();
     ctx.drawImage(image, 0, 0);
 
+    const cfg = deviceConfigs[deviceType || currentDeviceModel] || deviceConfigs.iphone;
+    if (cfg.screenCutout) drawScreenCutout(ctx, w, h, cfg.screenCutout);
+
     return canvas;
+}
+
+// Paint the physical display cutout (Dynamic Island / punch hole) over the
+// screenshot so the hardware remains visible in 3D mode.
+function drawScreenCutout(ctx, w, h, cutout) {
+    const cw = cutout.w * w;
+    const ch = cutout.h * h;
+    const cx = cutout.cx * w;
+    const cy = cutout.cy * h;
+    ctx.save();
+    ctx.fillStyle = cutout.color || '#000';
+    ctx.beginPath();
+    if (cutout.shape === 'circle') {
+        ctx.arc(cx, cy, Math.min(cw, ch) / 2, 0, Math.PI * 2);
+    } else {
+        const r = Math.min(ch, cw) / 2;
+        ctx.moveTo(cx - cw / 2 + r, cy - ch / 2);
+        ctx.lineTo(cx + cw / 2 - r, cy - ch / 2);
+        ctx.arc(cx + cw / 2 - r, cy, r, -Math.PI / 2, Math.PI / 2);
+        ctx.lineTo(cx - cw / 2 + r, cy + ch / 2);
+        ctx.arc(cx - cw / 2 + r, cy, r, Math.PI / 2, Math.PI * 1.5);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
 }
 
 // Update the screen texture with current screenshot
@@ -608,7 +782,7 @@ function updateScreenTexture() {
     // Create rounded corner version of the image using device-specific corner radius
     const config = deviceConfigs[currentDeviceModel] || deviceConfigs.iphone;
     const cornerRadius = Math.round(screenshotImage.width * config.cornerRadiusFactor);
-    const roundedImage = createRoundedScreenImage(screenshotImage, cornerRadius);
+    const roundedImage = createRoundedScreenImage(screenshotImage, cornerRadius, currentDeviceModel);
 
     screenTexture = new THREE.Texture(roundedImage);
     screenTexture.needsUpdate = true;
@@ -693,10 +867,13 @@ function animateThreeJS() {
     requestThreeJSRender();
 }
 
-// Render 3D phone only (with transparent background) to be composited
-function renderThreeJSToCanvas(targetCanvas, width, height) {
+// Render 3D phone only (with transparent background) to be composited.
+// `deviceType` overrides the config used for base rotation (cross-fades
+// render the outgoing and incoming models in the same frame).
+function renderThreeJSToCanvas(targetCanvas, width, height, deviceType) {
     if (!threeRenderer || !threeScene || !threeCamera || !phonePivot) return;
 
+    const device = deviceType || currentDeviceModel;
     const dims = { width: width || 1290, height: height || 2796 };
 
     // Store original values
@@ -710,23 +887,14 @@ function renderThreeJSToCanvas(targetCanvas, width, height) {
         // Use getScreenshotSettings() helper if available, otherwise fall back to defaults
         const ss = typeof getScreenshotSettings === 'function' ? getScreenshotSettings() : state.defaults?.screenshot;
         if (ss) {
-            // Scale: use screenshot.scale to adjust model size
-            const screenshotScale = ss.scale / 100;
-            phonePivot.scale.setScalar(screenshotScale);
+            // Scale the screen to the same view fraction as a 2D screenshot
+            const layout = threeDLayout(phonePivot, ss.scale);
+            phonePivot.scale.setScalar(layout.pivotScale);
 
-            // Position travel per ±100 must match the 2D canvas semantics:
-            // at ±100 the device just slides fully out of the view (device
-            // edge meets canvas edge), i.e. travel = (view + device) / 2.
-            // Device world size ≈ 2 high × 0.9 wide at scale 1 (same model
-            // proportions the old space approximation was based on).
-            const visibleH = 2 * threeCamera.position.z * Math.tan((threeCamera.fov / 2) * Math.PI / 180);
-            const visibleW = visibleH * threeCamera.aspect;
-            const deviceH = 2 * screenshotScale;
-            const deviceW = 0.9 * screenshotScale;
-            const travelX = (visibleW + deviceW) / 2;
-            const travelY = (visibleH + deviceH) / 2;
-            const xOffset = (ss.x / 100) * travelX;
-            const yOffset = -(ss.y / 100) * travelY; // minus keeps y positive = down
+            // Position travel per ±100: device fully exits the view at the
+            // extremes (device edge meets canvas edge)
+            const xOffset = (ss.x / 100) * layout.travelX;
+            const yOffset = -(ss.y / 100) * layout.travelY; // minus keeps y positive = down
             phonePivot.position.set(
                 xOffset + basePositionOffset.x,
                 yOffset + basePositionOffset.y,
@@ -735,7 +903,7 @@ function renderThreeJSToCanvas(targetCanvas, width, height) {
 
             // Rotation: apply 3D rotation from current screenshot settings + model base rotation
             const rotation3D = ss.rotation3D || { x: 0, y: 0, z: 0 };
-            const config = deviceConfigs[currentDeviceModel] || deviceConfigs.iphone;
+            const config = deviceConfigs[device] || deviceConfigs.iphone;
             const r = pivotRotationRadians(rotation3D, config);
             phonePivot.rotation.set(r.x, r.y, r.z);
         }
@@ -745,9 +913,12 @@ function renderThreeJSToCanvas(targetCanvas, width, height) {
     threeScene.background = null;
     threeRenderer.setClearColor(0x000000, 0); // Fully transparent clear color
 
-    // Temporarily resize renderer
+    // Temporarily resize renderer. Exports raise the supersample factor so
+    // shallow edges get extra coverage beyond 4x MSAA; the live preview
+    // stays at 1x to keep dragging responsive.
+    const factor = threeRenderSupersample > 1 ? threeRenderSupersample : 1;
     const oldSize = { width: 400, height: 700 };
-    threeRenderer.setSize(dims.width, dims.height);
+    threeRenderer.setSize(Math.round(dims.width * factor), Math.round(dims.height * factor));
     threeCamera.aspect = dims.width / dims.height;
     threeCamera.updateProjectionMatrix();
 
@@ -759,6 +930,8 @@ function renderThreeJSToCanvas(targetCanvas, width, height) {
 
     // Draw to target canvas (compositing the 3D phone onto existing content)
     const ctx = targetCanvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(threeRenderer.domElement, 0, 0, dims.width, dims.height);
 
     // Restore size, background, and model transforms
@@ -833,7 +1006,7 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
     const oldMaterial = screenPlaneToUse ? screenPlaneToUse.material : null;
     if (screenshotImage && screenPlaneToUse) {
         const cornerRadius = Math.round(screenshotImage.width * config.cornerRadiusFactor);
-        const roundedImage = createRoundedScreenImage(screenshotImage, cornerRadius);
+        const roundedImage = createRoundedScreenImage(screenshotImage, cornerRadius, screenshotDeviceType);
         const newTexture = new THREE.Texture(roundedImage);
         newTexture.needsUpdate = true;
         newTexture.encoding = THREE.sRGBEncoding;
@@ -861,18 +1034,12 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
     const r = pivotRotationRadians(rotation3D, config);
     pivotToUse.rotation.set(r.x, r.y, r.z);
 
-    // Apply scale and position (travel per ±100 matches 2D: device fully
-    // exits the view at the extremes)
-    const screenshotScale = ss.scale / 100;
-    pivotToUse.scale.setScalar(screenshotScale);
-    const visibleH = 2 * threeCamera.position.z * Math.tan((threeCamera.fov / 2) * Math.PI / 180);
-    const visibleW = visibleH * threeCamera.aspect;
-    const deviceH = 2 * screenshotScale;
-    const deviceW = 0.9 * screenshotScale;
-    const travelX = (visibleW + deviceW) / 2;
-    const travelY = (visibleH + deviceH) / 2;
-    const xOffset = (ss.x / 100) * travelX;
-    const yOffset = -(ss.y / 100) * travelY;
+    // Apply scale and position (screen sized like the 2D screenshot; travel
+    // per ±100 makes the device fully exit the view at the extremes)
+    const layout = threeDLayout(pivotToUse, ss.scale);
+    pivotToUse.scale.setScalar(layout.pivotScale);
+    const xOffset = (ss.x / 100) * layout.travelX;
+    const yOffset = -(ss.y / 100) * layout.travelY;
     pivotToUse.position.set(
         xOffset + basePositionOffset.x,
         yOffset + basePositionOffset.y,
@@ -883,9 +1050,12 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
     threeScene.background = null;
     threeRenderer.setClearColor(0x000000, 0); // Fully transparent clear color
 
-    // Temporarily resize renderer
+    // Temporarily resize renderer. Export/side previews are rendered with
+    // 2x supersampling: 4x MSAA alone leaves visible steps on edges that are
+    // nearly horizontal/vertical; the downsample adds the missing coverage.
     const oldSize = { width: 400, height: 700 };
-    threeRenderer.setSize(dims.width, dims.height);
+    const ssFactor = 2;
+    threeRenderer.setSize(dims.width * ssFactor, dims.height * ssFactor);
     threeCamera.aspect = dims.width / dims.height;
     threeCamera.updateProjectionMatrix();
 
@@ -897,6 +1067,8 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
 
     // Draw to target canvas (composite 3D phone onto existing background)
     const ctx = targetCanvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(threeRenderer.domElement, 0, 0, dims.width, dims.height);
 
     // Restore everything
@@ -1015,9 +1187,36 @@ function disposeThreeJS() {
 // (3D only).
 let isDragging3D = false;
 let isAltDragging = false;
+let isPanningCanvas = false;
 let lastMouseX = 0;
 let lastMouseY = 0;
 let dragUpdatePending = false;
+
+// Layout metrics for a scale percentage: the SCREEN (not the shell) is
+// sized to the same fraction of the view as a 2D screenshot, so 70% looks
+// identically large in Frameless and device modes. Travel per ±100 keeps
+// the "device fully exits the view" semantics using the real frame size.
+function threeDLayout(pivot, scalePercent) {
+    const visibleH = 2 * threeCamera.position.z *
+        Math.tan((threeCamera.fov / 2) * Math.PI / 180);
+    // The render camera's aspect is temporarily switched to the target
+    // canvas ratio while compositing — measure THAT, not the preview
+    // camera's, or the horizontal travel comes out too large
+    const canvas = document.getElementById('preview-canvas');
+    const aspect = (canvas && canvas.height) ? canvas.width / canvas.height : threeCamera.aspect;
+    const visibleW = visibleH * aspect;
+    const u = (pivot && pivot.userData) || {};
+    const screenH1 = u.screenHeightAtScale1 || 2;
+    const frameH1 = u.frameHeightAtScale1 || 3.75;
+    const frameW1 = u.frameWidthAtScale1 || 1.7;
+    const s = (scalePercent || 0) / 100;
+    const pivotScale = Math.max((visibleH * s) / Math.max(screenH1, 1e-6), 1e-4);
+    return {
+        pivotScale,
+        travelX: Math.max((visibleW + frameW1 * pivotScale) / 2, 0.05),
+        travelY: Math.max((visibleH + frameH1 * pivotScale) / 2, 0.05)
+    };
+}
 
 function getUse3D() {
     if (typeof getScreenshotSettings === 'function') {
@@ -1031,17 +1230,32 @@ function setup3DCanvasInteraction() {
     const canvas = document.getElementById('preview-canvas');
     if (!canvas) return;
 
-    canvas.addEventListener('mousedown', (e) => {
+    canvas.addEventListener('pointerdown', (e) => {
         if (typeof state === 'undefined') return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
         isDragging3D = true;
+        // Ctrl/⌘+drag pans the whole canvas view instead of the device
+        isPanningCanvas = !!(e.ctrlKey || e.metaKey);
         // Rotation only applies to the 3D device; 2D drag is always move
-        isAltDragging = e.altKey && getUse3D();
+        isAltDragging = e.altKey && getUse3D() && !isPanningCanvas;
         lastMouseX = e.clientX;
         lastMouseY = e.clientY;
+        // Capture the pointer so the drag keeps working when the cursor
+        // leaves the canvas (even outside the window) until the button
+        // is released
+        try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events */ }
         canvas.style.cursor = 'grabbing';
     });
 
-    canvas.addEventListener('mousemove', (e) => {
+    canvas.addEventListener('pointermove', (e) => {
+        if (!isDragging3D || typeof state === 'undefined') return;
+        if (isPanningCanvas) {
+            // Ctrl/⌘+drag: pan the canvas view
+            window.appCanvasPanBy?.(e.clientX - lastMouseX, e.clientY - lastMouseY);
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
+            return;
+        }
         if (!isDragging3D || typeof state === 'undefined') return;
         // Don't move the screenshot while dragging an element
         const wrapper = document.getElementById('canvas-wrapper');
@@ -1089,17 +1303,12 @@ function setup3DCanvasInteraction() {
                 // Same travel-per-100 the positioning code uses.
                 const container = document.getElementById('threejs-container');
                 const h = (container && container.clientHeight) || rect.height;
-                const visibleH = 2 * (threeCamera ? threeCamera.position.z : 6) *
-                    Math.tan(((threeCamera ? threeCamera.fov : 35) / 2) * Math.PI / 180);
-                const visibleW = visibleH * (threeCamera ? threeCamera.aspect : 400 / 700);
+                const visibleH = 2 * threeCamera.position.z *
+                    Math.tan((threeCamera.fov / 2) * Math.PI / 180);
                 const pxPerWorld = h / visibleH;
-                const scale = (ss.scale || 70) / 100;
-                const deviceH = 2 * scale;
-                const deviceW = 0.9 * scale;
-                const travelX = Math.max((visibleW + deviceW) / 2, 0.05);
-                const travelY = Math.max((visibleH + deviceH) / 2, 0.05);
-                factorX = 100 / (travelX * pxPerWorld);
-                factorY = 100 / (travelY * pxPerWorld);
+                const layout = threeDLayout(phonePivot, ss.scale || 70);
+                factorX = 100 / (layout.travelX * pxPerWorld);
+                factorY = 100 / (layout.travelY * pxPerWorld);
             }
 
             ss.x = Math.max(-100, Math.min(100, ss.x + deltaX * factorX));
@@ -1124,25 +1333,23 @@ function setup3DCanvasInteraction() {
         }
     });
 
-    canvas.addEventListener('mouseup', () => {
+    const endCanvasDrag = () => {
         if (isDragging3D) {
             isDragging3D = false;
             isAltDragging = false;
+            isPanningCanvas = false;
             canvas.style.cursor = 'grab';
         }
-    });
-
-    canvas.addEventListener('mouseleave', () => {
-        if (isDragging3D) {
-            isDragging3D = false;
-            isAltDragging = false;
-            canvas.style.cursor = '';
-        }
-    });
+    };
+    canvas.addEventListener('pointerup', endCanvasDrag);
+    canvas.addEventListener('pointercancel', endCanvasDrag);
 
     // Draggable in every device mode — show the move cursor on hover
     canvas.addEventListener('mouseenter', () => {
         canvas.style.cursor = 'grab';
+    });
+    canvas.addEventListener('mouseleave', () => {
+        if (!isDragging3D) canvas.style.cursor = '';
     });
 }
 

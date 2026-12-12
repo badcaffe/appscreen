@@ -41,24 +41,24 @@
                border-right: 1px solid var(--separator); padding: 16px 14px; }
         .nav-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px;
                     border: none; background: transparent; border-radius: 6px;
-                    color: var(--text-primary); font-size: 13px; text-align: left; cursor: pointer; }
+                    color: var(--text-primary); font-size: calc(13px * var(--ui-font-scale, 1)); text-align: left; cursor: pointer; }
         .nav-item:hover { background: var(--bg-control); }
         .nav-item.active { background: rgba(10,132,255,0.15); color: var(--accent); font-weight: 600; }
         .panels { flex: 1; min-width: 0; overflow-y: auto; padding: 16px 20px; }
         .panel { display: none; }
         .panel.active { display: block; }
-        h4 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
-        .desc { font-size: 12px; color: var(--text-secondary); line-height: 1.5; margin-bottom: 12px; }
+        h4 { font-size: calc(14px * var(--ui-font-scale, 1)); font-weight: 600; margin-bottom: 6px; }
+        .desc { font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); line-height: 1.5; margin-bottom: 12px; }
         select, input[type="text"], input[type="password"] {
             width: 100%; padding: 7px 10px; background: var(--bg-control);
             color: var(--text-primary); border: 1px solid var(--separator);
-            border-radius: 6px; font-size: 13px; outline: none;
+            border-radius: 6px; font-size: calc(13px * var(--ui-font-scale, 1)); outline: none;
         }
         select:focus, input:focus { border-color: var(--accent); }
         .section { background: var(--bg-panel); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
         .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; }
-        .row-title { font-size: 13px; font-weight: 600; }
-        .row-desc { display: block; font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
+        .row-title { font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 600; }
+        .row-desc { display: block; font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-secondary); margin-top: 2px; }
         .row-control { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
         .appearance-block { padding: 10px 0; }
         .appearance-block .row-desc { display: block; margin-top: 2px; }
@@ -66,11 +66,11 @@
         .theme-card { flex: 1; padding: 12px 8px; display: flex; flex-direction: column;
                       align-items: center; gap: 7px; background: transparent;
                       border: 1px solid var(--separator); border-radius: 10px;
-                      color: var(--text-secondary); font-size: 13px; cursor: pointer; }
+                      color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; }
         .theme-card:hover { border-color: var(--accent); }
         .theme-card.active { background: var(--bg-control); border-color: var(--separator); color: var(--text-primary); }
         .theme-card svg { width: 20px; height: 20px; }
-        .unit { font-size: 12px; color: var(--text-secondary); }
+        .unit { font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); }
 
         .seg {
             display: flex;
@@ -82,7 +82,7 @@
 
         .seg button {
             padding: 5px 12px;
-            font-size: 12px;
+            font-size: calc(12px * var(--ui-font-scale, 1));
             border: none;
             border-radius: 5px;
             background: transparent;
@@ -101,16 +101,16 @@
         .input-group input { flex: 1; }
         .show-key { padding: 7px 10px; background: var(--bg-control); color: var(--text-secondary);
                     border: 1px solid var(--separator); border-radius: 6px; cursor: pointer; }
-        .status { font-size: 11px; min-height: 14px; margin-bottom: 8px; }
+        .status { font-size: calc(11px * var(--ui-font-scale, 1)); min-height: 14px; margin-bottom: 8px; }
         .status.success { color: #34c759; }
         .model-group { margin-bottom: 10px; }
-        .model-label { font-size: 12px; color: var(--text-secondary); display: block; margin-bottom: 5px; }
-        .key-link { font-size: 12px; color: var(--accent); text-decoration: none;
+        .model-label { font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); display: block; margin-bottom: 5px; }
+        .key-link { font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--accent); text-decoration: none;
                     display: inline-flex; align-items: center; gap: 5px; }
         .key-link:hover { text-decoration: underline; }
         .footer { flex-shrink: 0; display: flex; justify-content: flex-end; gap: 10px;
                   padding: 14px 20px; border-top: 1px solid var(--separator); }
-        .btn { padding: 8px 18px; border-radius: 8px; font-size: 13px; font-weight: 500;
+        .btn { padding: 8px 18px; border-radius: 8px; font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 500;
                cursor: pointer; border: none; }
         .btn-cancel { background: var(--bg-control); color: var(--text-primary); }
         .btn-save { background: var(--accent); color: white; }
@@ -170,7 +170,7 @@
                     <h4>AI Translation Provider</h4>
                     <p class="desc">Choose which AI provider to use for translations. API keys are stored locally on your machine.</p>
                     <select id="ai-provider-select"></select>
-                    <p id="region-note" style="display: none; font-size: 11px; color: #ff9f0a; line-height: 1.4; margin-top: 8px;"></p>
+                    <p id="region-note" style="display: none; font-size: calc(11px * var(--ui-font-scale, 1)); color: #ff9f0a; line-height: 1.4; margin-top: 8px;"></p>
                 </div>
                 <div id="provider-sections"></div>
             </div>
@@ -189,8 +189,9 @@
         const UI_FONT_SCALES = { small: 1, medium: 1.1, large: 1.25 };
         function applyUiFontScale(level) {
             const scale = UI_FONT_SCALES[level] || 1;
-            document.documentElement.style.zoom = scale;
-            document.documentElement.style.setProperty('--ui-zoom', scale);
+            document.documentElement.style.zoom = '';
+            document.documentElement.style.removeProperty('--ui-zoom');
+            document.documentElement.style.setProperty('--ui-font-scale', scale);
         }
 
         (function () {

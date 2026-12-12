@@ -36,6 +36,7 @@
 
         // ===== Tabs & panel headers =====
         'Screenshots': '截图',
+        'Previews': '预览',
         'Background': '背景',
         'Device': '设备',
         'Text': '文本',
@@ -48,6 +49,7 @@
 
         // ===== Left sidebar =====
         'New Project': '新建项目',
+        'Select Project': '选择项目',
         'Add Screenshots': '添加截图',
         'Drop or click to browse': '拖入或点击选择',
         'Blank Screen': '空白页',
@@ -137,6 +139,11 @@
         'Popular': '常用',
         'System': '系统',
         'All': '全部',
+        'Others': '其他',
+        'Other Devices': '其他设备',
+        'Collapse Sidebar': '收起边栏',
+        'Expand Sidebar': '展开边栏',
+        'Coming soon': '即将推出',
         'Font Size': '字号',
         'Text Color': '文本颜色',
         'Font Weight': '字重',
@@ -436,6 +443,23 @@
         'Thai': '泰语',
         'Vietnamese': '越南语',
         'Indonesian': '印度尼西亚语',
+
+        // ===== Library size groups =====
+        '{n} files': '{n} 个文件',
+        'Unmatched': '未匹配',
+        'iPhone 14 (Face ID)': 'iPhone 14（面容 ID）',
+        'iPhone 14 Plus (Face ID)': 'iPhone 14 Plus（面容 ID）',
+        'iPhone 15/16 & 14/15 Pro (Dynamic Island)': 'iPhone 15/16 & 14/15 Pro（灵动岛）',
+        'iPhone 14/15 Pro Max & 15/16 plus (Dynamic Island)': 'iPhone 14/15 Pro Max & 15/16 Plus（灵动岛）',
+        'iPhone 16/17/18 Pro (Dynamic Island)': 'iPhone 16/17/18 Pro（灵动岛）',
+        'iPhone 16/17/18 Pro Max (Dynamic Island)': 'iPhone 16/17/18 Pro Max（灵动岛）',
+        'Other': '其他',
+
+        // ===== Canvas zoom =====
+        'Zoom In': '放大',
+        'Zoom Out': '缩小',
+        'Actual Size': '实际大小',
+        'Reset zoom to 1:1': '重置缩放为 1:1',
 
         // ===== Main window title =====
         'App Store Screenshot Generator': 'App Store 截图生成器',

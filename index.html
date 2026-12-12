@@ -66,6 +66,15 @@
                         case 'save-project':
                             saveProjectNow();
                             break;
+                        case 'zoom-in':
+                            window.appZoomIn?.();
+                            break;
+                        case 'zoom-out':
+                            window.appZoomOut?.();
+                            break;
+                        case 'zoom-reset':
+                            window.appZoomReset?.();
+                            break;
                     }
                 });
 
@@ -96,16 +105,14 @@
             <div class="app-toolbar-center">
                 <div class="canvas-statusbar" id="canvas-statusbar">
                     <span id="statusbar-device"></span>
-                    <span class="canvas-statusbar-sep"></span>
-                    <span id="statusbar-dims"></span>
                 </div>
             </div>
             <div class="app-toolbar-right">
                 <div class="language-picker" id="language-picker">
                     <button class="language-btn" id="language-btn" title="Language">
                         <span class="language-btn-label" id="language-btn-label">English (US)</span>
-                        <svg class="language-btn-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                            <polyline points="6 9 12 15 18 9"/>
+                        <svg class="language-btn-chevron lucide lucide-chevron-down" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="m6 9 6 6 6-6"/>
                         </svg>
                     </button>
                     <div class="language-menu" id="language-menu">
@@ -130,47 +137,47 @@
                 </div>
                 <div class="tabs">
                         <button class="tab" data-tab="library" title="Screenshots">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
+                            <svg class="lucide lucide-folder" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
                             </svg>
                             <span>Screenshots</span>
                         </button>
                         <button class="tab active" data-tab="background" title="Background">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <rect x="3" y="3" width="18" height="18" rx="2"/>
-                                <circle cx="8.5" cy="8.5" r="1.5"/>
-                                <path d="M21 15l-5-5L5 21"/>
+                            <svg class="lucide lucide-image" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>
+                                <circle cx="9" cy="9" r="2"/>
+                                <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
                             </svg>
                             <span>Background</span>
                         </button>
                         <button class="tab" data-tab="screenshot" title="Device">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <rect x="5" y="2" width="14" height="20" rx="2"/>
-                                <line x1="12" y1="18" x2="12" y2="18"/>
+                            <svg class="lucide lucide-smartphone" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="6" y="2" width="12" height="20" rx="2" ry="2"/>
+                                <path d="M12 18h.01"/>
                             </svg>
                             <span>Device</span>
                         </button>
                         <button class="tab" data-tab="text" title="Text">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M4 7V4h16v3"/>
-                                <path d="M9 20h6"/>
+                            <svg class="lucide lucide-type" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <path d="M12 4v16"/>
+                                <path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/>
+                                <path d="M9 20h6"/>
                             </svg>
                             <span>Text</span>
                         </button>
                         <button class="tab" data-tab="elements" title="Elements">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <rect x="3" y="3" width="7" height="7"/>
-                                <rect x="14" y="3" width="7" height="7"/>
-                                <rect x="3" y="14" width="7" height="7"/>
-                                <path d="M17.5 14v7M14 17.5h7"/>
+                            <svg class="lucide lucide-layout-grid" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect width="7" height="7" x="3" y="3" rx="1"/>
+                                <rect width="7" height="7" x="14" y="3" rx="1"/>
+                                <rect width="7" height="7" x="14" y="14" rx="1"/>
+                                <rect width="7" height="7" x="3" y="14" rx="1"/>
                             </svg>
                             <span>Elements</span>
                         </button>
                         <button class="tab" data-tab="popouts" title="Popouts">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <rect x="2" y="6" width="14" height="12" rx="2"/>
-                                <rect x="10" y="2" width="12" height="10" rx="2"/>
+                            <svg class="lucide lucide-copy" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
+                                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
                             </svg>
                             <span>Popouts</span>
                         </button>
@@ -178,20 +185,31 @@
             </div>
         </div>
 
+        <button class="sidebar-toggle-btn" id="sidebar-toggle-btn" type="button" title="Collapse Sidebar" aria-label="Collapse Sidebar" aria-expanded="true">
+            <!-- Lucide panel-left: same icon in both expanded/collapsed states -->
+            <svg class="sidebar-toggle-icon lucide lucide-panel-left" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect width="18" height="18" x="3" y="3" rx="2"/>
+                <path d="M9 3v18"/>
+            </svg>
+        </button>
+
         <!-- Left Sidebar - Screenshots -->
         <div class="sidebar">
-            <div class="sidebar-content">
-
-                <div class="project-toolbar">
-                    <button class="project-btn project-new-btn" id="new-project-btn" title="New Project">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M12 5v14M5 12h14"/>
-                        </svg>
-                    </button>
+            <div class="project-toolbar">
+                <div class="project-selector" id="project-selector">
+                    <!-- Project dropdown rendered by JS -->
                 </div>
+                <button class="project-btn project-new-btn" id="new-project-btn" title="New Project">
+                    <svg class="lucide lucide-plus" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M5 12h14"/>
+                        <path d="M12 5v14"/>
+                    </svg>
+                </button>
+            </div>
 
-                <div class="project-accordion" id="project-accordion">
-                    <!-- Project rows rendered by JS -->
+            <div class="sidebar-content">
+                <div class="project-tree" id="project-tree">
+                    <!-- Project tree rendered by JS -->
                 </div>
 
                 <div id="screenshot-section">
@@ -230,7 +248,7 @@
                         <div class="output-size-dropdown" id="output-size-dropdown">
                             <button class="output-size-trigger" id="output-size-trigger">
                                 <div class="output-size-info">
-                                    <span class="output-size-name" id="output-size-name">iPhone 6.9"</span>
+                                    <span class="output-size-name" id="output-size-name">iPhone with Dynamic Island (large display)</span>
                                     <span class="output-size-dims" id="output-size-dims">1320 × 2868</span>
                                 </div>
                                 <svg class="dropdown-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -238,47 +256,84 @@
                                 </svg>
                             </button>
                             <div class="output-size-menu" id="output-size-menu">
-                                <div class="device-option selected" data-device="iphone-6.9">
-                                    <span class="device-option-name">iPhone 6.9"</span>
+                                <div class="device-option selected" data-device="iphone-di-large" data-full-name="iPhone with Dynamic Island (large display)">
+                                    <div class="device-option-label">
+                                        <span class="device-option-name">iPhone with Dynamic Island</span>
+                                        <span class="device-option-subtitle">Large display</span>
+                                    </div>
                                     <span class="device-option-size">1320 × 2868</span>
                                 </div>
-                                <div class="device-option" data-device="iphone-6.7">
-                                    <span class="device-option-name">iPhone 6.7"</span>
-                                    <span class="device-option-size">1290 × 2796</span>
+                                <div class="device-option" data-device="iphone-di-medium" data-full-name="iPhone with Dynamic Island (medium display)">
+                                    <div class="device-option-label">
+                                        <span class="device-option-name">iPhone with Dynamic Island</span>
+                                        <span class="device-option-subtitle">Medium display</span>
+                                    </div>
+                                    <span class="device-option-size">1206 × 2622</span>
                                 </div>
-                                <div class="device-option" data-device="iphone-6.5">
-                                    <span class="device-option-name">iPhone 6.5"</span>
+                                <div class="device-option" data-device="iphone-fid-large" data-full-name="iPhone with Face ID (large display)">
+                                    <div class="device-option-label">
+                                        <span class="device-option-name">iPhone with Face ID</span>
+                                        <span class="device-option-subtitle">Large display</span>
+                                    </div>
                                     <span class="device-option-size">1284 × 2778</span>
                                 </div>
-                                <div class="device-option" data-device="iphone-5.5">
-                                    <span class="device-option-name">iPhone 5.5"</span>
-                                    <span class="device-option-size">1242 × 2208</span>
+                                <div class="device-option" data-device="iphone-fid-medium" data-full-name="iPhone with Face ID (medium display)">
+                                    <div class="device-option-label">
+                                        <span class="device-option-name">iPhone with Face ID</span>
+                                        <span class="device-option-subtitle">Medium display</span>
+                                    </div>
+                                    <span class="device-option-size">1170 × 2532</span>
+                                </div>
+                                <div class="device-option" data-device="iphone-duo">
+                                    <span class="device-option-name">iPhone Duo</span>
+                                    <span class="device-option-size">2007 × 2853</span>
                                 </div>
                                 <div class="output-size-divider"></div>
-                                <div class="device-option" data-device="ipad-12.9">
-                                    <span class="device-option-name">iPad 12.9"</span>
+                                <div class="device-option" data-device="ipad-13" data-full-name='iPad (13" display)'>
+                                    <div class="device-option-label">
+                                        <span class="device-option-name">iPad</span>
+                                        <span class="device-option-subtitle">13" display</span>
+                                    </div>
+                                    <span class="device-option-size">2064 × 2752</span>
+                                </div>
+                                <div class="device-option" data-device="ipad-12.9" data-full-name='iPad Pro (2nd Gen) (12.9" display)'>
+                                    <div class="device-option-label">
+                                        <span class="device-option-name">iPad Pro (2nd Gen)</span>
+                                        <span class="device-option-subtitle">12.9" display</span>
+                                    </div>
                                     <span class="device-option-size">2048 × 2732</span>
                                 </div>
-                                <div class="device-option" data-device="ipad-11">
-                                    <span class="device-option-name">iPad 11"</span>
+                                <div class="device-option" data-device="ipad-11" data-full-name='iPad (11" display)'>
+                                    <div class="device-option-label">
+                                        <span class="device-option-name">iPad</span>
+                                        <span class="device-option-subtitle">11" display</span>
+                                    </div>
                                     <span class="device-option-size">1668 × 2388</span>
                                 </div>
                                 <div class="output-size-divider"></div>
-                                <div class="device-option" data-device="android-phone">
-                                    <span class="device-option-name">Android Phone</span>
-                                    <span class="device-option-size">1080 × 1920</span>
-                                </div>
-                                <div class="device-option" data-device="android-phone-hd">
-                                    <span class="device-option-name">Android Phone HD</span>
-                                    <span class="device-option-size">1440 × 2560</span>
-                                </div>
-                                <div class="device-option" data-device="android-tablet-7">
-                                    <span class="device-option-name">Android Tablet 7"</span>
-                                    <span class="device-option-size">1200 × 1920</span>
-                                </div>
-                                <div class="device-option" data-device="android-tablet-10">
-                                    <span class="device-option-name">Android Tablet 10"</span>
-                                    <span class="device-option-size">1600 × 2560</span>
+                                <button type="button" class="output-size-group-toggle" id="other-devices-toggle" aria-expanded="false" aria-controls="other-devices-submenu">
+                                    <span class="output-size-group-name">Other Devices</span>
+                                    <svg class="output-size-group-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <polyline points="9 6 15 12 9 18"/>
+                                    </svg>
+                                </button>
+                                <div class="output-size-submenu" id="other-devices-submenu">
+                                    <div class="device-option" data-device="android-phone">
+                                        <span class="device-option-name">Android Phone</span>
+                                        <span class="device-option-size">1080 × 1920</span>
+                                    </div>
+                                    <div class="device-option" data-device="android-phone-hd">
+                                        <span class="device-option-name">Android Phone HD</span>
+                                        <span class="device-option-size">1440 × 2560</span>
+                                    </div>
+                                    <div class="device-option" data-device="android-tablet-7">
+                                        <span class="device-option-name">Android Tablet 7"</span>
+                                        <span class="device-option-size">1200 × 1920</span>
+                                    </div>
+                                    <div class="device-option" data-device="android-tablet-10">
+                                        <span class="device-option-name">Android Tablet 10"</span>
+                                        <span class="device-option-size">1600 × 2560</span>
+                                    </div>
                                 </div>
                                 <div class="output-size-divider"></div>
                                 <div class="device-option" data-device="web-og">
@@ -364,15 +419,21 @@
                 <span class="panel-title" id="panel-title">Background</span>
                 <div class="library-view-toggle" id="library-view-toggle" style="display: none;">
                     <button class="view-btn active" data-view="list" title="List">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
-                            <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+                        <svg class="lucide lucide-list" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M3 5h.01"/>
+                            <path d="M3 12h.01"/>
+                            <path d="M3 19h.01"/>
+                            <path d="M8 5h13"/>
+                            <path d="M8 12h13"/>
+                            <path d="M8 19h13"/>
                         </svg>
                     </button>
                     <button class="view-btn" data-view="grid" title="Grid">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/>
-                            <rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>
+                        <svg class="lucide lucide-layout-grid" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect width="7" height="7" x="3" y="3" rx="1"/>
+                            <rect width="7" height="7" x="14" y="3" rx="1"/>
+                            <rect width="7" height="7" x="14" y="14" rx="1"/>
+                            <rect width="7" height="7" x="3" y="14" rx="1"/>
                         </svg>
                     </button>
                 </div>
@@ -382,9 +443,11 @@
                 <div class="library-header">
                     <span id="library-folder">Screenshots folder</span>
                     <button class="library-refresh" id="library-refresh" title="Refresh">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M23 4v6h-6M1 20v-6h6"/>
-                            <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>
+                        <svg class="lucide lucide-refresh-cw" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
+                            <path d="M21 3v5h-5"/>
+                            <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>
+                            <path d="M8 16H3v5"/>
                         </svg>
                     </button>
                 </div>
@@ -566,56 +629,6 @@
                     </div>
                 </div>
 
-                <div class="control-group">
-                    <label class="control-label">Screenshot Scale</label>
-                    <div class="control-row">
-                        <input type="range" id="screenshot-scale" min="20" max="150" value="80">
-                        <span class="range-value" id="screenshot-scale-value">80%</span>
-                    </div>
-                </div>
-
-                <div class="control-group">
-                    <label class="control-label">Vertical Position</label>
-                    <div class="control-row">
-                        <input type="range" id="screenshot-y" min="-100" max="100" value="5">
-                        <span class="range-value" id="screenshot-y-value">5%</span>
-                    </div>
-                </div>
-
-                <div class="control-group">
-                    <label class="control-label">Horizontal Position</label>
-                    <div class="control-row">
-                        <input type="range" id="screenshot-x" min="-100" max="100" value="0">
-                        <span class="range-value" id="screenshot-x-value">50%</span>
-                    </div>
-                </div>
-
-                <div class="divider"></div>
-
-                <div id="rotation-3d-options" style="display: none;">
-                    <div class="control-group">
-                        <label class="control-label">Rotation X (Tilt)</label>
-                        <div class="control-row">
-                            <input type="range" id="rotation-3d-x" min="-45" max="45" value="0">
-                            <span class="range-value" id="rotation-3d-x-value">0°</span>
-                        </div>
-                    </div>
-                    <div class="control-group">
-                        <label class="control-label">Rotation Y (Turn)</label>
-                        <div class="control-row">
-                            <input type="range" id="rotation-3d-y" min="-45" max="45" value="0">
-                            <span class="range-value" id="rotation-3d-y-value">0°</span>
-                        </div>
-                    </div>
-                    <div class="control-group">
-                        <label class="control-label">Rotation Z (Roll)</label>
-                        <div class="control-row">
-                            <input type="range" id="rotation-3d-z" min="-90" max="90" value="0">
-                            <span class="range-value" id="rotation-3d-z-value">0°</span>
-                        </div>
-                    </div>
-                </div>
-
                 <div id="position-presets-section">
                 <div class="control-group">
                     <div class="preset-dropdown" id="position-preset-dropdown">
@@ -681,33 +694,62 @@
                 </div>
                 </div><!-- end position-presets-section -->
 
+                <div class="control-group">
+                    <label class="control-label">Screenshot Scale</label>
+                    <div class="control-row">
+                        <input type="range" id="screenshot-scale" min="20" max="150" value="80">
+                        <span class="range-value" id="screenshot-scale-value">80%</span>
+                    </div>
+                </div>
+
+                <div class="control-group">
+                    <label class="control-label">Vertical Position</label>
+                    <div class="control-row">
+                        <input type="range" id="screenshot-y" min="-100" max="100" value="5">
+                        <span class="range-value" id="screenshot-y-value">5%</span>
+                    </div>
+                </div>
+
+                <div class="control-group">
+                    <label class="control-label">Horizontal Position</label>
+                    <div class="control-row">
+                        <input type="range" id="screenshot-x" min="-100" max="100" value="0">
+                        <span class="range-value" id="screenshot-x-value">50%</span>
+                    </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div id="rotation-3d-options" style="display: none;">
+                    <div class="control-group">
+                        <label class="control-label">Rotation X (Tilt)</label>
+                        <div class="control-row">
+                            <input type="range" id="rotation-3d-x" min="-45" max="45" value="0">
+                            <span class="range-value" id="rotation-3d-x-value">0°</span>
+                        </div>
+                    </div>
+                    <div class="control-group">
+                        <label class="control-label">Rotation Y (Turn)</label>
+                        <div class="control-row">
+                            <input type="range" id="rotation-3d-y" min="-45" max="45" value="0">
+                            <span class="range-value" id="rotation-3d-y-value">0°</span>
+                        </div>
+                    </div>
+                    <div class="control-group">
+                        <label class="control-label">Rotation Z (Roll)</label>
+                        <div class="control-row">
+                            <input type="range" id="rotation-3d-z" min="-90" max="90" value="0">
+                            <span class="range-value" id="rotation-3d-z-value">0°</span>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="divider"></div>
 
                 <div class="control-group" id="frame-color-section" style="display: none;">
                     <label class="control-label">Device Frame Color</label>
                     <div class="frame-color-swatches" id="frame-color-swatches"></div>
                 </div>
-
-                <div id="2d-only-settings">
-                    <div class="divider"></div>
-
-                    <div class="control-group">
-                        <label class="control-label">Corner Radius</label>
-                        <div class="control-row">
-                            <input type="range" id="corner-radius" min="0" max="100" value="32">
-                            <span class="range-value" id="corner-radius-value">32px</span>
-                        </div>
-                    </div>
-
-                    <div class="control-group">
-                        <label class="control-label">Tilt / Rotation</label>
-                        <div class="control-row">
-                            <input type="range" id="screenshot-rotation" min="-90" max="90" value="0">
-                            <span class="range-value" id="screenshot-rotation-value">0°</span>
-                        </div>
-                    </div>
-
-                    <div class="divider"></div>
 
                 <div class="control-group">
                     <div class="toggle-row collapsible" data-target="shadow-options">
@@ -760,6 +802,35 @@
                 </div>
 
                 <div class="divider"></div>
+
+                <div id="2d-only-settings">
+                    <div class="divider"></div>
+
+                    <div class="control-group">
+                        <label class="control-label">Corner Radius</label>
+                        <div class="control-row">
+                            <input type="range" id="corner-radius" min="0" max="100" value="32">
+                            <span class="range-value" id="corner-radius-value">32px</span>
+                        </div>
+                    </div>
+
+                    <div class="control-group">
+                        <label class="control-label">Tilt / Rotation</label>
+                        <div class="control-row">
+                            <input type="range" id="screenshot-rotation" min="-90" max="90" value="0">
+                            <span class="range-value" id="screenshot-rotation-value">0°</span>
+                        </div>
+                    </div>
+
+                    <div class="control-group">
+                        <label class="control-label">Perspective</label>
+                        <div class="control-row">
+                            <input type="range" id="screenshot-perspective" min="-100" max="100" value="0">
+                            <span class="range-value" id="screenshot-perspective-value">0</span>
+                        </div>
+                    </div>
+
+                    <div class="divider"></div>
 
                 <div class="control-group">
                     <div class="toggle-row collapsible collapsed" data-target="frame-options">
@@ -1047,7 +1118,7 @@
                         Text
                     </button>
                     <button class="add-element-btn" id="add-emoji-btn">
-                        <span style="font-size: 16px; line-height: 1;">😀</span>
+                        <span style="font-size: calc(16px * var(--ui-font-scale, 1)); line-height: 1;">😀</span>
                         Emoji
                     </button>
                     <button class="add-element-btn" id="add-icon-btn">
@@ -1559,7 +1630,7 @@
             </div>
             <h3 class="modal-title">Generate Magical Titles</h3>
             <p class="modal-message">This will use AI to analyze your screenshots and generate marketing headlines and subheadlines for each screen.</p>
-            <p class="modal-message" style="margin-top: 8px; font-size: 12px; color: var(--text-tertiary);">Screenshots: <span id="magical-titles-count">0</span> · Provider: <span id="magical-titles-provider">-</span></p>
+            <p class="modal-message" style="margin-top: 8px; font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary);">Screenshots: <span id="magical-titles-count">0</span> · Provider: <span id="magical-titles-provider">-</span></p>
             <div class="translate-source" style="margin-top: 16px;">
                 <label class="control-label">Generate titles in</label>
                 <select id="magical-titles-language" style="margin-bottom: 0;">
@@ -1624,36 +1695,6 @@
             <div class="modal-buttons">
                 <button class="modal-btn modal-btn-cancel" id="translate-modal-cancel">Cancel</button>
                 <button class="modal-btn modal-btn-confirm" id="translate-modal-apply" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);">Apply Translations</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Languages Modal -->
-    <div class="modal-overlay" id="languages-modal">
-        <div class="modal languages-modal">
-            <div class="modal-header">
-                <h3 class="modal-title">Project Languages</h3>
-                <button class="modal-close" id="languages-modal-close">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M18 6L6 18M6 6l12 12"/>
-                    </svg>
-                </button>
-            </div>
-
-            <p class="modal-message">Manage the languages available for text in this project.</p>
-
-            <div class="languages-list" id="languages-list">
-                <!-- Languages will be populated by JS -->
-            </div>
-
-            <div class="add-language-section">
-                <select id="add-language-select" class="control-select">
-                    <option value="">Add a language...</option>
-                </select>
-            </div>
-
-            <div class="modal-buttons">
-                <button class="modal-btn modal-btn-confirm" id="languages-modal-done" style="background: var(--accent);">Done</button>
             </div>
         </div>
     </div>

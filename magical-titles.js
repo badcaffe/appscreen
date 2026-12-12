@@ -412,7 +412,7 @@ Write all titles in ${langName}.`;
                 </div>
                 <h3 class="modal-title">${t('Generating Magical Titles...')}</h3>
                 <p id="magical-titles-status" style="color: var(--text-secondary); margin-top: 8px;">${t('Analyzing {n} screenshots with AI...', { n: images.length })}</p>
-                <p id="magical-titles-detail" style="color: var(--text-tertiary); font-size: 12px; margin-top: 4px;">${t('Using {provider}', { provider: providerConfig.name })}</p>
+                <p id="magical-titles-detail" style="color: var(--text-tertiary); font-size: calc(12px * var(--ui-font-scale, 1)); margin-top: 4px;">${t('Using {provider}', { provider: providerConfig.name })}</p>
             </div>
         </div>
     `;
