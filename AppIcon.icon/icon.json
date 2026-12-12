@@ -7,8 +7,8 @@
       "hidden" : false,
       "layers" : [
         {
-          "image-name" : "ShotsUnoInternal 6.png",
-          "name" : "ShotsUnoInternal 6",
+          "image-name" : "ShotsUnoInternal.png",
+          "name" : "ShotsUnoInternal",
           "position" : {
             "scale" : 0.8,
             "translation-in-points" : [
