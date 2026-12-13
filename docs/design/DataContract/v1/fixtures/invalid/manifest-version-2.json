@@ -1,0 +1,10 @@
+{
+  "schema": "manifest.schema.json",
+  "instance": {
+    "format": "com.shotsuno.project",
+    "formatVersion": 2,
+    "projectId": "01ARZ3NDEKTSV4RRFFQ69G5FAS",
+    "createdAt": "2026-12-13T00:00:00Z",
+    "defaultLocale": "en-US"
+  }
+}

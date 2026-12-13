@@ -1,0 +1,7 @@
+{
+  "fixture": "typography-invalid-weight.json",
+  "layer": "schema",
+  "schemaFile": "typography.schema.json",
+  "keyword": "maximum",
+  "instancePath": "/roles/headline/font/weight"
+}

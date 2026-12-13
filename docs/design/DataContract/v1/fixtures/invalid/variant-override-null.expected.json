@@ -1,0 +1,7 @@
+{
+  "fixture": "variant-override-null.json",
+  "layer": "schema",
+  "schemaFile": "variant.schema.json",
+  "keyword": "type",
+  "instancePath": "/overrides/headline/visible"
+}

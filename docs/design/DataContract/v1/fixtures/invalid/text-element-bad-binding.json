@@ -1,0 +1,31 @@
+{
+  "schema": "design.schema.json",
+  "instance": {
+    "id": "01ARZ3NDEKTSV4RRFFQ69G5FAT",
+    "name": "Bad",
+    "baseDeviceClass": "iphone-6.9",
+    "supportedDeviceClasses": [
+      "iphone-6.9"
+    ],
+    "referenceWidth": 1290,
+    "referenceHeight": 2796,
+    "background": {
+      "source": "own"
+    },
+    "elements": [
+      {
+        "id": "headline",
+        "type": "text",
+        "frame": {
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 100
+        },
+        "content": {
+          "kind": "textBinding"
+        }
+      }
+    ]
+  }
+}

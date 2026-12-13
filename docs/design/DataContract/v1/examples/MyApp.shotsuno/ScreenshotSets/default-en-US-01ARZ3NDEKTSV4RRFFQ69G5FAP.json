@@ -1,0 +1,36 @@
+{
+  "id": "01ARZ3NDEKTSV4RRFFQ69G5FAP",
+  "name": "Default English",
+  "locale": "en-US",
+  "deviceClass": "iphone-6.9",
+  "purpose": "default",
+  "stringsRef": "01ARZ3NDEKTSV4RRFFQ69G5FAM",
+  "items": [
+    {
+      "id": "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+      "designRef": "01ARZ3NDEKTSV4RRFFQ69G5FAB",
+      "order": 0,
+      "slotBindings": {
+        "main_screen": "01ARZ3NDEKTSV4RRFFQ69G5FAH"
+      }
+    },
+    {
+      "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "designRef": "01ARZ3NDEKTSV4RRFFQ69G5FAB",
+      "order": 1,
+      "slotBindings": {
+        "main_screen": "01ARZ3NDEKTSV4RRFFQ69G5FAH"
+      },
+      "overrides": {
+        "headline": {
+          "style": {
+            "fontSize": 64
+          }
+        },
+        "screen_main": {
+          "visible": false
+        }
+      }
+    }
+  ]
+}

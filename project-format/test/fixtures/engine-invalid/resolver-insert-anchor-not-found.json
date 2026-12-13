@@ -1,0 +1,53 @@
+{
+  "name": "resolver-insert-anchor-not-found",
+  "description": "D4: anchors must be Base Design elements",
+  "mutations": [
+    {
+      "op": "patch",
+      "file": "ScreenshotSets/default-en-US.json",
+      "patch": {
+        "deviceClass": "ipad-13",
+        "items": [
+          {
+            "id": "01ARZ3NDEKTSV4RRFFQ69G5FAK",
+            "designRef": "01ARZ3NDEKTSV4RRFFQ69G5FAB",
+            "variantRef": "01ARZ3NDEKTSV4RRFFQ69G5FAC",
+            "order": 0,
+            "slotBindings": {
+              "main_screen": "01ARZ3NDEKTSV4RRFFQ69G5FAE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "op": "patch",
+      "file": "Designs/hero-01ARZ3NDEKTSV4RRFFQ69G5FAB/variant.ipad-13.json",
+      "patch": {
+        "addedElements": [
+          {
+            "element": {
+              "id": "badge",
+              "type": "shape",
+              "shape": "ellipse",
+              "frame": {
+                "x": 0,
+                "y": 0,
+                "width": 100,
+                "height": 100
+              }
+            },
+            "position": {
+              "after": "ghost"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "resolver",
+    "code": "ELEMENT_INSERT_TARGET_NOT_FOUND"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "id": "01ARZ3NDEKTSV4RRFFQ69G5FAR",
+  "name": "Custom Product Page (简体中文)",
+  "locale": "zh-Hans",
+  "deviceClass": "iphone-6.9",
+  "purpose": "cpp",
+  "stringsRef": "01ARZ3NDEKTSV4RRFFQ69G5FAN",
+  "setBackground": "01ARZ3NDEKTSV4RRFFQ69G5FAF",
+  "items": [
+    {
+      "id": "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+      "designRef": "01ARZ3NDEKTSV4RRFFQ69G5FAC",
+      "order": 0,
+      "slotBindings": {
+        "feature_screen": "01ARZ3NDEKTSV4RRFFQ69G5FAJ"
+      },
+      "backgroundWindow": {
+        "x": 0.04,
+        "y": 0.03,
+        "width": 0.46,
+        "height": 0.92
+      }
+    }
+  ]
+}

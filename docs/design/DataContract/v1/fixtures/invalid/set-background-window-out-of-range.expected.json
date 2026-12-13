@@ -1,0 +1,7 @@
+{
+  "fixture": "set-background-window-out-of-range.json",
+  "layer": "schema",
+  "schemaFile": "screenshot-set.schema.json",
+  "keyword": "maximum",
+  "instancePath": "/items/0/backgroundWindow/width"
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "typography.schema.json",
+  "instance": {
+    "roles": {
+      "headline": {
+        "font": {
+          "source": "system",
+          "family": "SF Pro",
+          "weight": 1001
+        },
+        "fontSize": 80
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "semantic-unbound-slot",
+  "description": "Slots of the resolved design must be bound in each SetItem",
+  "mutations": [
+    {
+      "op": "patch",
+      "file": "ScreenshotSets/default-en-US.json",
+      "patch": {
+        "items": [
+          {
+            "id": "01ARZ3NDEKTSV4RRFFQ69G5FAH",
+            "designRef": "01ARZ3NDEKTSV4RRFFQ69G5FAB",
+            "order": 0
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "semantic",
+    "code": "REQUIRED_SLOT_UNBOUND"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "fixture": "typography-line-height-low.json",
+  "layer": "schema",
+  "schemaFile": "typography.schema.json",
+  "keyword": "minimum",
+  "instancePath": "/roles/headline/lineHeight"
+}

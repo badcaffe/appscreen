@@ -1,0 +1,49 @@
+{
+  "id": "01ARZ3NDEKTSV4RRFFQ69G5FAB",
+  "name": "Hero Screenshot",
+  "baseDeviceClass": "iphone-6.9",
+  "supportedDeviceClasses": [
+    "iphone-6.9",
+    "ipad-13"
+  ],
+  "referenceWidth": 1290,
+  "referenceHeight": 2796,
+  "background": {
+    "source": "own",
+    "color": "#101820"
+  },
+  "elements": [
+    {
+      "id": "headline",
+      "type": "text",
+      "frame": {
+        "x": 70,
+        "y": 60,
+        "width": 1150,
+        "height": 200
+      },
+      "content": {
+        "kind": "textBinding",
+        "key": "headline"
+      },
+      "style": {
+        "fontRole": "headline",
+        "textAlign": "center",
+        "fit": "shrink",
+        "minFontSize": 48
+      }
+    },
+    {
+      "id": "screen_main",
+      "type": "capture",
+      "frame": {
+        "x": 70,
+        "y": 298,
+        "width": 1150,
+        "height": 2498
+      },
+      "slotId": "main_screen",
+      "fit": "contain"
+    }
+  ]
+}

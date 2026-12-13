@@ -1,0 +1,49 @@
+{
+  "name": "semantic-unknown-font-role",
+  "description": "D2: elements may only reference declared Typography Roles",
+  "mutations": [
+    {
+      "op": "patch",
+      "file": "Designs/hero-01ARZ3NDEKTSV4RRFFQ69G5FAB/design.json",
+      "patch": {
+        "elements": [
+          {
+            "id": "headline",
+            "type": "text",
+            "frame": {
+              "x": 70,
+              "y": 60,
+              "width": 1150,
+              "height": 200
+            },
+            "content": {
+              "kind": "textBinding",
+              "key": "headline"
+            },
+            "style": {
+              "fontRole": "ghost",
+              "textAlign": "center"
+            }
+          },
+          {
+            "id": "screen_main",
+            "type": "capture",
+            "frame": {
+              "x": 70,
+              "y": 298,
+              "width": 1150,
+              "height": 2498
+            },
+            "slotId": "main_screen",
+            "fit": "contain"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "semantic",
+    "code": "UNKNOWN_FONT_ROLE"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "semantic-background-set-without-setbackground",
+  "description": "D9: set-mode design requires setBackground and explicit windows",
+  "mutations": [
+    {
+      "op": "patch",
+      "file": "Designs/hero-01ARZ3NDEKTSV4RRFFQ69G5FAB/design.json",
+      "patch": {
+        "background": {
+          "source": "set"
+        }
+      },
+      "replaceKeys": [
+        "background"
+      ]
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "semantic",
+    "code": "BACKGROUND_SOURCE_MISMATCH"
+  }
+}

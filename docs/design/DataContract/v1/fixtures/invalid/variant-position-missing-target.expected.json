@@ -1,0 +1,7 @@
+{
+  "fixture": "variant-position-missing-target.json",
+  "layer": "schema",
+  "schemaFile": "variant.schema.json",
+  "keyword": "required",
+  "instancePath": "/addedElements/0/position"
+}

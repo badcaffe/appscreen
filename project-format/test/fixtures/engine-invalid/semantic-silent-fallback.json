@@ -1,0 +1,19 @@
+{
+  "name": "semantic-silent-fallback",
+  "description": "D1: item without variantRef on a non-base device class",
+  "mutations": [
+    {
+      "op": "patch",
+      "file": "ScreenshotSets/default-en-US.json",
+      "patch": {
+        "deviceClass": "iphone-6.5"
+      }
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "semantic",
+    "code": "MISSING_VARIANT",
+    "pathPrefix": "/items/0/variantRef"
+  }
+}

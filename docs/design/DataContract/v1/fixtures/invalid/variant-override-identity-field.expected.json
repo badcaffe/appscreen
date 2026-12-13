@@ -1,0 +1,7 @@
+{
+  "fixture": "variant-override-identity-field.json",
+  "layer": "schema",
+  "schemaFile": "variant.schema.json",
+  "keyword": "additionalProperties",
+  "instancePath": "/overrides/headline"
+}

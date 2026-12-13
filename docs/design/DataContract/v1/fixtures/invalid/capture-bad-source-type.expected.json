@@ -1,0 +1,7 @@
+{
+  "fixture": "capture-bad-source-type.json",
+  "layer": "schema",
+  "schemaFile": "capture.schema.json",
+  "keyword": "enum",
+  "instancePath": "/source/type"
+}

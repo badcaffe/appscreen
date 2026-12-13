@@ -1,0 +1,25 @@
+{
+  "name": "fs-case-collision",
+  "description": "A declared path may not rely on case-insensitive matching",
+  "mutations": [
+    {
+      "op": "moveBinary",
+      "from": "Captures/home-01ARZ3NDEKTSV4RRFFQ69G5FAE/img/screen.png",
+      "to": "Captures/home-01ARZ3NDEKTSV4RRFFQ69G5FAE/screen.png"
+    },
+    {
+      "op": "patch",
+      "file": "Captures/home-01ARZ3NDEKTSV4RRFFQ69G5FAE/capture.json",
+      "patch": {
+        "image": {
+          "path": "Screen.png"
+        }
+      }
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "filesystem",
+    "code": "PATH_CASE_COLLISION"
+  }
+}

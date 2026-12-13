@@ -1,0 +1,15 @@
+{
+  "name": "fs-hash-mismatch",
+  "description": "Actual SHA-256 must match the declared hash",
+  "mutations": [
+    {
+      "op": "corruptBinary",
+      "rel": "Captures/home-01ARZ3NDEKTSV4RRFFQ69G5FAE/img/screen.png"
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "filesystem",
+    "code": "FILE_HASH_MISMATCH"
+  }
+}

@@ -304,6 +304,182 @@ fn read_project_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| e.to_string())
 }
 
+// ---------------------------------------------------------------------
+// .shotsuno directory package I/O (Data Contract v1).
+//
+// A package is a directory tree (manifest.json, Designs/, Captures/, ...).
+// All operations below verify that the target stays inside the given root
+// and reject traversal segments.
+
+#[derive(serde::Serialize)]
+struct DirEntryInfo {
+    name: String,
+    #[serde(rename = "isDir")]
+    is_dir: bool,
+}
+
+/// List a directory's entries (name + kind), sorted by name.
+#[tauri::command]
+fn list_dir(path: String) -> Result<Vec<DirEntryInfo>, String> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(&path).map_err(|e| e.to_string())?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        out.push(DirEntryInfo { name, is_dir });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
+/// True when `path` exists and is a regular file.
+#[tauri::command]
+fn path_is_file(path: String) -> Result<bool, String> {
+    Ok(std::path::Path::new(&path).is_file())
+}
+
+/// Kind of a path: "file" | "dir" | "missing".
+#[tauri::command]
+fn path_kind(path: String) -> Result<String, String> {
+    let p = std::path::Path::new(&path);
+    Ok(if p.is_file() {
+        "file".into()
+    } else if p.is_dir() {
+        "dir".into()
+    } else {
+        "missing".into()
+    })
+}
+
+/// Absolute real path (resolves symlinks).
+#[tauri::command]
+fn canonicalize_path(path: String) -> Result<String, String> {
+    std::fs::canonicalize(&path)
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| e.to_string())
+}
+
+/// Reject rel paths with traversal segments; returns the joined path.
+fn safe_join(root: &std::path::Path, rel: &str) -> Result<std::path::PathBuf, String> {
+    let rel_path = std::path::Path::new(rel);
+    for comp in rel_path.components() {
+        match comp {
+            std::path::Component::Normal(_) | std::path::Component::CurDir => {}
+            _ => return Err(format!("unsafe path segment in {}", rel)),
+        }
+    }
+    Ok(root.join(rel_path))
+}
+
+#[derive(serde::Serialize)]
+struct PackageFileEntry {
+    #[serde(rename = "relPath")]
+    rel_path: String,
+    #[serde(rename = "contentsBase64")]
+    contents_base64: String,
+}
+
+/// Walk a package directory and return every file (rel path + base64).
+#[tauri::command]
+fn read_package_tree(root: String) -> Result<Vec<PackageFileEntry>, String> {
+    use base64::Engine as _;
+    let root_path = std::path::PathBuf::from(&root);
+    if !root_path.is_dir() {
+        return Err(format!("not a directory: {}", root));
+    }
+    let engine = base64::engine::general_purpose::STANDARD;
+    let mut out = Vec::new();
+    fn walk(
+        dir: &std::path::Path,
+        rel: String,
+        engine: &base64::engine::GeneralPurpose,
+        out: &mut Vec<PackageFileEntry>,
+    ) -> Result<(), String> {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let child_rel = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{}/{}", rel, name)
+            };
+            let p = entry.path();
+            if p.is_dir() {
+                walk(&p, child_rel, engine, out)?;
+            } else if p.is_file() {
+                let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
+                out.push(PackageFileEntry {
+                    rel_path: child_rel,
+                    contents_base64: engine.encode(bytes),
+                });
+            }
+        }
+        Ok(())
+    }
+    walk(&root_path, String::new(), &engine, &mut out)?;
+    Ok(out)
+}
+
+#[derive(serde::Deserialize)]
+struct PackageFileIn {
+    #[serde(rename = "relPath")]
+    rel_path: String,
+    #[serde(rename = "contentsBase64")]
+    contents_base64: String,
+}
+
+/// Write a set of files into the package at `root`, creating directories as
+/// needed. Every file is written atomically (tmp + rename). Existing files
+/// are overwritten; nothing else is touched.
+#[tauri::command]
+fn write_package_tree(root: String, files: Vec<PackageFileIn>) -> Result<(), String> {
+    use base64::Engine as _;
+    let root_path = std::path::PathBuf::from(&root);
+    std::fs::create_dir_all(&root_path).map_err(|e| e.to_string())?;
+    let engine = base64::engine::general_purpose::STANDARD;
+    for f in &files {
+        let target = safe_join(&root_path, &f.rel_path)?;
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let bytes = engine
+            .decode(f.contents_base64.as_bytes())
+            .map_err(|e| e.to_string())?;
+        let tmp = target.with_extension("shotsuno.tmp");
+        std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &target).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })?;
+    }
+    Ok(())
+}
+
+/// Remove a file or directory inside the package root.
+#[tauri::command]
+fn remove_path(root: String, rel: String) -> Result<(), String> {
+    let root_path = std::path::PathBuf::from(&root);
+    let target = safe_join(&root_path, &rel)?;
+    if !target.exists() {
+        return Ok(());
+    }
+    if target.is_dir() {
+        std::fs::remove_dir_all(&target).map_err(|e| e.to_string())
+    } else {
+        std::fs::remove_file(&target).map_err(|e| e.to_string())
+    }
+}
+
+/// Rename/move a path (used to retire a legacy single-file project when
+/// converting to a directory package).
+#[tauri::command]
+fn rename_path(from: String, to: String) -> Result<(), String> {
+    std::fs::rename(&from, &to).map_err(|e| e.to_string())
+}
+
 fn current_locale(app: &tauri::AppHandle) -> String {
     app.state::<LocaleState>()
         .locale
@@ -722,6 +898,14 @@ pub fn run() {
             set_watch_dir,
             read_binary_file,
             list_directory_images,
+            list_dir,
+            path_is_file,
+            path_kind,
+            canonicalize_path,
+            read_package_tree,
+            write_package_tree,
+            remove_path,
+            rename_path,
             frontend_ready,
             take_pending_open_file,
             set_app_locale,

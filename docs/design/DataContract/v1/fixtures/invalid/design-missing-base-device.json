@@ -1,0 +1,16 @@
+{
+  "schema": "design.schema.json",
+  "instance": {
+    "id": "01ARZ3NDEKTSV4RRFFQ69G5FAT",
+    "name": "Bad",
+    "supportedDeviceClasses": [
+      "iphone-6.9"
+    ],
+    "referenceWidth": 1290,
+    "referenceHeight": 2796,
+    "background": {
+      "source": "own"
+    },
+    "elements": []
+  }
+}

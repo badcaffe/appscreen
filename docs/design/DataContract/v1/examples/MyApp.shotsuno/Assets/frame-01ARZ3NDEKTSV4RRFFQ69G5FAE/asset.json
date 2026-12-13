@@ -1,0 +1,15 @@
+{
+  "id": "01ARZ3NDEKTSV4RRFFQ69G5FAE",
+  "kind": "deviceFrame",
+  "image": {
+    "path": "frame.png",
+    "sha256": "53500d44a41019ba0c91afcbef6b6922dfc2cbaacc8904bb740532f456f14062"
+  },
+  "screen": {
+    "x": 24,
+    "y": 48,
+    "width": 252,
+    "height": 504,
+    "cornerRadius": 40
+  }
+}

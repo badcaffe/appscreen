@@ -1,0 +1,7 @@
+{
+  "schema": "typography-overrides.schema.json",
+  "instance": {
+    "locale": "en_us",
+    "roles": {}
+  }
+}

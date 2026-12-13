@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Project Languages</title>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --text-primary: #1d1d1f;
+            --text-secondary: #6e6e73;
+            --separator: rgba(0, 0, 0, 0.1);
+            --accent: #007aff;
+            --field-bg: rgba(0, 0, 0, 0.045);
+            --card-bg: rgba(0, 0, 0, 0.045);
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --text-primary: #fff;
+                --text-secondary: #a1a1a6;
+                --separator: rgba(255, 255, 255, 0.12);
+                --accent: #0a84ff;
+                --field-bg: rgba(255, 255, 255, 0.08);
+                --card-bg: rgba(255, 255, 255, 0.07);
+            }
+        }
+        html[data-theme="dark"] { --text-primary:#fff; --text-secondary:#a1a1a6;
+            --separator:rgba(255,255,255,0.12); --accent:#0a84ff; --field-bg:rgba(255,255,255,0.08);
+            --card-bg: rgba(255,255,255,0.07); }
+        html[data-theme="light"] { --text-primary:#1d1d1f; --text-secondary:#6e6e73;
+            --separator:rgba(0,0,0,0.1); --accent:#007aff; --field-bg:rgba(0,0,0,0.045);
+            --card-bg: rgba(0,0,0,0.045); }
+        html[data-theme="dark"] body { background: #1e1e20; }
+        html[data-theme="light"] body { background: #f6f6f8; }
+        @media (prefers-color-scheme: dark) {
+            html:not([data-theme="light"]) body { background: #1e1e20; }
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+            color: var(--text-primary); height: calc(100vh / var(--ui-zoom, 1));
+            display: flex; flex-direction: column;
+            user-select: none; cursor: default; overflow: hidden;
+            padding: 22px 28px 20px;
+        }
+        .icon {
+            width: 52px; height: 52px; margin: 2px auto 12px; flex-shrink: 0;
+            border-radius: 50%; display: flex; align-items: center; justify-content: center;
+            background: rgba(10, 132, 255, 0.12); color: var(--accent);
+        }
+        .icon svg { width: 24px; height: 24px; }
+        h1 { font-size: 18px; font-weight: 700; text-align: center; margin-bottom: 6px; flex-shrink: 0; }
+        .desc {
+            font-size: 12px; color: var(--text-secondary); text-align: center;
+            line-height: 1.45; margin-bottom: 16px; flex-shrink: 0;
+        }
+
+        /* One card holding every selected language, rows split by a hairline */
+        .lang-card {
+            background: var(--card-bg);
+            border-radius: 10px;
+            overflow-y: auto;
+            flex: 1;
+            min-height: 0;
+            margin-bottom: 12px;
+        }
+        .lang-row {
+            display: flex; align-items: center; gap: 10px;
+            height: 44px; padding: 0 14px;
+        }
+        .lang-row + .lang-row { border-top: 1px solid var(--separator); }
+        .lang-row .name {
+            flex: 1; min-width: 0;
+            font-size: 13px; text-align: left;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .lang-row .current-badge {
+            flex-shrink: 0;
+            font-size: 10px; font-weight: 600;
+            color: var(--accent);
+            background: rgba(10, 132, 255, 0.14);
+            border-radius: 4px; padding: 2px 6px;
+        }
+        .lang-row .remove-btn {
+            flex-shrink: 0;
+            width: 22px; height: 22px;
+            display: flex; align-items: center; justify-content: center;
+            border: none; border-radius: 5px;
+            background: transparent; color: var(--text-secondary);
+            cursor: pointer;
+        }
+        .lang-row .remove-btn:hover { background: var(--field-bg); color: var(--text-primary); }
+        .lang-row .remove-btn:disabled { opacity: 0.3; cursor: default; }
+        .lang-row .remove-btn:disabled:hover { background: transparent; color: var(--text-secondary); }
+
+        select {
+            width: 100%; height: 36px; flex-shrink: 0;
+            padding: 0 10px;
+            font-size: 13px;
+            color: var(--text-primary);
+            background: var(--field-bg);
+            border: 1px solid var(--separator);
+            border-radius: 7px;
+            outline: none;
+            margin-bottom: 12px;
+        }
+        select:focus { border-color: var(--accent); }
+
+        .footer { flex-shrink: 0; display: flex; }
+        .btn {
+            width: 100%; height: 36px;
+            border-radius: 8px; font-size: 13px; font-weight: 600;
+            cursor: pointer; border: none;
+        }
+        .btn-done { background: var(--accent); color: #fff; }
+        .btn-done:hover { filter: brightness(1.05); }
+    </style>
+</head>
+<body>
+    <div class="icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2v3M22 22l-5-10-5 10M14 18h6"/>
+        </svg>
+    </div>
+    <h1>Project Languages</h1>
+    <p class="desc">Manage the languages available for text in this project.</p>
+
+    <div class="lang-card" id="lang-card">
+        <!-- Rows rendered by JS -->
+    </div>
+
+    <select id="add-language-select">
+        <!-- Options rendered by JS -->
+    </select>
+
+    <div class="footer">
+        <button class="btn btn-done" id="done-btn">Done</button>
+    </div>
+
+    <script src="i18n.js"></script>
+    <script src="locales/zh-CN.js"></script>
+    <script src="context-menu.js"></script>
+    <script>
+        I18n.init(); // translates this window's static HTML
+
+        // After a dev-server hot reload the window can lose key status and
+        // render dimmed/unresponsive until clicked — grab focus back
+        try {
+            if (window.__TAURI__) { window.__TAURI__.window.getCurrentWindow().setFocus(); }
+        } catch (e) {}
+
+        (function () {
+            const UI_FONT_SCALES = { small: 1, medium: 1.1, large: 1.25 };
+            const level = localStorage.getItem('uiFontScale') || 'small';
+            const scale = UI_FONT_SCALES[level] || 1;
+            document.documentElement.style.zoom = scale;
+            document.documentElement.style.setProperty('--ui-zoom', scale);
+
+            const stored = localStorage.getItem('effectiveTheme');
+            const pref = localStorage.getItem('themePreference') || 'auto';
+            let theme = stored || pref;
+            if (theme !== 'light' && theme !== 'dark') {
+                theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            document.documentElement.dataset.theme = theme;
+            document.documentElement.style.colorScheme = theme;
+        })();
+
+        function closeWindow() {
+            try {
+                if (window.__TAURI__) { window.__TAURI__.window.getCurrentWindow().close(); return; }
+            } catch (e) {}
+            window.close();
+        }
+
+        // Same language table as the main window's (this window cannot load
+        // app.js). Keys match app.js `languageNames`; zh-CN.js translates them.
+        const LANGUAGE_NAMES = {
+            'en': 'English (US)', 'en-gb': 'English (UK)', 'de': 'German', 'fr': 'French',
+            'es': 'Spanish', 'it': 'Italian', 'pt': 'Portuguese',
+            'nl': 'Dutch', 'ru': 'Russian', 'ja': 'Japanese', 'ko': 'Korean',
+            'zh': 'Chinese (Simplified)', 'zh-tw': 'Chinese (Traditional)', 'ar': 'Arabic',
+            'hi': 'Hindi', 'tr': 'Turkish', 'fi': 'Finnish', 'th': 'Thai',
+            'vi': 'Vietnamese', 'id': 'Indonesian'
+        };
+        const displayName = (lang) => lang === 'en' ? t('English') : t(LANGUAGE_NAMES[lang] || String(lang).toUpperCase());
+
+        // --- State handed over by the main window -------------------------
+        let languages = ['en'];
+        let current = 'en';
+        try {
+            const init = JSON.parse(localStorage.getItem('__languagesWindowInit') || 'null');
+            if (init && Array.isArray(init.languages) && init.languages.length) {
+                languages = init.languages.slice();
+                current = init.current || languages[0];
+            }
+        } catch (e) { /* fall back to defaults */ }
+
+        const card = document.getElementById('lang-card');
+        const select = document.getElementById('add-language-select');
+
+        function renderList() {
+            card.innerHTML = '';
+            languages.forEach(lang => {
+                const row = document.createElement('div');
+                row.className = 'lang-row';
+                const isOnly = languages.length === 1;
+                row.innerHTML = `
+                    <span class="name">${displayName(lang)}</span>
+                    ${lang === current ? `<span class="current-badge">${t('Current')}</span>` : ''}
+                    <button class="remove-btn" ${isOnly ? 'disabled' : ''} title="${isOnly ? t('Cannot remove the only language') : t('Remove language')}">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M18 6L6 18M6 6l12 12"/>
+                        </svg>
+                    </button>
+                `;
+                const btn = row.querySelector('.remove-btn');
+                if (!isOnly) {
+                    btn.addEventListener('click', () => {
+                        languages = languages.filter(l => l !== lang);
+                        if (current === lang) current = languages[0];
+                        renderList();
+                        renderOptions();
+                    });
+                }
+                card.appendChild(row);
+            });
+        }
+
+        function renderOptions() {
+            select.innerHTML = '<option value="">' + t('Add a language...') + '</option>';
+            // Text-only, alphabetical by the English name; English (UK)/(US)
+            // merge into one always-present "English" entry
+            const entries = [{ lang: 'en', sortKey: 'English' }];
+            Object.keys(LANGUAGE_NAMES).forEach(lang => {
+                if (lang === 'en' || lang === 'en-gb') return;
+                if (languages.includes(lang)) return;
+                entries.push({ lang, sortKey: LANGUAGE_NAMES[lang] });
+            });
+            entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+            entries.forEach(({ lang }) => {
+                const opt = document.createElement('option');
+                opt.value = lang;
+                opt.textContent = displayName(lang);
+                select.appendChild(opt);
+            });
+        }
+
+        select.addEventListener('change', () => {
+            const lang = select.value;
+            if (!lang) return;
+            // Selecting the merged "English" while English is present is a no-op
+            const alreadyEnglish = lang === 'en' && (languages.includes('en') || languages.includes('en-gb'));
+            if (!alreadyEnglish && !languages.includes(lang)) {
+                languages.push(lang);
+            }
+            renderList();
+            renderOptions();
+            select.value = '';
+        });
+
+        document.getElementById('done-btn').addEventListener('click', () => {
+            // Hand the result to the main window, which owns all project data
+            localStorage.setItem('__languagesWindowResult', JSON.stringify({
+                languages,
+                current
+            }));
+            closeWindow();
+        });
+
+        // Sheets have no title-bar controls; Esc dismisses without applying
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                closeWindow();
+            }
+        });
+
+        renderList();
+        renderOptions();
+    </script>
+</body>
+</html>

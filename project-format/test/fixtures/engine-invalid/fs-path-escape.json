@@ -1,0 +1,16 @@
+{
+  "name": "fs-path-escape",
+  "description": "D6: a schema-clean path must not resolve outside the package via symlink",
+  "mutations": [
+    {
+      "op": "symlinkOutside",
+      "rel": "Captures/home-01ARZ3NDEKTSV4RRFFQ69G5FAE/img/screen.png",
+      "name": "screen.png"
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "filesystem",
+    "code": "PATH_ESCAPES_PROJECT"
+  }
+}

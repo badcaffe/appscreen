@@ -1,0 +1,7 @@
+{
+  "fixture": "manifest-version-2.json",
+  "layer": "schema",
+  "schemaFile": "manifest.schema.json",
+  "keyword": "const",
+  "instancePath": "/formatVersion"
+}

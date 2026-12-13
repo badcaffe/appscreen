@@ -1,0 +1,7 @@
+{
+  "fixture": "element-opacity-out-of-range.json",
+  "layer": "schema",
+  "schemaFile": "design.schema.json",
+  "keyword": "required",
+  "instancePath": "/background"
+}

@@ -1,0 +1,7 @@
+{
+  "fixture": "design-bad-background-source.json",
+  "layer": "schema",
+  "schemaFile": "design.schema.json",
+  "keyword": "enum",
+  "instancePath": "/background/source"
+}

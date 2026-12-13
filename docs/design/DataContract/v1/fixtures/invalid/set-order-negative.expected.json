@@ -1,0 +1,7 @@
+{
+  "fixture": "set-order-negative.json",
+  "layer": "schema",
+  "schemaFile": "screenshot-set.schema.json",
+  "keyword": "minimum",
+  "instancePath": "/items/0/order"
+}

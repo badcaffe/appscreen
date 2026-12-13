@@ -1,0 +1,7 @@
+{
+  "fixture": "set-missing-strings-ref.json",
+  "layer": "schema",
+  "schemaFile": "screenshot-set.schema.json",
+  "keyword": "required",
+  "instancePath": "/"
+}

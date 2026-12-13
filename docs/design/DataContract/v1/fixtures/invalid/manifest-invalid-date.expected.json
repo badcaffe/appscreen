@@ -1,0 +1,7 @@
+{
+  "fixture": "manifest-invalid-date.json",
+  "layer": "schema",
+  "schemaFile": "manifest.schema.json",
+  "keyword": "format",
+  "instancePath": "/createdAt"
+}

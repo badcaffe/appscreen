@@ -1,0 +1,12 @@
+{
+  "schema": "screenshot-set.schema.json",
+  "instance": {
+    "id": "01ARZ3NDEKTSV4RRFFQ69G5FAP",
+    "name": "Set",
+    "locale": "en-US",
+    "deviceClass": "iphone-6.9",
+    "purpose": "other",
+    "stringsRef": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    "items": []
+  }
+}

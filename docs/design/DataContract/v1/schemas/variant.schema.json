@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.shotsuno.com/v1/variant.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "designRef",
+    "deviceClass",
+    "referenceWidth",
+    "referenceHeight",
+    "addedElements",
+    "overrides"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/ulid"
+    },
+    "designRef": {
+      "$ref": "common.schema.json#/$defs/ulid"
+    },
+    "deviceClass": {
+      "type": "string"
+    },
+    "referenceWidth": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "referenceHeight": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "addedElements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["element", "position"],
+        "properties": {
+          "element": {
+            "oneOf": [
+              { "$ref": "common.schema.json#/$defs/textElement" },
+              { "$ref": "common.schema.json#/$defs/imageElement" },
+              { "$ref": "common.schema.json#/$defs/shapeElement" }
+            ]
+          },
+          "position": {
+            "$ref": "common.schema.json#/$defs/insertPosition"
+          }
+        }
+      }
+    },
+    "overrides": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "common.schema.json#/$defs/elementOverride"
+      }
+    },
+    "extensions": {
+      "type": "object"
+    }
+  }
+}

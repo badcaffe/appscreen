@@ -1,0 +1,7 @@
+{
+  "fixture": "manifest-wrong-format.json",
+  "layer": "schema",
+  "schemaFile": "manifest.schema.json",
+  "keyword": "const",
+  "instancePath": "/format"
+}

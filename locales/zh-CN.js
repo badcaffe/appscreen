@@ -463,5 +463,21 @@
 
         // ===== Main window title =====
         'App Store Screenshot Generator': 'App Store 截图生成器',
+
+        // ===== Contract package (.shotsuno directory) =====
+        'Contract validation failed — the project was not saved': '契约校验未通过——项目未保存',
+        'Contract validation failed': '契约校验未通过',
+        '{n} errors, {m} warnings': '{n} 个错误,{m} 个警告',
+        'Project package saved': '项目包已保存',
+        'Converted the legacy project file to a .shotsuno package.': '已将旧版单文件项目转换为 .shotsuno 目录包。',
+        'Auto-save failed: {msg}': '自动保存失败:{msg}',
+        'Save failed: {msg}': '保存失败:{msg}',
+        'Open ShotsUno Project Package': '打开 ShotsUno 项目包',
+        'This folder is not a ShotsUno project package.': '此文件夹不是 ShotsUno 项目包。',
+        'This path does not exist.': '该路径不存在。',
+        'The contract engine is not loaded; cannot open packages.': '契约引擎未加载,无法打开项目包。',
+        'This package is not a valid .shotsuno project': '此包不是有效的 .shotsuno 项目',
+        'Opened with {n} contract warnings': '已打开,但有 {n} 条契约警告',
+        'Close': '关闭',
     };
 })();

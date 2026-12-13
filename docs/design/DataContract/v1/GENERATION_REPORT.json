@@ -1,0 +1,9 @@
+{
+  "schema_files": 10,
+  "invalid_fixture_files": 47,
+  "example_json_files": 8,
+  "json_parse": "PASS",
+  "ulid_literals_checked": 9,
+  "invalid_ulid_literals": [],
+  "ajv_compile": "NOT_RUN (requires Node dependencies)"
+}

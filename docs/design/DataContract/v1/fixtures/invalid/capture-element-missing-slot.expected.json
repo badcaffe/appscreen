@@ -1,0 +1,7 @@
+{
+  "fixture": "capture-element-missing-slot.json",
+  "layer": "schema",
+  "schemaFile": "design.schema.json",
+  "keyword": "required",
+  "instancePath": "/background"
+}

@@ -1,0 +1,7 @@
+{
+  "fixture": "design-zero-width.json",
+  "layer": "schema",
+  "schemaFile": "design.schema.json",
+  "keyword": "exclusiveMinimum",
+  "instancePath": "/referenceWidth"
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "strings.schema.json",
+  "instance": {
+    "locale": "en-US",
+    "strings": {
+      "Bad Key": "Hello"
+    }
+  }
+}

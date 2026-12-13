@@ -1,0 +1,7 @@
+{
+  "fixture": "typography-letter-spacing-high.json",
+  "layer": "schema",
+  "schemaFile": "typography.schema.json",
+  "keyword": "maximum",
+  "instancePath": "/roles/headline/letterSpacing"
+}

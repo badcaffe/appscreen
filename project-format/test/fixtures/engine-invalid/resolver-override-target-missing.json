@@ -1,0 +1,40 @@
+{
+  "name": "resolver-override-target-missing",
+  "description": "Variant override targets must exist in the resolved design",
+  "mutations": [
+    {
+      "op": "patch",
+      "file": "ScreenshotSets/default-en-US.json",
+      "patch": {
+        "deviceClass": "ipad-13",
+        "items": [
+          {
+            "id": "01ARZ3NDEKTSV4RRFFQ69G5FAK",
+            "designRef": "01ARZ3NDEKTSV4RRFFQ69G5FAB",
+            "variantRef": "01ARZ3NDEKTSV4RRFFQ69G5FAC",
+            "order": 0,
+            "slotBindings": {
+              "main_screen": "01ARZ3NDEKTSV4RRFFQ69G5FAE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "op": "patch",
+      "file": "Designs/hero-01ARZ3NDEKTSV4RRFFQ69G5FAB/variant.ipad-13.json",
+      "patch": {
+        "overrides": {
+          "ghost": {
+            "visible": false
+          }
+        }
+      }
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "resolver",
+    "code": "OVERRIDE_RESULT_INVALID"
+  }
+}

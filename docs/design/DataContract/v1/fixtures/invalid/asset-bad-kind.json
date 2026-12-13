@@ -1,0 +1,11 @@
+{
+  "schema": "asset.schema.json",
+  "instance": {
+    "id": "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+    "kind": "video",
+    "image": {
+      "path": "image.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  }
+}

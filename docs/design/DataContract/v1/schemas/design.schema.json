@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.shotsuno.com/v1/design.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "baseDeviceClass",
+    "supportedDeviceClasses",
+    "referenceWidth",
+    "referenceHeight",
+    "background",
+    "elements"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/ulid"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "baseDeviceClass": {
+      "type": "string",
+      "minLength": 1
+    },
+    "supportedDeviceClasses": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "referenceWidth": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "referenceHeight": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "background": {
+      "$ref": "common.schema.json#/$defs/background"
+    },
+    "elements": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/elementUnion"
+      }
+    },
+    "extensions": {
+      "type": "object"
+    }
+  }
+}

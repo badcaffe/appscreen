@@ -25,3 +25,7 @@ frontend-dist/
 
 # Tauri generated
 src-tauri/gen/
+
+# Agent workspace + generated intermediates
+.zcode/
+tools/ShotsUnoDoc.iconset/

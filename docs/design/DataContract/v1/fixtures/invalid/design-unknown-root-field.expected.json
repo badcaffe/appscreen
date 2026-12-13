@@ -1,0 +1,7 @@
+{
+  "fixture": "design-unknown-root-field.json",
+  "layer": "schema",
+  "schemaFile": "design.schema.json",
+  "keyword": "additionalProperties",
+  "instancePath": "/"
+}

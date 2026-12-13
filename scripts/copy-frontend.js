@@ -1,5 +1,13 @@
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
+
+// Keep the contract engine bundle fresh for release builds (cheap + deterministic).
+const build = spawnSync(process.execPath, [path.join(__dirname, 'build-contract-engine.mjs')], { stdio: 'inherit' });
+if (build.status !== 0) {
+    console.error('contract engine bundle build failed');
+    process.exit(build.status ?? 1);
+}
 
 const src = process.cwd();
 const dest = path.join(src, 'frontend-dist');

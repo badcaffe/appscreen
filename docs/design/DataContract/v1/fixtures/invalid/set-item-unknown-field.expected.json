@@ -1,0 +1,7 @@
+{
+  "fixture": "set-item-unknown-field.json",
+  "layer": "schema",
+  "schemaFile": "screenshot-set.schema.json",
+  "keyword": "additionalProperties",
+  "instancePath": "/items/0"
+}

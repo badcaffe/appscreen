@@ -6,7 +6,7 @@
   "build": {
     "beforeBuildCommand": "node scripts/copy-frontend.js",
     "frontendDist": "../frontend-dist",
-    "devUrl": "http://localhost:8000"
+    "devUrl": "http://localhost:8123"
   },
   "app": {
     "withGlobalTauri": true,
@@ -42,7 +42,8 @@
     ],
     "category": "GraphicsDesign",
     "macOS": {
-      "minimumSystemVersion": "10.15"
+      "minimumSystemVersion": "10.15",
+      "infoPlist": "ShotsUno-InfoPlist.plist"
     },
     "windows": {
       "webviewInstallMode": {
@@ -57,9 +58,15 @@
         "name": "ShotsUno Project",
         "description": "ShotsUno project file",
         "role": "Editor",
-        "mimeType": "application/x-shotsuno"
+        "rank": "Owner",
+        "contentTypes": [
+          "com.shotsuno.project"
+        ]
       }
-    ]
+    ],
+    "resources": {
+      "icons/ShotsUnoDoc.icns": "ShotsUnoDoc.icns"
+    }
   },
   "plugins": {}
 }

@@ -1,0 +1,18 @@
+{
+  "schema": "asset.schema.json",
+  "instance": {
+    "id": "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+    "kind": "deviceFrame",
+    "image": {
+      "path": "image.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "screen": {
+      "x": 0,
+      "y": 0,
+      "width": 0,
+      "height": 200,
+      "cornerRadius": 10
+    }
+  }
+}

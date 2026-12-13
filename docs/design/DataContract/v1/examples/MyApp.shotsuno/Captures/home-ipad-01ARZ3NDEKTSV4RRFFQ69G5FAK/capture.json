@@ -1,0 +1,16 @@
+{
+  "id": "01ARZ3NDEKTSV4RRFFQ69G5FAK",
+  "source": {
+    "type": "simulator",
+    "deviceClass": "ipad-13",
+    "device": "iPad Pro 13-inch Simulator",
+    "osVersion": "18.2",
+    "appBuild": "142",
+    "locale": "en-US",
+    "capturedAt": "2026-12-13T00:00:00Z"
+  },
+  "image": {
+    "path": "img/screen.png",
+    "sha256": "307ffa6ace5e0aa8bcd1b15429f144ad7439a377e9f4dce08d5a18a734a40eae"
+  }
+}

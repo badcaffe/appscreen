@@ -1,0 +1,20 @@
+{
+  "name": "warning-capture-locale-mismatch",
+  "description": "D7-family: capture locale differing from the Set warns",
+  "mutations": [
+    {
+      "op": "patch",
+      "file": "Captures/home-01ARZ3NDEKTSV4RRFFQ69G5FAE/capture.json",
+      "patch": {
+        "source": {
+          "locale": "zh-Hans"
+        }
+      }
+    }
+  ],
+  "expect": {
+    "severity": "warning",
+    "layer": "semantic",
+    "code": "CAPTURE_LOCALE_MISMATCH"
+  }
+}

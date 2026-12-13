@@ -1,0 +1,16 @@
+{
+  "schema": "variant.schema.json",
+  "instance": {
+    "id": "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+    "designRef": "01ARZ3NDEKTSV4RRFFQ69G5FAT",
+    "deviceClass": "ipad-13",
+    "referenceWidth": 2064,
+    "referenceHeight": 2752,
+    "addedElements": [],
+    "overrides": {
+      "headline": {
+        "id": "new_id"
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "fixture": "locale-override-missing-locale.json",
+  "layer": "schema",
+  "schemaFile": "typography-overrides.schema.json",
+  "keyword": "required",
+  "instancePath": "/"
+}

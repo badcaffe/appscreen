@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.shotsuno.com/v1/screenshot-set.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "locale",
+    "deviceClass",
+    "purpose",
+    "stringsRef",
+    "items"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/ulid"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "locale": {
+      "$ref": "common.schema.json#/$defs/locale"
+    },
+    "deviceClass": {
+      "type": "string"
+    },
+    "purpose": {
+      "enum": [
+        "default",
+        "cpp"
+      ]
+    },
+    "stringsRef": {
+      "$ref": "common.schema.json#/$defs/ulid"
+    },
+    "setBackground": {
+      "$ref": "common.schema.json#/$defs/ulid"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "designRef",
+          "order"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/ulid"
+          },
+          "designRef": {
+            "$ref": "common.schema.json#/$defs/ulid"
+          },
+          "variantRef": {
+            "$ref": "common.schema.json#/$defs/ulid"
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "slotBindings": {
+            "type": "object",
+            "propertyNames": {
+              "$ref": "common.schema.json#/$defs/logicalId"
+            },
+            "additionalProperties": {
+              "$ref": "common.schema.json#/$defs/ulid"
+            }
+          },
+          "overrides": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "common.schema.json#/$defs/elementOverride"
+            }
+          },
+          "backgroundWindow": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "width": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1
+              },
+              "height": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1
+              }
+            }
+          },
+          "extensions": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "extensions": {
+      "type": "object"
+    }
+  }
+}

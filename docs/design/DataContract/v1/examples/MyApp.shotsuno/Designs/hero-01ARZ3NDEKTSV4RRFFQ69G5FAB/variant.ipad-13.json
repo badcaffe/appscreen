@@ -1,0 +1,56 @@
+{
+  "id": "01ARZ3NDEKTSV4RRFFQ69G5FAD",
+  "designRef": "01ARZ3NDEKTSV4RRFFQ69G5FAB",
+  "deviceClass": "ipad-13",
+  "referenceWidth": 2064,
+  "referenceHeight": 2752,
+  "addedElements": [
+    {
+      "element": {
+        "id": "badge",
+        "type": "shape",
+        "shape": "ellipse",
+        "frame": {
+          "x": 1730,
+          "y": 120,
+          "width": 250,
+          "height": 250
+        },
+        "style": {
+          "fill": "#FF9F0A",
+          "opacity": 0.9
+        }
+      },
+      "position": {
+        "at": "front"
+      }
+    },
+    {
+      "element": {
+        "id": "icon",
+        "type": "image",
+        "frame": {
+          "x": 870,
+          "y": 420,
+          "width": 320,
+          "height": 320
+        },
+        "assetRef": "01ARZ3NDEKTSV4RRFFQ69G5FAG",
+        "fit": "contain"
+      },
+      "position": {
+        "after": "headline"
+      }
+    }
+  ],
+  "overrides": {
+    "screen_main": {
+      "frame": {
+        "x": 96,
+        "y": 100,
+        "width": 1872,
+        "height": 2496
+      }
+    }
+  }
+}

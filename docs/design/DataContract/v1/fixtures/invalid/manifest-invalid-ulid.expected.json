@@ -1,0 +1,7 @@
+{
+  "fixture": "manifest-invalid-ulid.json",
+  "layer": "schema",
+  "schemaFile": "manifest.schema.json",
+  "keyword": "pattern",
+  "instancePath": "/projectId"
+}

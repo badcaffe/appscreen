@@ -1,0 +1,20 @@
+{
+  "name": "warning-capture-aspect-mismatch",
+  "description": "Capture aspect is compared against the merged frame post-resolution",
+  "mutations": [
+    {
+      "op": "patch",
+      "file": "Captures/home-01ARZ3NDEKTSV4RRFFQ69G5FAE/capture.json",
+      "patch": {
+        "source": {
+          "deviceClass": "ipad-13"
+        }
+      }
+    }
+  ],
+  "expect": {
+    "severity": "warning",
+    "layer": "post-resolution",
+    "code": "CAPTURE_ASPECT_MISMATCH"
+  }
+}

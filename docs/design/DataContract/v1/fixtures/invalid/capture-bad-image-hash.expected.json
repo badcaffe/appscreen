@@ -1,0 +1,7 @@
+{
+  "fixture": "capture-bad-image-hash.json",
+  "layer": "schema",
+  "schemaFile": "capture.schema.json",
+  "keyword": "pattern",
+  "instancePath": "/image/sha256"
+}

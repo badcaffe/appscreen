@@ -1,0 +1,7 @@
+{
+  "fixture": "typography-non-system-font.json",
+  "layer": "schema",
+  "schemaFile": "typography.schema.json",
+  "keyword": "const",
+  "instancePath": "/roles/headline/font/source"
+}

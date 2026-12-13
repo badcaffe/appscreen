@@ -1,0 +1,15 @@
+{
+  "name": "semantic-missing-variant",
+  "description": "D1: supported class without a Variant",
+  "mutations": [
+    {
+      "op": "deleteFile",
+      "file": "Designs/hero-01ARZ3NDEKTSV4RRFFQ69G5FAB/variant.ipad-13.json"
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "semantic",
+    "code": "MISSING_VARIANT"
+  }
+}

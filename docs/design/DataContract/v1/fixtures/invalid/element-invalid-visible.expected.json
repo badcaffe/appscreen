@@ -1,0 +1,7 @@
+{
+  "fixture": "element-invalid-visible.json",
+  "layer": "schema",
+  "schemaFile": "design.schema.json",
+  "keyword": "required",
+  "instancePath": "/background"
+}

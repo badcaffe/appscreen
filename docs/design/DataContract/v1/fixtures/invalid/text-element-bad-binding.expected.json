@@ -1,0 +1,7 @@
+{
+  "fixture": "text-element-bad-binding.json",
+  "layer": "schema",
+  "schemaFile": "design.schema.json",
+  "keyword": "required",
+  "instancePath": "/background"
+}

@@ -1,0 +1,7 @@
+{
+  "fixture": "asset-negative-screen-x.json",
+  "layer": "schema",
+  "schemaFile": "asset.schema.json",
+  "keyword": "minimum",
+  "instancePath": "/screen/x"
+}

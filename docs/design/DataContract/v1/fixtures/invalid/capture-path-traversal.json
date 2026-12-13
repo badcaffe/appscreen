@@ -1,0 +1,16 @@
+{
+  "schema": "capture.schema.json",
+  "instance": {
+    "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    "source": {
+      "type": "import",
+      "deviceClass": "iphone-6.9",
+      "locale": "en-US",
+      "capturedAt": "2026-12-13T00:00:00Z"
+    },
+    "image": {
+      "path": "../image.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  }
+}

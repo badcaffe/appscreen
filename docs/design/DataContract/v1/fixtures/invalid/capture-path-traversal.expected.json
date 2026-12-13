@@ -1,0 +1,7 @@
+{
+  "fixture": "capture-path-traversal.json",
+  "layer": "schema",
+  "schemaFile": "capture.schema.json",
+  "keyword": "pattern",
+  "instancePath": "/image/path"
+}

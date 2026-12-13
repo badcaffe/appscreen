@@ -1,0 +1,24 @@
+{
+  "schema": "screenshot-set.schema.json",
+  "instance": {
+    "id": "01ARZ3NDEKTSV4RRFFQ69G5FAP",
+    "name": "Set",
+    "locale": "en-US",
+    "deviceClass": "iphone-6.9",
+    "purpose": "default",
+    "stringsRef": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    "items": [
+      {
+        "id": "01ARZ3NDEKTSV4RRFFQ69G5FAX",
+        "designRef": "01ARZ3NDEKTSV4RRFFQ69G5FAT",
+        "order": 0,
+        "backgroundWindow": {
+          "x": 0,
+          "y": 0,
+          "width": 2,
+          "height": 1
+        }
+      }
+    ]
+  }
+}

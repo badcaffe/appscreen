@@ -1,0 +1,7 @@
+{
+  "fixture": "element-style-unknown.json",
+  "layer": "schema",
+  "schemaFile": "design.schema.json",
+  "keyword": "required",
+  "instancePath": "/background"
+}

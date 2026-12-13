@@ -1,0 +1,7 @@
+{
+  "fixture": "shape-element-invalid-shape.json",
+  "layer": "schema",
+  "schemaFile": "design.schema.json",
+  "keyword": "required",
+  "instancePath": "/background"
+}

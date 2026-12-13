@@ -1529,30 +1529,207 @@ function buildProjectFileJson(record, meta) {
     }, null, 2);
 }
 
-let _fileSaveTimer = null;
-
-async function writeProjectFileToDisk() {
-    const meta = getProjectMeta();
-    if (!meta?.filePath || !window.__TAURI__) return false;
-    const record = await new Promise((resolve) => {
+function loadCurrentRecord() {
+    return new Promise((resolve) => {
         const tx = db.transaction([PROJECTS_STORE], 'readonly');
         const req = tx.objectStore(PROJECTS_STORE).get(currentProjectId);
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => resolve(null);
     });
+}
+
+function putCurrentRecord(record) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction([PROJECTS_STORE], 'readwrite');
+        tx.objectStore(PROJECTS_STORE).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+    });
+}
+
+// ===== Contract package save (Data Contract v1) ===================
+// The .shotsuno path now names a DIRECTORY package (manifest.json,
+// Designs/, Captures/, Assets/, Typography/, Localizations/,
+// ScreenshotSets/). Every write runs the full contract validation gate
+// first: a package that fails validation is never written to disk.
+
+function contractEngineAvailable() {
+    return !!(window.ShotsUnoEngine && window.ContractMapping);
+}
+
+function base64FromText(text) {
+    const bytes = new TextEncoder().encode(text);
+    return base64FromBytes(bytes);
+}
+
+function base64FromBytes(bytes) {
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + chunk, bytes.length)));
+    }
+    return btoa(bin);
+}
+
+function decodeBase64ToBytes(b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+}
+
+function decodeBase64ToText(b64) {
+    return new TextDecoder().decode(decodeBase64ToBytes(b64));
+}
+
+async function writeProjectFileToDisk() {
+    const meta = getProjectMeta();
+    if (!meta?.filePath || !window.__TAURI__) return false;
+    const record = await loadCurrentRecord();
     if (!record) return false;
-    const json = buildProjectFileJson(record, meta);
-    await window.__TAURI__.core.invoke('save_project_file', { path: meta.filePath, contents: json });
+
+    // Engine missing (e.g. plain web server without the bundles): fall back
+    // to the legacy single-file envelope rather than losing data.
+    if (!contractEngineAvailable()) {
+        const json = buildProjectFileJson(record, meta);
+        await window.__TAURI__.core.invoke('save_project_file', { path: meta.filePath, contents: json });
+        return true;
+    }
+
+    record.name = meta.name || record.name || 'Project';
+    const t0 = performance.now();
+    const { docs, binaries, contractMap } = await ContractMapping.serializeProject(record, meta);
+    record.contractMap = contractMap;
+    // Live-state propagation is critical: saveState() rebuilds the IndexedDB
+    // record from `state`, so a null state.contractMap would clobber the map
+    // above and the NEXT save would reallocate every ULID (orphaning docs).
+    if (currentProjectId === record.id) state.contractMap = contractMap;
+
+    // Validation gate: schema + semantic + resolver + post-resolution +
+    // filesystem checks all run against the in-memory package.
+    const mem = window.ShotsUnoEngine.createMemoryAdapter('mem', Object.assign({}, docs, binaries));
+    const result = await window.ShotsUnoEngine.validateProject('mem', mem);
+    if (result.errors.length > 0) {
+        await showContractDiagnostics(
+            t('Contract validation failed — the project was not saved'), result.errors, result.warnings);
+        return false;
+    }
+
+    const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+
+    // Legacy single-file binding: retire the file and convert in place so
+    // the same path remains the project identity.
+    try {
+        const kind = await invoke('path_kind', { path: meta.filePath });
+        if (kind === 'file') {
+            const backup = meta.filePath + '.legacy';
+            await invoke('rename_path', { from: meta.filePath, to: backup });
+            showAppAlert(t('Converted the legacy project file to a .shotsuno package.'), 'success');
+        }
+    } catch (e) {
+        console.warn('legacy conversion check failed:', e);
+    }
+
+    const files = [];
+    for (const [rel, doc] of Object.entries(docs)) {
+        files.push({ relPath: rel, contentsBase64: base64FromText(JSON.stringify(doc, null, 2) + '\n') });
+    }
+    for (const [rel, bytes] of Object.entries(binaries)) {
+        files.push({ relPath: rel, contentsBase64: base64FromBytes(bytes) });
+    }
+
+    // Full sync: the package mirrors THIS save exactly. Contract files left
+    // over from earlier saves (renamed sets, dropped languages, retired
+    // captures) are removed; non-contract files are untouched (D12 warn
+    // semantics). This also auto-heals packages polluted by older builds.
+    const nextRels = new Set(files.map(f => f.relPath));
+    let staleRels = [];
+    try {
+        const existing = await invoke('read_package_tree', { root: meta.filePath });
+        const contractRoots = ['Designs/', 'Captures/', 'Assets/', 'Localizations/', 'ScreenshotSets/', 'Typography/'];
+        staleRels = existing
+            .map(e => e.relPath)
+            .filter(rel => !nextRels.has(rel) &&
+                (contractRoots.some(r => rel.startsWith(r)) || rel === 'manifest.json'));
+    } catch (e) { /* package does not exist yet (first save / legacy conversion) */ }
+
+    await invoke('write_package_tree', { root: meta.filePath, files });
+    for (const rel of staleRels) {
+        try { await invoke('remove_path', { root: meta.filePath, rel }); } catch (e) { /* keep going */ }
+    }
+    // Prune now-empty Localizations locale dirs.
+    for (const rel of staleRels) {
+        if (rel.startsWith('Localizations/')) {
+            const localeDir = rel.split('/').slice(0, 2).join('/');
+            try { await invoke('remove_path', { root: meta.filePath, rel: localeDir }); } catch (e) { /* non-empty or gone */ }
+        }
+    }
+    contractMap.savedFiles = files.map(f => f.relPath);
+
+    // Persist the contract map (stable ULIDs) with the record.
+    await putCurrentRecord(record);
+
+    console.log(`package saved: ${files.length} files in ${Math.round(performance.now() - t0)}ms`);
     return true;
 }
+
+let _fileSaveTimer = null;
+let _fileSaveInFlight = false;
+let _fileSaveQueued = false;
 
 function scheduleProjectFileSave() {
     const meta = getProjectMeta();
     if (!meta?.filePath) return;
     clearTimeout(_fileSaveTimer);
-    _fileSaveTimer = setTimeout(() => {
-        writeProjectFileToDisk().catch(e => console.error('Auto-save to project file failed:', e));
+    _fileSaveTimer = setTimeout(async () => {
+        if (_fileSaveInFlight) { _fileSaveQueued = true; return; }
+        _fileSaveInFlight = true;
+        try {
+            await writeProjectFileToDisk();
+        } catch (e) {
+            console.error('Auto-save to project package failed:', e);
+            showAppAlert(t('Auto-save failed: {msg}', { msg: e.message || e }), 'error');
+        } finally {
+            _fileSaveInFlight = false;
+            if (_fileSaveQueued) {
+                _fileSaveQueued = false;
+                scheduleProjectFileSave();
+            }
+        }
     }, 400);
+}
+
+// Contract diagnostics panel: lists layer/code/path for every failed
+// check. Reused by save-gate and open-gate.
+async function showContractDiagnostics(title, errors, warnings = []) {
+    const rows = [];
+    const row = (d) => {
+        const loc = [d.file, d.path].filter(Boolean).join('#');
+        return `<div class="contract-diag-row">
+            <span class="contract-diag-badge ${d.severity}">${d.severity === 'warning' ? 'W' : 'E'}</span>
+            <span class="contract-diag-layer">${d.layer}</span>
+            <span class="contract-diag-code">${d.code}</span>
+            <span class="contract-diag-loc">${escapeHtmlText(loc)}</span>
+            <span class="contract-diag-msg">${escapeHtmlText(d.message || '')}</span>
+        </div>`;
+    };
+    for (const e of errors) rows.push(row(e));
+    for (const w of warnings) rows.push(row(w));
+    const overlay = document.createElement('div');
+    overlay.className = 'contract-diag-overlay';
+    overlay.innerHTML = `<div class="contract-diag-panel">
+        <h3>${escapeHtmlText(title)}</h3>
+        <div class="contract-diag-summary">${t('{n} errors, {m} warnings', { n: errors.length, m: warnings.length })}</div>
+        <div class="contract-diag-list">${rows.join('')}</div>
+        <div class="contract-diag-actions"><button class="contract-diag-close">${t('Close')}</button></div>
+    </div>`;
+    document.body.appendChild(overlay);
+    await new Promise((resolve) => {
+        overlay.querySelector('.contract-diag-close').addEventListener('click', () => {
+            overlay.remove();
+            resolve();
+        });
+    });
 }
 
 // File > Save (Cmd+S): flush the bound file immediately; projects that are
@@ -1575,9 +1752,10 @@ async function saveProjectNow() {
             saveProjectsMeta();
         }
         await writeProjectFileToDisk();
+        showAppAlert(t('Project package saved'), 'success');
     } catch (e) {
         console.error('Save failed:', e);
-        await showAppAlert(t('Save failed: {msg}', { msg: e.message }), 'error');
+        await showAppAlert(t('Save failed: {msg}', { msg: e.message || e }), 'error');
     }
 }
 
@@ -1604,10 +1782,15 @@ async function createProjectFromFile(name, filePath, duplicateFromId, createdAt,
     return id;
 }
 
-// Open an existing .shotsuno file as a new project
+// Open an existing .shotsuno project: directory packages are documents
+// (bundles), NOT folders -- a directory-only panel grays them out. File
+// mode + the shotsuno extension filter makes both packages and legacy
+// single-file projects selectable (path_kind dispatches on open).
 async function openProjectFromFile() {
     const selected = await window.__TAURI__.dialog.open({
         multiple: false,
+        directory: false,
+        title: t('Open ShotsUno Project Package'),
         filters: [{ name: 'ShotsUno Project', extensions: ['shotsuno'] }]
     });
     if (!selected) return;
@@ -1617,6 +1800,18 @@ async function openProjectFromFile() {
 
 async function openProjectAtPath(filePath) {
     try {
+        let kind = 'missing';
+        try {
+            kind = await window.__TAURI__.core.invoke('path_kind', { path: filePath });
+        } catch (e) { /* older backend: fall through to the file reader */ }
+        if (kind === 'dir') {
+            await openPackageAtPath(filePath);
+            return;
+        }
+        if (kind === 'missing') {
+            await showAppAlert(t('This path does not exist.'), 'error');
+            return;
+        }
         const text = await window.__TAURI__.core.invoke('read_project_file', { path: filePath });
         let parsed;
         try { parsed = JSON.parse(text); } catch (e) {
@@ -1651,14 +1846,17 @@ async function openProjectAtPath(filePath) {
             tx.onerror = () => reject(tx.error);
         });
 
+        const shotCount = record.deviceGroups
+            ? Object.values(record.deviceGroups).reduce((n, g) => n + ((g.screenshots || []).length), 0)
+            : (record.screenshots?.length || 0);
         if (existing) {
             existing.name = name;
-            existing.screenshotCount = record.screenshots?.length || 0;
+            existing.screenshotCount = shotCount;
             existing.watchDir = parsed.metadata?.watchDir || existing.watchDir || null;
         } else {
             projects.push({
                 id, name,
-                screenshotCount: record.screenshots?.length || 0,
+                screenshotCount: shotCount,
                 filePath,
                 fileCreatedAt: parsed.metadata?.createdAt || new Date().toISOString(),
                 watchDir: parsed.metadata?.watchDir || null
@@ -1671,6 +1869,76 @@ async function openProjectAtPath(filePath) {
         console.error('Open project failed:', e);
         await showAppAlert(t('Failed to open project: {msg}', { msg: e.message }), 'error');
     }
+}
+
+// Open a contract directory package: read -> validate (full engine gate) ->
+// map back into an app record. Invalid packages never reach the editor.
+async function openPackageAtPath(packagePath) {
+    const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+    const entries = await invoke('read_package_tree', { root: packagePath });
+    if (!Array.isArray(entries) || !entries.length) {
+        await showAppAlert(t('This folder is not a ShotsUno project package.'), 'error');
+        return;
+    }
+    const memFiles = {};
+    const binaries = {};
+    for (const entry of entries) {
+        if (entry.relPath.endsWith('.json')) {
+            memFiles[entry.relPath] = decodeBase64ToText(entry.contentsBase64);
+        } else {
+            binaries[entry.relPath] = decodeBase64ToBytes(entry.contentsBase64);
+        }
+    }
+    if (!contractEngineAvailable()) {
+        await showAppAlert(t('The contract engine is not loaded; cannot open packages.'), 'error');
+        return;
+    }
+    // The validation adapter must see the image bytes too — filesystem
+    // integrity checks read them from the package tree.
+    const adapter = window.ShotsUnoEngine.createMemoryAdapter(
+        packagePath, Object.assign({}, memFiles, binaries));
+    const result = await window.ShotsUnoEngine.validateProject(packagePath, adapter);
+    if (result.errors.length > 0) {
+        await showContractDiagnostics(
+            t('This package is not a valid .shotsuno project'), result.errors, result.warnings);
+        return;
+    }
+    if (result.warnings.length > 0) {
+        showAppAlert(t('Opened with {n} contract warnings', { n: result.warnings.length }), 'info');
+    }
+
+    const { record, contractMap } = ContractMapping.deserializePackage(result.project, binaries);
+    record.contractMap = contractMap;
+    record.contractMap.savedFiles = entries.map(e => e.relPath);
+    record.name = (result.project.manifest.doc.extensions?.shotsuno?.name) || record.name;
+
+    // Identity is the package path: reopening refreshes the bound project.
+    const existing = projects.find(p => p.filePath === packagePath);
+    const id = existing ? existing.id
+        : (record.id && !projects.some(p => p.id === record.id) ? record.id : 'project_' + Date.now());
+    record.id = id;
+    const baseName = record.name || packagePath.split(/[\\/]/).pop().replace(/\.shotsuno$/, '');
+    record.name = baseName;
+
+    await putCurrentRecord(record);
+
+    const screenshotCount = Object.values(record.deviceGroups || {})
+        .reduce((n, g) => n + ((g.screenshots || []).length), 0);
+    if (existing) {
+        existing.name = baseName;
+        existing.screenshotCount = screenshotCount;
+    } else {
+        projects.push({
+            id, name: baseName,
+            screenshotCount,
+            filePath: packagePath,
+            fileCreatedAt: result.project.manifest.doc.createdAt || new Date().toISOString(),
+            watchDir: null
+        });
+    }
+    saveProjectsMeta();
+    await switchProject(id);
+    updateProjectSelector();
 }
 
 function saveProjectsMeta() {
@@ -2747,7 +3015,8 @@ function saveState() {
         appMetadata: state.appMetadata || JSON.parse(JSON.stringify(DEFAULT_APP_METADATA)),
         currentLanguage: state.currentLanguage,
         projectLanguages: state.projectLanguages,
-        defaults: state.defaults
+        defaults: state.defaults,
+        contractMap: state.contractMap || null
     };
 
     // Update screenshot count in project metadata
@@ -3037,6 +3306,9 @@ function loadState() {
                     // Load global language settings
                     state.currentLanguage = parsed.currentLanguage || 'en';
                     state.projectLanguages = parsed.projectLanguages || ['en'];
+
+                    // Contract package bookkeeping (stable ULIDs)
+                    state.contractMap = parsed.contractMap || null;
 
                     // Load defaults (new format) or use migrated settings
                     if (parsed.defaults) {

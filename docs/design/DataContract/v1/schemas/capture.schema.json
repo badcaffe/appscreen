@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.shotsuno.com/v1/capture.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "source",
+    "image"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/ulid"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "deviceClass",
+        "locale",
+        "capturedAt"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "simulator",
+            "device",
+            "import"
+          ]
+        },
+        "deviceClass": {
+          "type": "string"
+        },
+        "device": {
+          "type": "string"
+        },
+        "osVersion": {
+          "type": "string"
+        },
+        "appBuild": {
+          "type": "string"
+        },
+        "locale": {
+          "$ref": "common.schema.json#/$defs/locale"
+        },
+        "capturedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "image": {
+      "$ref": "common.schema.json#/$defs/imageFile"
+    },
+    "extensions": {
+      "type": "object"
+    }
+  }
+}

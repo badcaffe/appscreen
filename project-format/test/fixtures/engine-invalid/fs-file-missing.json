@@ -1,0 +1,15 @@
+{
+  "name": "fs-file-missing",
+  "description": "Referenced image files must exist",
+  "mutations": [
+    {
+      "op": "deleteBinary",
+      "rel": "Captures/home-01ARZ3NDEKTSV4RRFFQ69G5FAE/img/screen.png"
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "filesystem",
+    "code": "FILE_MISSING"
+  }
+}

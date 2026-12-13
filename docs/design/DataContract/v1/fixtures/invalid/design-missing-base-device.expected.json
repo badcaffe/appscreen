@@ -1,0 +1,7 @@
+{
+  "fixture": "design-missing-base-device.json",
+  "layer": "schema",
+  "schemaFile": "design.schema.json",
+  "keyword": "required",
+  "instancePath": "/"
+}

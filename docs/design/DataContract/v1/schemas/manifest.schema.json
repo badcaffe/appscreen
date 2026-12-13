@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.shotsuno.com/v1/manifest.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "formatVersion",
+    "projectId",
+    "createdAt",
+    "defaultLocale"
+  ],
+  "properties": {
+    "format": {
+      "const": "com.shotsuno.project"
+    },
+    "formatVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "$ref": "common.schema.json#/$defs/ulid"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "defaultLocale": {
+      "$ref": "common.schema.json#/$defs/locale"
+    },
+    "extensions": {
+      "type": "object"
+    }
+  }
+}

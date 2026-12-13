@@ -1,0 +1,32 @@
+{
+  "name": "postres-override-result-invalid-shape",
+  "description": "D8: merged elements are revalidated against their type schema",
+  "mutations": [
+    {
+      "op": "patch",
+      "file": "ScreenshotSets/default-en-US.json",
+      "patch": {
+        "items": [
+          {
+            "id": "01ARZ3NDEKTSV4RRFFQ69G5FAH",
+            "designRef": "01ARZ3NDEKTSV4RRFFQ69G5FAB",
+            "order": 0,
+            "slotBindings": {
+              "main_screen": "01ARZ3NDEKTSV4RRFFQ69G5FAE"
+            },
+            "overrides": {
+              "headline": {
+                "shape": "ellipse"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "post-resolution",
+    "code": "OVERRIDE_RESULT_INVALID"
+  }
+}

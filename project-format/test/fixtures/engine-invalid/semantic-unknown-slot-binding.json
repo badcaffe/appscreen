@@ -1,0 +1,28 @@
+{
+  "name": "semantic-unknown-slot-binding",
+  "description": "slotBindings keys must match design slots",
+  "mutations": [
+    {
+      "op": "patch",
+      "file": "ScreenshotSets/default-en-US.json",
+      "patch": {
+        "items": [
+          {
+            "id": "01ARZ3NDEKTSV4RRFFQ69G5FAH",
+            "designRef": "01ARZ3NDEKTSV4RRFFQ69G5FAB",
+            "order": 0,
+            "slotBindings": {
+              "nope": "01ARZ3NDEKTSV4RRFFQ69G5FAE"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "semantic",
+    "code": "UNKNOWN_SLOT_BINDING",
+    "pathPrefix": "/items/0/slotBindings/nope"
+  }
+}

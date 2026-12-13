@@ -1,0 +1,7 @@
+{
+  "fixture": "design-duplicate-device-classes.json",
+  "layer": "schema",
+  "schemaFile": "design.schema.json",
+  "keyword": "uniqueItems",
+  "instancePath": "/supportedDeviceClasses"
+}

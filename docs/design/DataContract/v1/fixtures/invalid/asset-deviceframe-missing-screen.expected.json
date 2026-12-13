@@ -1,0 +1,7 @@
+{
+  "fixture": "asset-deviceframe-missing-screen.json",
+  "layer": "schema",
+  "schemaFile": "asset.schema.json",
+  "keyword": "required",
+  "instancePath": "/"
+}

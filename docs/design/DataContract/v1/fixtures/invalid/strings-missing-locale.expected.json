@@ -1,0 +1,7 @@
+{
+  "fixture": "strings-missing-locale.json",
+  "layer": "schema",
+  "schemaFile": "strings.schema.json",
+  "keyword": "required",
+  "instancePath": "/"
+}

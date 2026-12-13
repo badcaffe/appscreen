@@ -1,0 +1,376 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.shotsuno.com/v1/common.schema.json",
+  "$defs": {
+    "ulid": {
+      "type": "string",
+      "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "locale": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(-[A-Z][a-z]{3})?(-[A-Z]{2}|-[0-9]{3})?$"
+    },
+    "logicalId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$"
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      }
+    },
+    "rect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number", "exclusiveMinimum": 0 },
+        "height": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "patchRect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number", "exclusiveMinimum": 0 },
+        "height": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "imageFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(/|$))(?!.*\\\\)[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "extensions": {
+      "type": "object"
+    },
+    "textContent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "literal" },
+        "value": { "type": "string" }
+      }
+    },
+    "bindingContent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "key"],
+      "properties": {
+        "kind": { "const": "textBinding" },
+        "key": { "$ref": "#/$defs/logicalId" }
+      }
+    },
+    "stroke": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "color": { "type": "string" },
+        "width": { "type": "number", "minimum": 0 }
+      }
+    },
+    "shadow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "color": { "type": "string" },
+        "blur": { "type": "number", "minimum": 0 },
+        "offsetX": { "type": "number" },
+        "offsetY": { "type": "number" }
+      }
+    },
+    "shadowPatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "color": { "type": "string" },
+        "blur": { "type": "number", "minimum": 0 },
+        "offsetX": { "type": "number" },
+        "offsetY": { "type": "number" }
+      }
+    },
+    "opacityProp": { "type": "number", "minimum": 0, "maximum": 1 },
+    "fillProp": { "type": "string" },
+    "cornerRadiusProp": { "type": "number", "minimum": 0 },
+    "fontRoleProp": { "$ref": "#/$defs/logicalId" },
+    "fontSizeProp": { "type": "number", "exclusiveMinimum": 0, "maximum": 1024 },
+    "lineHeightProp": { "type": "number", "minimum": 0.5, "maximum": 3 },
+    "letterSpacingProp": { "type": "number", "minimum": -0.2, "maximum": 1 },
+    "textFitProp": { "enum": ["shrink", "clip", "error"] },
+    "minFontSizeProp": { "type": "number", "exclusiveMinimum": 0, "maximum": 1024 },
+    "textAlignProp": { "enum": ["left", "center", "right"] },
+    "verticalAlignProp": { "enum": ["top", "middle", "bottom"] },
+    "blendModeProp": { "enum": ["normal", "multiply", "screen", "overlay"] },
+    "style": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "opacity": { "$ref": "#/$defs/opacityProp" },
+        "fill": { "$ref": "#/$defs/fillProp" },
+        "stroke": { "$ref": "#/$defs/stroke" },
+        "cornerRadius": { "$ref": "#/$defs/cornerRadiusProp" },
+        "shadow": { "$ref": "#/$defs/shadow" },
+        "fontRole": { "$ref": "#/$defs/fontRoleProp" },
+        "fontSize": { "$ref": "#/$defs/fontSizeProp" },
+        "lineHeight": { "$ref": "#/$defs/lineHeightProp" },
+        "letterSpacing": { "$ref": "#/$defs/letterSpacingProp" },
+        "fit": { "$ref": "#/$defs/textFitProp" },
+        "minFontSize": { "$ref": "#/$defs/minFontSizeProp" },
+        "textAlign": { "$ref": "#/$defs/textAlignProp" },
+        "verticalAlign": { "$ref": "#/$defs/verticalAlignProp" },
+        "blendMode": { "$ref": "#/$defs/blendModeProp" },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "fit": { "const": "shrink" } }, "required": ["fit"] },
+          "then": {
+            "required": ["minFontSize"],
+            "properties": { "minFontSize": { "$ref": "#/$defs/minFontSizeProp" } }
+          }
+        },
+        {
+          "if": {
+            "required": ["minFontSize"],
+            "properties": { "minFontSize": { "$ref": "#/$defs/minFontSizeProp" } }
+          },
+          "then": {
+            "required": ["fit"],
+            "properties": { "fit": { "const": "shrink" } }
+          }
+        }
+      ]
+    },
+    "stylePatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "opacity": { "$ref": "#/$defs/opacityProp" },
+        "fill": { "$ref": "#/$defs/fillProp" },
+        "stroke": { "$ref": "#/$defs/stroke" },
+        "cornerRadius": { "$ref": "#/$defs/cornerRadiusProp" },
+        "shadow": { "$ref": "#/$defs/shadowPatch" },
+        "fontRole": { "$ref": "#/$defs/fontRoleProp" },
+        "fontSize": { "$ref": "#/$defs/fontSizeProp" },
+        "lineHeight": { "$ref": "#/$defs/lineHeightProp" },
+        "letterSpacing": { "$ref": "#/$defs/letterSpacingProp" },
+        "fit": { "$ref": "#/$defs/textFitProp" },
+        "minFontSize": { "$ref": "#/$defs/minFontSizeProp" },
+        "textAlign": { "$ref": "#/$defs/textAlignProp" },
+        "verticalAlign": { "$ref": "#/$defs/verticalAlignProp" },
+        "blendMode": { "$ref": "#/$defs/blendModeProp" },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "elementOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "frame": { "$ref": "#/$defs/patchRect" },
+        "visible": { "type": "boolean" },
+        "style": { "$ref": "#/$defs/stylePatch" },
+        "content": {
+          "oneOf": [
+            { "$ref": "#/$defs/textContent" },
+            { "$ref": "#/$defs/bindingContent" }
+          ]
+        },
+        "fit": { "enum": ["cover", "contain", "fill"] },
+        "shape": { "enum": ["rectangle", "ellipse", "line"] },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "background": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "source": { "enum": ["own", "set"] },
+        "color": { "type": "string" },
+        "assetRef": { "$ref": "#/$defs/ulid" },
+        "fit": { "enum": ["cover", "contain", "fill"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "source": { "const": "own" } }, "required": ["source"] },
+          "then": {
+            "anyOf": [
+              {
+                "required": ["color"],
+                "properties": { "color": { "type": "string" } },
+                "not": {
+                  "required": ["assetRef"],
+                  "properties": { "assetRef": { "$ref": "#/$defs/ulid" } }
+                }
+              },
+              {
+                "required": ["assetRef"],
+                "properties": { "assetRef": { "$ref": "#/$defs/ulid" } },
+                "not": {
+                  "required": ["color"],
+                  "properties": { "color": { "type": "string" } }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "allOf": [
+              { "properties": { "source": { "const": "own" } }, "required": ["source"] },
+              { "required": ["fit"], "properties": { "fit": { "enum": ["cover", "contain", "fill"] } } }
+            ]
+          },
+          "then": {
+            "required": ["assetRef"],
+            "properties": { "assetRef": { "$ref": "#/$defs/ulid" } }
+          }
+        },
+        {
+          "if": { "properties": { "source": { "const": "set" } }, "required": ["source"] },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["color"], "properties": { "color": { "type": "string" } } },
+                { "required": ["assetRef"], "properties": { "assetRef": { "$ref": "#/$defs/ulid" } } },
+                { "required": ["fit"], "properties": { "fit": { "enum": ["cover", "contain", "fill"] } } }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "textElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "frame", "content"],
+      "properties": {
+        "id": { "$ref": "#/$defs/logicalId" },
+        "type": { "const": "text" },
+        "frame": { "$ref": "#/$defs/rect" },
+        "visible": { "type": "boolean" },
+        "style": { "$ref": "#/$defs/style" },
+        "content": {
+          "oneOf": [
+            { "$ref": "#/$defs/textContent" },
+            { "$ref": "#/$defs/bindingContent" }
+          ]
+        },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "imageElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "frame", "assetRef"],
+      "properties": {
+        "id": { "$ref": "#/$defs/logicalId" },
+        "type": { "const": "image" },
+        "frame": { "$ref": "#/$defs/rect" },
+        "visible": { "type": "boolean" },
+        "style": { "$ref": "#/$defs/style" },
+        "assetRef": { "$ref": "#/$defs/ulid" },
+        "fit": { "enum": ["cover", "contain", "fill"] },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "captureElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "frame", "slotId"],
+      "properties": {
+        "id": { "$ref": "#/$defs/logicalId" },
+        "type": { "const": "capture" },
+        "frame": { "$ref": "#/$defs/rect" },
+        "visible": { "type": "boolean" },
+        "style": { "$ref": "#/$defs/style" },
+        "slotId": { "$ref": "#/$defs/logicalId" },
+        "screenSlot": { "$ref": "#/$defs/rect" },
+        "fit": { "enum": ["cover", "contain", "fill"] },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "shapeElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "frame", "shape"],
+      "properties": {
+        "id": { "$ref": "#/$defs/logicalId" },
+        "type": { "const": "shape" },
+        "frame": { "$ref": "#/$defs/rect" },
+        "visible": { "type": "boolean" },
+        "style": { "$ref": "#/$defs/style" },
+        "shape": { "enum": ["rectangle", "ellipse", "line"] },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "deviceFrameElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "frame", "assetRef", "screenSlot"],
+      "properties": {
+        "id": { "$ref": "#/$defs/logicalId" },
+        "type": { "const": "deviceFrame" },
+        "frame": { "$ref": "#/$defs/rect" },
+        "visible": { "type": "boolean" },
+        "style": { "$ref": "#/$defs/style" },
+        "assetRef": { "$ref": "#/$defs/ulid" },
+        "screenSlot": { "$ref": "#/$defs/logicalId" },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "elementUnion": {
+      "oneOf": [
+        { "$ref": "#/$defs/textElement" },
+        { "$ref": "#/$defs/imageElement" },
+        { "$ref": "#/$defs/captureElement" },
+        { "$ref": "#/$defs/shapeElement" },
+        { "$ref": "#/$defs/deviceFrameElement" }
+      ]
+    },
+    "insertPosition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["after"],
+          "properties": { "after": { "$ref": "#/$defs/logicalId" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["before"],
+          "properties": { "before": { "$ref": "#/$defs/logicalId" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["at"],
+          "properties": { "at": { "enum": ["front", "back"] } }
+        }
+      ]
+    }
+  }
+}

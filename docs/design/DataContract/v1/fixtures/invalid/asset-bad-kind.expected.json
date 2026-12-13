@@ -1,0 +1,7 @@
+{
+  "fixture": "asset-bad-kind.json",
+  "layer": "schema",
+  "schemaFile": "asset.schema.json",
+  "keyword": "enum",
+  "instancePath": "/kind"
+}

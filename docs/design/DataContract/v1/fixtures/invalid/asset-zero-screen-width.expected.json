@@ -1,0 +1,7 @@
+{
+  "fixture": "asset-zero-screen-width.json",
+  "layer": "schema",
+  "schemaFile": "asset.schema.json",
+  "keyword": "exclusiveMinimum",
+  "instancePath": "/screen/width"
+}

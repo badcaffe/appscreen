@@ -1,0 +1,23 @@
+{
+  "name": "postres-text-key-missing",
+  "description": "D7: binding keys must exist in the referenced Strings resource",
+  "mutations": [
+    {
+      "op": "patch",
+      "file": "Localizations/en-US/strings.json",
+      "patch": {
+        "strings": {
+          "other_key": "unused copy"
+        }
+      },
+      "replaceKeys": [
+        "strings"
+      ]
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "post-resolution",
+    "code": "TEXT_KEY_NOT_FOUND"
+  }
+}

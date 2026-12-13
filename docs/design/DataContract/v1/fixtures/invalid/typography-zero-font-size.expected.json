@@ -1,0 +1,7 @@
+{
+  "fixture": "typography-zero-font-size.json",
+  "layer": "schema",
+  "schemaFile": "typography.schema.json",
+  "keyword": "exclusiveMinimum",
+  "instancePath": "/roles/headline/fontSize"
+}

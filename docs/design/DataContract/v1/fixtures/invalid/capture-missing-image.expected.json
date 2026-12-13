@@ -1,0 +1,7 @@
+{
+  "fixture": "capture-missing-image.json",
+  "layer": "schema",
+  "schemaFile": "capture.schema.json",
+  "keyword": "required",
+  "instancePath": "/"
+}

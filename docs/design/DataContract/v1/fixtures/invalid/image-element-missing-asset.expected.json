@@ -1,0 +1,7 @@
+{
+  "fixture": "image-element-missing-asset.json",
+  "layer": "schema",
+  "schemaFile": "design.schema.json",
+  "keyword": "required",
+  "instancePath": "/background"
+}

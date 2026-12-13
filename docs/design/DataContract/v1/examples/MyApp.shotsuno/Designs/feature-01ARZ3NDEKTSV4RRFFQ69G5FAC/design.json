@@ -1,0 +1,45 @@
+{
+  "id": "01ARZ3NDEKTSV4RRFFQ69G5FAC",
+  "name": "Feature Screenshot",
+  "baseDeviceClass": "iphone-6.9",
+  "supportedDeviceClasses": [
+    "iphone-6.9"
+  ],
+  "referenceWidth": 1290,
+  "referenceHeight": 2796,
+  "background": {
+    "source": "set"
+  },
+  "elements": [
+    {
+      "id": "feature_headline",
+      "type": "text",
+      "frame": {
+        "x": 70,
+        "y": 60,
+        "width": 1150,
+        "height": 200
+      },
+      "content": {
+        "kind": "textBinding",
+        "key": "feature_headline"
+      },
+      "style": {
+        "fontRole": "headline",
+        "textAlign": "center"
+      }
+    },
+    {
+      "id": "feature_shot",
+      "type": "capture",
+      "frame": {
+        "x": 70,
+        "y": 298,
+        "width": 1150,
+        "height": 2498
+      },
+      "slotId": "feature_screen",
+      "fit": "contain"
+    }
+  ]
+}

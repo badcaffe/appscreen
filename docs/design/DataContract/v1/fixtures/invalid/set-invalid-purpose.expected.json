@@ -1,0 +1,7 @@
+{
+  "fixture": "set-invalid-purpose.json",
+  "layer": "schema",
+  "schemaFile": "screenshot-set.schema.json",
+  "keyword": "enum",
+  "instancePath": "/purpose"
+}

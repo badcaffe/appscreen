@@ -1,0 +1,19 @@
+{
+  "id": "01ARZ3NDEKTSV4RRFFQ69G5FAT",
+  "name": "iPad English",
+  "locale": "en-US",
+  "deviceClass": "ipad-13",
+  "purpose": "default",
+  "stringsRef": "01ARZ3NDEKTSV4RRFFQ69G5FAM",
+  "items": [
+    {
+      "id": "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+      "designRef": "01ARZ3NDEKTSV4RRFFQ69G5FAB",
+      "variantRef": "01ARZ3NDEKTSV4RRFFQ69G5FAD",
+      "order": 0,
+      "slotBindings": {
+        "main_screen": "01ARZ3NDEKTSV4RRFFQ69G5FAK"
+      }
+    }
+  ]
+}

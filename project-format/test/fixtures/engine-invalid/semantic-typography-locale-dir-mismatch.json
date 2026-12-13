@@ -1,0 +1,18 @@
+{
+  "name": "semantic-typography-locale-dir-mismatch",
+  "description": "D15: override locale must match its directory",
+  "mutations": [
+    {
+      "op": "patch",
+      "file": "Localizations/en-US/typography-overrides.json",
+      "patch": {
+        "locale": "fr-FR"
+      }
+    }
+  ],
+  "expect": {
+    "severity": "error",
+    "layer": "semantic",
+    "code": "TYPOGRAPHY_LOCALE_MISMATCH"
+  }
+}

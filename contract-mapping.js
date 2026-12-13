@@ -1,0 +1,858 @@
+// Contract mapping: app project record <-> Data Contract v1 package.
+//
+//   ContractMapping.serializeProject(record, meta)
+//     -> { docs, binaries, contractMap }
+//        docs     : { relPath: plain object }   (JSON documents)
+//        binaries : { relPath: Uint8Array }     (images)
+//        contractMap : stable ULID/hash bookkeeping to persist on the record
+//
+//   ContractMapping.deserializePackage(project, binaries, adapter)
+//     -> { record, contractMap }
+//        project  : loaded contract project (ShotsUnoEngine.loadProject)
+//        binaries : { relPath: Uint8Array } read from the package
+//
+// Fidelity strategy: contract fields carry the normalized v1 model; the
+// full app-side objects ride in `extensions.shotsuno` (the D12 extension
+// namespace) so a saved package restores the editing state exactly.
+// Captures/Assets are immutable (§3): changed image content hashes get a
+// new ULID; unchanged content keeps its stable id across saves.
+(function(global) {
+'use strict';
+
+function shotsUnoEngine() {
+    const e = global.ShotsUnoEngine || (typeof window !== 'undefined' && window.ShotsUnoEngine);
+    if (!e) throw new Error('ShotsUnoEngine not loaded');
+    return e;
+}
+
+// ------------------------------------------------------------------
+// dataURL / bytes helpers (pure JS, no DOM)
+
+function dataURLToBytes(dataURL) {
+    const m = /^data:([^;,]+);base64,([\s\S]*)$/.exec(dataURL || '');
+    if (!m) return null;
+    const bin = atob(m[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return { mime: m[1], bytes };
+}
+
+function bytesToDataURL(bytes, mime) {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < b.length; i += chunk) {
+        bin += String.fromCharCode.apply(null, b.subarray(i, Math.min(i + chunk, b.length)));
+    }
+    return `data:${mime || 'image/png'};base64,${btoa(bin)}`;
+}
+
+function bytesToBase64(bytes) {
+    return bytesToDataURL(bytes, '').split(';base64,')[1] || '';
+}
+
+const MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+const EXT_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
+
+function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
+
+function isoNow() { return new Date().toISOString(); }
+
+function primaryFontFamily(cssFontStack) {
+    const generic = ['-apple-system', 'blinkmacsystemfont', 'segoe ui', 'roboto',
+        'helvetica', 'arial', 'sans-serif', 'serif', 'monospace', 'system-ui'];
+    const parts = String(cssFontStack || '').split(',');
+    for (let i = parts.length - 1; i >= 0; i--) {
+        const token = parts[i].trim().replace(/["']/g, '');
+        const lower = token.toLowerCase();
+        if (token && !generic.some(g => lower === g || lower.startsWith(g))) return token;
+    }
+    return 'SF Pro';
+}
+
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+function weightInt(weight) {
+    const n = parseInt(weight, 10);
+    return Number.isFinite(n) ? clamp(n, 1, 1000) : 400;
+}
+
+function slug(name) {
+    return String(name || 'project')
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'project';
+}
+
+function languagesOf(record) {
+    const langs = new Set(record.projectLanguages || []);
+    if (record.currentLanguage) langs.add(record.currentLanguage);
+    for (const group of Object.values(record.deviceGroups || {})) {
+        for (const shot of (group.screenshots || [])) {
+            for (const lang of Object.keys(shot.localizedImages || {})) langs.add(lang);
+            const t = shot.text || {};
+            for (const lang of Object.keys(t.headlines || {})) if (t.headlines[lang]) langs.add(lang);
+            for (const lang of Object.keys(t.subheadlines || {})) if (t.subheadlines[lang]) langs.add(lang);
+            for (const el of (shot.elements || [])) {
+                for (const lang of Object.keys(el.texts || {})) if (el.texts[lang]) langs.add(lang);
+            }
+        }
+    }
+    return [...langs].sort();
+}
+
+function referenceDims(record, dev) {
+    const engine = shotsUnoEngine();
+    if (dev === 'custom') {
+        return { width: record.customWidth || 1290, height: record.customHeight || 2796 };
+    }
+    const dims = engine.DEVICE_REGISTRY[dev];
+    if (dims && dims.width > 0) return { width: dims.width, height: dims.height };
+    return { width: 1290, height: 2796 };
+}
+
+function newMap() {
+    return {
+        projectId: null,
+        designIds: {}, captureIds: {}, captureHashes: {}, captureCapturedAt: {},
+        assetIds: {}, setIds: {}, itemIds: {}, stringsIds: {}
+    };
+}
+
+function normalizeMap(raw) {
+    const map = newMap();
+    if (raw && typeof raw === 'object') {
+        for (const key of Object.keys(map)) {
+            if (raw[key] !== undefined) map[key] = raw[key];
+        }
+    }
+    return map;
+}
+
+// ------------------------------------------------------------------
+// serializeProject(record, meta)
+
+async function serializeProject(record, meta) {
+    const engine = shotsUnoEngine();
+    const digest = async (bytes) => {
+        const adapter = engine.createMemoryAdapter('mem', {});
+        return adapter.digestHex(bytes);
+    };
+    const ulid = () => engine.generateUlid();
+    const map = normalizeMap(record.contractMap);
+    if (!map.projectId) map.projectId = ulid();
+
+    const docs = {};
+    const binaries = {};
+    const languages = languagesOf(record);
+
+    // ---- manifest ----
+    docs['manifest.json'] = {
+        format: 'com.shotsuno.project',
+        formatVersion: 1,
+        projectId: map.projectId,
+        createdAt: (meta && meta.fileCreatedAt) || map.createdAt || isoNow(),
+        defaultLocale: (record.projectLanguages && record.projectLanguages[0]) || 'en',
+        extensions: {
+            shotsuno: {
+                legacyId: record.id || null,
+                name: (meta && meta.name) || record.name || 'Project',
+                appMetadata: record.appMetadata || {},
+                defaults: record.defaults || {},
+                outputDevice: record.outputDevice || 'iphone-di-large',
+                currentLanguage: record.currentLanguage || 'en',
+                selectedIndex: typeof record.selectedIndex === 'number' ? record.selectedIndex : 0,
+                customWidth: record.customWidth || null,
+                customHeight: record.customHeight || null
+            }
+        }
+    };
+
+    // ---- typography (project roles from the text defaults, D2) ----
+    const textDefaults = (record.defaults && record.defaults.text) || {};
+    const typography = { roles: {} };
+    if (textDefaults.headlineSize) {
+        typography.roles.headline = {
+            font: {
+                source: 'system',
+                family: primaryFontFamily(textDefaults.headlineFont),
+                weight: weightInt(textDefaults.headlineWeight)
+            },
+            fontSize: clamp(textDefaults.headlineSize || 100, 1, 1024),
+            lineHeight: clamp((textDefaults.lineHeight || 110) / 100, 0.5, 3)
+        };
+    }
+    if (textDefaults.subheadlineSize) {
+        typography.roles.subheadline = {
+            font: {
+                source: 'system',
+                family: primaryFontFamily(textDefaults.subheadlineFont),
+                weight: weightInt(textDefaults.subheadlineWeight)
+            },
+            fontSize: clamp(textDefaults.subheadlineSize || 50, 1, 1024)
+        };
+    }
+    if (!Object.keys(typography.roles).length) {
+        typography.roles.headline = {
+            font: { source: 'system', family: 'SF Pro', weight: 600 },
+            fontSize: 100
+        };
+    }
+    docs['Typography/typography.json'] = typography;
+
+    // ---- pass 1: hash + allocate assets for graphic elements ----
+    const assetByHash = {};   // sha -> { id, ext, bytes, aspect, relDir }
+    const shaBySrc = new Map(); // element.src dataURL -> sha
+    const graphicDims = new Map(); // src -> {width, height}
+    for (const group of Object.values(record.deviceGroups || {})) {
+        for (const shot of (group.screenshots || [])) {
+            for (const el of (shot.elements || [])) {
+                if (el.type !== 'graphic' || !el.src || shaBySrc.has(el.src)) continue;
+                const parsed = dataURLToBytes(el.src);
+                if (!parsed) continue;
+                const sha = await digest(parsed.bytes);
+                shaBySrc.set(el.src, sha);
+                graphicDims.set(el.src, engine.readImageDimensions(parsed.bytes) || { width: 1, height: 1 });
+                if (!assetByHash[sha]) {
+                    const id = map.assetIds[sha] || ulid();
+                    map.assetIds[sha] = id;
+                    const ext = MIME_EXT[parsed.mime] || 'png';
+                    const relDir = `Assets/graphic-${id}`;
+                    assetByHash[sha] = { id, ext, bytes: parsed.bytes, relDir };
+                    docs[`${relDir}/asset.json`] = {
+                        id,
+                        kind: 'image',
+                        image: { path: `image.${ext}`, sha256: sha },
+                        extensions: { shotsuno: { key: sha } }
+                    };
+                    binaries[`${relDir}/image.${ext}`] = parsed.bytes;
+                }
+            }
+        }
+    }
+
+    // ---- pass 2: designs (one per screenshot) ----
+    const designDirs = {};        // `${dev}/${i}` -> { dir, design }
+    const bindings = {};          // `${dev}/${i}` -> [{ key, values: {lang} }]
+    const shotsByDev = {};        // dev -> [shot...] (live references)
+
+    for (const dev of Object.keys(record.deviceGroups || {})) {
+        const screenshots = (record.deviceGroups[dev] || {}).screenshots || [];
+        if (!screenshots.length) continue;
+        shotsByDev[dev] = screenshots;
+        const dims = referenceDims(record, dev);
+
+        screenshots.forEach((shot, i) => {
+            const shotKey = `${dev}/${i}`;
+            if (!map.designIds[shotKey]) map.designIds[shotKey] = ulid();
+            const designId = map.designIds[shotKey];
+
+            const bg = shot.background || {};
+            const bgPrimary = bg.type === 'solid'
+                ? (bg.solid || '#1a1a2e')
+                : ((bg.gradient && bg.gradient.stops && bg.gradient.stops[0]) ? bg.gradient.stops[0].color : '#101820');
+            const bgExt = clone(bg);
+            delete bgExt.image; // runtime-only (IndexedDB does not persist it either)
+
+            const design = {
+                id: designId,
+                name: shot.name || `Screenshot ${i + 1}`,
+                baseDeviceClass: dev,
+                supportedDeviceClasses: [dev],
+                referenceWidth: dims.width,
+                referenceHeight: dims.height,
+                background: { source: 'own', color: bgPrimary },
+                elements: [],
+                extensions: {
+                    shotsuno: {
+                        key: shotKey,
+                        background: bgExt,
+                        screenshot: clone(shot.screenshot) || null,
+                        popouts: clone(shot.popouts) || [],
+                        overrides: clone(shot.overrides) || null,
+                        deviceGroupKey: dev
+                    }
+                }
+            };
+
+            const text = shot.text || {};
+            const layout = (text.perLanguageLayout && text.languageSettings &&
+                text.languageSettings[text.currentLayoutLang || 'en']) || text;
+            const topOffset = typeof layout.offsetY === 'number' ? layout.offsetY : 12;
+            const headlineH = Math.round(dims.height * 0.12);
+            const subheadH = Math.round(dims.height * 0.08);
+
+            const headlinePresent = text.headlines &&
+                Object.keys(text.headlines).some(l => text.headlines[l]);
+            const subheadPresent = text.subheadlines &&
+                Object.keys(text.subheadlines).some(l => text.subheadlines[l]);
+
+            if (headlinePresent) {
+                design.elements.push({
+                    id: 'headline',
+                    type: 'text',
+                    frame: {
+                        x: Math.round(dims.width * 0.08),
+                        y: layout.position === 'bottom'
+                            ? Math.round(dims.height * (1 - topOffset / 100) - headlineH - (subheadPresent ? subheadH : 0))
+                            : Math.round(dims.height * topOffset / 100),
+                        width: Math.round(dims.width * 0.84),
+                        height: headlineH
+                    },
+                    content: { kind: 'textBinding', key: `s${i}_headline` },
+                    style: { fontRole: 'headline', textAlign: 'center' },
+                    extensions: { shotsuno: { field: 'headline', text: appTextSettings(text, ['headlines', 'subheadlines']) } }
+                });
+            }
+            if (subheadPresent) {
+                design.elements.push({
+                    id: 'subheadline',
+                    type: 'text',
+                    frame: {
+                        x: Math.round(dims.width * 0.1),
+                        y: layout.position === 'bottom'
+                            ? Math.round(dims.height * (1 - topOffset / 100) - subheadH)
+                            : Math.round(dims.height * topOffset / 100) + headlineH,
+                        width: Math.round(dims.width * 0.8),
+                        height: subheadH
+                    },
+                    content: { kind: 'textBinding', key: `s${i}_subheadline` },
+                    style: { fontRole: 'subheadline', textAlign: 'center' },
+                    extensions: { shotsuno: { field: 'subheadline' } }
+                });
+            }
+
+            // The screenshot itself (capture element); frame keeps the exact
+            // device aspect so CAPTURE_ASPECT_MISMATCH stays silent.
+            const shotCfg = shot.screenshot || {};
+            const scale = typeof shotCfg.scale === 'number' ? shotCfg.scale : 80;
+            const shotW = Math.max(1, Math.round(dims.width * scale / 100));
+            const shotH = Math.max(1, Math.round(shotW * dims.height / dims.width));
+            design.elements.push({
+                id: 'main_shot',
+                type: 'capture',
+                frame: {
+                    x: Math.round(dims.width / 2 - shotW / 2 + dims.width * ((shotCfg.x || 0) / 100)),
+                    y: Math.round(dims.height / 2 - shotH / 2 + dims.height * ((shotCfg.y || 0) / 100)),
+                    width: shotW,
+                    height: shotH
+                },
+                slotId: 'main_screen',
+                fit: 'contain',
+                extensions: { shotsuno: { field: 'shot' } }
+            });
+
+            // App elements in their layer order.
+            (shot.elements || []).forEach((el, j) => {
+                const elId = `el_${j}`;
+                const frameW = Math.max(1, Math.round(dims.width * (el.width || 20) / 100));
+                if (el.type === 'graphic') {
+                    const sha = shaBySrc.get(el.src);
+                    if (!sha) return; // undecodable graphic: skip
+                    const dims2 = graphicDims.get(el.src) || { width: 1, height: 1 };
+                    design.elements.push({
+                        id: elId,
+                        type: 'image',
+                        frame: {
+                            x: Math.round(dims.width * (el.x || 0) / 100 - frameW / 2),
+                            y: Math.round(dims.height * (el.y || 0) / 100),
+                            width: frameW,
+                            height: Math.max(1, Math.round(frameW * dims2.height / dims2.width))
+                        },
+                        assetRef: assetByHash[sha].id,
+                        fit: 'contain',
+                        extensions: { shotsuno: { field: 'element', element: appElementSettings(el) } }
+                    });
+                } else {
+                    design.elements.push({
+                        id: elId,
+                        type: 'text',
+                        frame: {
+                            x: Math.round(dims.width * (el.x || 0) / 100 - frameW / 2),
+                            y: Math.round(dims.height * (el.y || 0) / 100),
+                            width: frameW,
+                            height: Math.round(frameW * 0.6)
+                        },
+                        content: { kind: 'textBinding', key: `s${i}_elem_${j}` },
+                        style: { opacity: clamp((typeof el.opacity === 'number' ? el.opacity : 100) / 100, 0, 1) },
+                        extensions: { shotsuno: { field: 'element', element: appElementSettings(el) } }
+                    });
+                }
+            });
+
+            const dir = `Designs/${slug(design.name)}-${designId}`;
+            docs[`${dir}/design.json`] = design;
+            designDirs[shotKey] = { dir, design };
+
+            // Binding key/value bookkeeping for the Strings documents.
+            const list = [];
+            if (headlinePresent) {
+                list.push({ key: `s${i}_headline`, values: clone(text.headlines) || {} });
+            }
+            if (subheadPresent) {
+                list.push({ key: `s${i}_subheadline`, values: clone(text.subheadlines) || {} });
+            }
+            (shot.elements || []).forEach((el, j) => {
+                if (el.type === 'text' && el.texts) {
+                    list.push({ key: `s${i}_elem_${j}`, values: clone(el.texts) });
+                }
+            });
+            bindings[shotKey] = list;
+        });
+    }
+
+    // ---- pass 3: captures per (shot, language with an image) ----
+    const imageLangs = {}; // dev -> Set(lang)
+    for (const dev of Object.keys(shotsByDev)) {
+        imageLangs[dev] = new Set();
+        shotsByDev[dev].forEach((shot, i) => {
+            for (const [lang, li] of Object.entries(shot.localizedImages || {})) {
+                if (!li || !li.src) continue;
+                const parsed = dataURLToBytes(li.src);
+                if (!parsed) continue;
+                imageLangs[dev].add(lang);
+            }
+        });
+        let i = 0;
+        for (const shot of shotsByDev[dev]) {
+            for (const [lang, li] of Object.entries(shot.localizedImages || {})) {
+                if (!li || !li.src) continue;
+                const parsed = dataURLToBytes(li.src);
+                if (!parsed) continue;
+                const sha = await digest(parsed.bytes);
+                const key = `${dev}/${i}/${lang}`;
+                // Immutability: same content keeps its id; new content is a
+                // new Capture object (§3).
+                if (!map.captureIds[key] || map.captureHashes[key] !== sha) {
+                    map.captureIds[key] = ulid();
+                    map.captureHashes[key] = sha;
+                }
+                if (!map.captureCapturedAt[key]) map.captureCapturedAt[key] = isoNow();
+                const captureId = map.captureIds[key];
+                const ext = MIME_EXT[parsed.mime] || 'png';
+                const dir = `Captures/cap-${dev}-${i}-${slug(lang)}-${captureId}`;
+                docs[`${dir}/capture.json`] = {
+                    id: captureId,
+                    source: {
+                        type: 'import',
+                        deviceClass: dev,
+                        locale: lang,
+                        capturedAt: map.captureCapturedAt[key]
+                    },
+                    image: { path: `img/screen.${ext}`, sha256: sha },
+                    extensions: { shotsuno: { key, contentSha: sha, name: li.name || shot.name } }
+                };
+                binaries[`${dir}/img/screen.${ext}`] = parsed.bytes;
+            }
+            i++;
+        }
+    }
+
+    // ---- pass 4: Strings resources per language ----
+    const stringsDocs = {};
+    for (const lang of languages) {
+        const strings = {};
+        for (const key of Object.keys(bindings)) {
+            for (const b of bindings[key]) {
+                const value = b.values[lang];
+                if (typeof value === 'string') strings[b.key] = value;
+            }
+        }
+        if (!Object.keys(strings).length) continue; // minProperties: 1
+        if (!map.stringsIds[lang]) map.stringsIds[lang] = ulid();
+        const doc = {
+            id: map.stringsIds[lang],
+            locale: lang,
+            strings,
+            extensions: { shotsuno: { key: lang } }
+        };
+        docs[`Localizations/${lang}/strings.json`] = doc;
+        stringsDocs[lang] = doc;
+    }
+
+    // ---- pass 5: Screenshot Sets per (device, language with images) ----
+    const projectExt = docs['manifest.json'].extensions.shotsuno;
+    for (const dev of Object.keys(imageLangs)) {
+        for (const lang of [...imageLangs[dev]].sort()) {
+            // The Strings resource the Set references must exist.
+            if (!stringsDocs[lang]) {
+                // Locale has images but no text at all: provide an empty key
+                // so the document satisfies minProperties: 1.
+                if (!map.stringsIds[lang]) map.stringsIds[lang] = ulid();
+                stringsDocs[lang] = {
+                    id: map.stringsIds[lang],
+                    locale: lang,
+                    strings: { headline: '' },
+                    extensions: { shotsuno: { key: lang } }
+                };
+                docs[`Localizations/${lang}/strings.json`] = stringsDocs[lang];
+            }
+            const setKey = `${dev}/${lang}`;
+            if (!map.setIds[setKey]) map.setIds[setKey] = ulid();
+            const setId = map.setIds[setKey];
+            const items = [];
+            shotsByDev[dev].forEach((shot, i) => {
+                if (!imageLangs[dev].has(lang)) return;
+                const designInfo = designDirs[`${dev}/${i}`];
+                if (!designInfo) return;
+                // The capture for (shot, lang) was created in pass 3.
+                const captureEntry = Object.entries(docs).find(([rel, d]) =>
+                    rel.startsWith('Captures/') && d.extensions && d.extensions.shotsuno &&
+                    d.extensions.shotsuno.key === `${dev}/${i}/${lang}`);
+                if (!captureEntry) return;
+                const itemKey = `${dev}/${lang}/${i}`;
+                if (!map.itemIds[itemKey]) map.itemIds[itemKey] = ulid();
+                items.push({
+                    id: map.itemIds[itemKey],
+                    designRef: designInfo.design.id,
+                    order: i,
+                    slotBindings: { main_screen: captureEntry[1].id },
+                    extensions: { shotsuno: { key: itemKey } }
+                });
+            });
+            if (!items.length) continue;
+            const setName = `${projectExt.name} ${dev} ${lang}`;
+            docs[`ScreenshotSets/${slug(setName)}-${setId}.json`] = {
+                id: setId,
+                name: setName,
+                locale: lang,
+                deviceClass: dev,
+                purpose: 'default',
+                stringsRef: stringsDocs[lang].id,
+                items,
+                extensions: { shotsuno: { key: setKey } }
+            };
+        }
+    }
+
+    return { docs, binaries, contractMap: map };
+}
+
+function appTextSettings(text, omitKeys) {
+    const copy = clone(text) || {};
+    for (const k of omitKeys) delete copy[k];
+    return copy;
+}
+
+function appElementSettings(el) {
+    const copy = clone(el) || {};
+    delete copy.image; // runtime-only
+    return copy;
+}
+
+// ------------------------------------------------------------------
+// deserializePackage(project, binaries)
+
+function deepMerge(base, patch) {
+    const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const out = isObj(base) ? { ...base } : {};
+    for (const [k, v] of Object.entries(patch || {})) {
+        out[k] = isObj(v) && isObj(base ? base[k] : null) ? deepMerge(base[k], v) : clone(v);
+    }
+    return out;
+}
+
+function deserializePackage(project, binaries) {
+    const engine = shotsUnoEngine();
+    if (!project.manifest) throw new Error('package has no manifest');
+    const manifest = project.manifest.doc;
+    const mx = (manifest.extensions && manifest.extensions.shotsuno) || {};
+
+    const index = {
+        design: new Map(), capture: new Map(), asset: new Map(), strings: new Map(), set: []
+    };
+    for (const d of project.designs) index.design.set(d.doc.id, d);
+    for (const c of project.captures) index.capture.set(c.doc.id, c);
+    for (const a of project.assets) index.asset.set(a.doc.id, a);
+    for (const s of project.strings) index.strings.set(s.doc.locale, s.doc);
+    for (const s of project.sets) index.set.push(s.doc);
+    index.set.sort((a, b) => (a.deviceClass + a.locale).localeCompare(b.deviceClass + b.locale));
+
+    // bytes lookup: rel path -> Uint8Array (keys are project-relative)
+    const bytesAt = (relPath) => binaries[relPath] || binaries['/' + relPath] || null;
+    const stringsForLocale = (lang) => index.strings.get(lang) || null;
+
+    const captureDataURL = (captureDoc) => {
+        const dir = captureDirOf(project, captureDoc.id);
+        if (!dir) return null;
+        const rel = `${dir}/${captureDoc.image.path}`;
+        const bytes = bytesAt(rel);
+        if (!bytes) return null;
+        const ext = (captureDoc.image.path.split('.').pop() || 'png').toLowerCase();
+        return bytesToDataURL(bytes, EXT_MIME[ext] || 'image/png');
+    };
+
+    function captureDirOf(_project, captureId) {
+        for (const c of project.captures) {
+            if (c.doc.id === captureId) {
+                const i = c.file.lastIndexOf('/');
+                return i === -1 ? '.' : c.file.slice(0, i);
+            }
+        }
+        return null;
+    }
+
+    const defaults = (mx.defaults || {});
+    const baseText = defaults.text || {};
+    const baseScreenshot = defaults.screenshot || {};
+    const baseBackground = defaults.background || { type: 'gradient', gradient: { angle: 135, stops: [] }, solid: '#1a1a2e' };
+
+    const record = {
+        id: mx.legacyId || `project_${Date.now()}`,
+        formatVersion: 4,
+        deviceGroups: {},
+        activeDevice: null,
+        selectedIndex: typeof mx.selectedIndex === 'number' ? mx.selectedIndex : 0,
+        outputDevice: mx.outputDevice || (index.set[0] ? index.set[0].deviceClass : 'iphone-di-large'),
+        customWidth: mx.customWidth || 1290,
+        customHeight: mx.customHeight || 2796,
+        appMetadata: mx.appMetadata || {},
+        currentLanguage: mx.currentLanguage || (index.set[0] ? index.set[0].locale : 'en'),
+        projectLanguages: Object.keys(index.strings).sort(),
+        defaults: clone(defaults) || {},
+        name: mx.name || 'Project'
+    };
+    if (!record.defaults.background) record.defaults.background = clone(baseBackground);
+    if (!record.defaults.text) record.defaults.text = clone(baseText);
+    if (!record.defaults.screenshot) record.defaults.screenshot = clone(baseScreenshot);
+
+    const map = newMap();
+    map.projectId = manifest.projectId;
+    map.createdAt = manifest.createdAt;
+
+    // Shots are keyed by design: locale Sets merge into ONE device-group
+    // screenshot whose localizedImages/texts accumulate per language.
+    const shotByDesignId = new Map(); // designId -> { shot, dev, order }
+
+    // Record a bound capture in the contract map + return its dataURL and
+    // per-language display name.
+    const boundCapture = (item, lang) => {
+        const captureRef = item.slotBindings && item.slotBindings.main_screen;
+        const captureEntry = captureRef ? index.capture.get(captureRef) : null;
+        if (!captureEntry) return null;
+        const cdoc = captureEntry.doc;
+        const cext = (cdoc.extensions && cdoc.extensions.shotsuno) || {};
+        if (cext.key) {
+            map.captureIds[cext.key] = cdoc.id;
+            map.captureHashes[cext.key] = cext.contentSha || cdoc.image.sha256;
+            map.captureCapturedAt[cext.key] = cdoc.source.capturedAt;
+        }
+        return { dataURL: captureDataURL(cdoc), name: cext.name || null };
+    };
+
+    for (const set of index.set) {
+        const dev = set.deviceClass;
+        const lang = set.locale;
+        if (!record.projectLanguages.includes(lang)) record.projectLanguages.push(lang);
+        const group = record.deviceGroups[dev] || (record.deviceGroups[dev] = { screenshots: [] });
+        if (set.extensions && set.extensions.shotsuno && set.extensions.shotsuno.key) {
+            map.setIds[set.extensions.shotsuno.key] = set.id;
+        }
+        if (set.stringsRef) {
+            for (const s of project.strings) {
+                if (s.doc.id === set.stringsRef) map.stringsIds[s.doc.locale] = s.doc.id;
+            }
+        }
+
+        const sortedItems = [...set.items].sort((a, b) => a.order - b.order);
+        for (const item of sortedItems) {
+            if (item.extensions && item.extensions.shotsuno && item.extensions.shotsuno.key) {
+                map.itemIds[item.extensions.shotsuno.key] = item.id;
+            }
+            const entry = index.design.get(item.designRef);
+            if (!entry) continue;
+            const design = entry.doc;
+            const dext = (design.extensions && design.extensions.shotsuno) || {};
+            if (dext.key) map.designIds[dext.key] = design.id;
+
+            let existing = shotByDesignId.get(design.id);
+            if (existing && existing.dev === dev) {
+                // Merge this locale into the existing shot.
+                const shot = existing.shot;
+                const captured = boundCapture(item, lang);
+                if (captured && captured.dataURL) {
+                    shot.localizedImages[lang] = { src: captured.dataURL, name: captured.name || design.name };
+                }
+                mergeLocaleIntoShot(shot, design, lang, stringsForLocale(lang));
+                continue;
+            }
+            const shot = {
+                name: design.name,
+                deviceType: dev,
+                localizedImages: {},
+                background: dext.background
+                    ? clone(dext.background)
+                    : deriveBackground(design.background),
+                screenshot: deepMerge(baseScreenshot, dext.screenshot || {}),
+                text: deepMerge(baseText, {}),
+                elements: [],
+                popouts: clone(dext.popouts) || [],
+                overrides: dext.overrides ? clone(dext.overrides) : undefined
+            };
+
+            // The capture bound into the design's main slot.
+            const captured = boundCapture(item, lang);
+            if (captured && captured.dataURL) {
+                shot.localizedImages[lang] = { src: captured.dataURL, name: captured.name || design.name };
+            }
+
+            // Design elements back into app text/element objects.
+            const langStrings = index.strings.get(lang);
+            const stringsOf = (key) => (langStrings && langStrings.strings[key]) || '';
+
+            const textPatch = {};
+            let headlines = null, subheadlines = null;
+            for (const el of design.elements) {
+                const elExt = (el.extensions && el.extensions.shotsuno) || {};
+                if (el.type === 'text' && elExt.field === 'headline') {
+                    headlines = headlines || {};
+                    headlines[lang] = stringsOf(el.content.key);
+                    if (elExt.text) shot.text = deepMerge(shot.text, elExt.text);
+                } else if (el.type === 'text' && elExt.field === 'subheadline') {
+                    subheadlines = subheadlines || {};
+                    subheadlines[lang] = stringsOf(el.content.key);
+                } else if (el.type === 'text' && elExt.field === 'element') {
+                    const appEl = deepMerge(baseElementDefaults(), elExt.element || {});
+                    appEl.type = 'text';
+                    appEl.texts = appEl.texts || {};
+                    appEl.texts[lang] = stringsOf(el.content ? el.content.key : '');
+                    shot.elements.push(appEl);
+                } else if (el.type === 'image' && elExt.field === 'element') {
+                    const appEl = deepMerge(baseElementDefaults(), elExt.element || {});
+                    appEl.type = 'graphic';
+                    if (!appEl.src && el.assetRef) {
+                        const asset = index.asset.get(el.assetRef);
+                        if (asset) {
+                            const aext = (asset.doc.extensions && asset.doc.extensions.shotsuno) || {};
+                            if (aext.key) map.assetIds[aext.key] = asset.doc.id;
+                            const dir = assetDirOf(project, asset.doc.id);
+                            if (dir) {
+                                const bytes = bytesAt(`${dir}/${asset.doc.image.path}`);
+                                if (bytes) {
+                                    const ext2 = (asset.doc.image.path.split('.').pop() || 'png').toLowerCase();
+                                    appEl.src = bytesToDataURL(bytes, EXT_MIME[ext2] || 'image/png');
+                                }
+                            }
+                        }
+                    }
+                    shot.elements.push(appEl);
+                }
+            }
+            if (headlines) textPatch.headlines = headlines;
+            if (subheadlines) textPatch.subheadlines = subheadlines;
+            if (headlines && !shot.text.headlineLanguages.includes(lang)) shot.text.headlineLanguages.push(lang);
+            if (subheadlines && !shot.text.subheadlineLanguages.includes(lang)) shot.text.subheadlineLanguages.push(lang);
+            shot.text = deepMerge(shot.text, textPatch);
+
+            shot.__order = item.order;
+            group.screenshots.push(shot);
+            shotByDesignId.set(design.id, { shot, dev, order: item.order });
+        }
+    }
+
+    // Keep the original screenshot order per device group.
+    for (const group of Object.values(record.deviceGroups)) {
+        group.screenshots.sort((a, b) => (a.__order || 0) - (b.__order || 0));
+        for (const shot of group.screenshots) delete shot.__order;
+    }
+
+    return { record, contractMap: map };
+}
+
+// Merge one locale's SetItem into an existing shot (second+ languages).
+function mergeLocaleIntoShot(shot, design, lang, langStrings) {
+    const dext = (design.extensions && design.extensions.shotsuno) || {};
+    const stringsOf = (key) => (langStrings && langStrings.strings[key]) || '';
+
+    for (const el of design.elements) {
+        const elExt = (el.extensions && el.extensions.shotsuno) || {};
+        if (el.type === 'text' && elExt.field === 'headline') {
+            shot.text.headlines = shot.text.headlines || {};
+            shot.text.headlines[lang] = stringsOf(el.content.key);
+            if (elExt.text) shot.text = deepMerge(shot.text, elExt.text);
+        } else if (el.type === 'text' && elExt.field === 'subheadline') {
+            shot.text.subheadlines = shot.text.subheadlines || {};
+            shot.text.subheadlines[lang] = stringsOf(el.content.key);
+        } else if (el.type === 'text' && elExt.field === 'element') {
+            const appEl = shot.elements.find(e => e.id === (elExt.element && elExt.element.id));
+            if (appEl) {
+                appEl.texts = appEl.texts || {};
+                appEl.texts[lang] = stringsOf(el.content.key);
+            }
+        }
+    }
+    if (shot.text.headlineLanguages && !shot.text.headlineLanguages.includes(lang)) {
+        shot.text.headlineLanguages.push(lang);
+    }
+    if (shot.text.subheadlineLanguages && !shot.text.subheadlineLanguages.includes(lang)) {
+        shot.text.subheadlineLanguages.push(lang);
+    }
+}
+
+function baseElementDefaults() {
+    return {
+        id: null,
+        type: 'text',
+        x: 50, y: 50,
+        width: 20,
+        rotation: 0,
+        opacity: 100,
+        layer: 'above-text',
+        name: 'Element',
+        font: "-apple-system, BlinkMacSystemFont, 'SF Pro Display'",
+        fontSize: 60,
+        fontWeight: '600',
+        fontColor: '#ffffff',
+        italic: false,
+        frame: 'none',
+        frameColor: '#ffffff',
+        frameScale: 100
+    };
+}
+
+function assetDirOf(project, assetId) {
+    for (const a of project.assets) {
+        if (a.doc.id === assetId) {
+            const i = a.file.lastIndexOf('/');
+            return i === -1 ? '.' : a.file.slice(0, i);
+        }
+    }
+    return null;
+}
+
+function deriveBackground(contractBackground) {
+    const bg = clone(baseSafeBackground());
+    if (contractBackground && contractBackground.source === 'own' && contractBackground.color) {
+        bg.type = 'solid';
+        bg.solid = contractBackground.color;
+    }
+    return bg;
+}
+
+function baseSafeBackground() {
+    return {
+        type: 'solid',
+        solid: '#1a1a2e',
+        gradient: { angle: 135, stops: [] },
+        image: null,
+        imageFit: 'cover',
+        imageBlur: 0,
+        overlayColor: '#000000',
+        overlayOpacity: 0,
+        noise: false,
+        noiseIntensity: 10
+    };
+}
+
+global.ContractMapping = {
+    serializeProject,
+    deserializePackage,
+    dataURLToBytes,
+    bytesToDataURL,
+    bytesToBase64,
+    slug,
+    languagesOf
+};
+
+})(typeof window !== 'undefined' ? window : globalThis);

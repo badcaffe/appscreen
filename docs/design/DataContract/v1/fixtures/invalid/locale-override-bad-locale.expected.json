@@ -1,0 +1,7 @@
+{
+  "fixture": "locale-override-bad-locale.json",
+  "layer": "schema",
+  "schemaFile": "typography-overrides.schema.json",
+  "keyword": "pattern",
+  "instancePath": "/locale"
+}
