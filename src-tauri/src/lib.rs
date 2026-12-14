@@ -520,6 +520,10 @@ fn show_modal_window(
         .resizable(false)
         .minimizable(false)
         .maximizable(false)
+        // Dark theme is hard-coded app-wide; keep native chrome and the
+        // pre-first-paint background dark so sheets never flash light.
+        .theme(Some(tauri::Theme::Dark))
+        .background_color(tauri::window::Color(0x1e, 0x1e, 0x20, 0xff))
         // Hidden until AppKit presents it as a sheet, so it never flashes
         // as a normal centered window first
         .visible(false)

@@ -4221,10 +4221,35 @@ html[data-theme="dark"] .sidebar-right .sidebar-header .tab.active {
     left: -4px;
 }
 
-.resize-handle:hover,
-.resize-handle.active {
+/* Hover/active highlight: a thin, dark accent line centered on the
+   sidebar border. The 7px strip stays the (invisible) grab zone; the
+   visible line is a 1px ::after so the strip itself never paints a
+   wide translucent wash. */
+.resize-handle::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3px;
+    width: 1px;
     background: var(--accent);
-    opacity: 0.35;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.resize-handle:hover::after,
+.resize-handle.active::after {
+    opacity: 1;
+}
+
+/* Center the line on each sidebar's border: the left grip's strip starts
+   3px inside the border, the right grip's starts 4px outside it */
+.sidebar .resize-handle::after {
+    left: 3px;
+}
+
+.sidebar-right .resize-handle::after {
+    left: 4px;
 }
 
 body.resizing,
@@ -6014,3 +6039,23 @@ html.tauri-app .app-container > .sidebar:not(.sidebar-right) .sidebar-content {
     cursor: pointer;
 }
 .contract-diag-close:hover { background: var(--accent-hover); }
+
+/* Canvas selection overlay (app.js drawSelectionOverlay): fixed-position
+   SVG above the canvas so the frame and resize handles survive being
+   dragged past the canvas edges. The root never captures clicks; only the
+   handles do. */
+#canvas-selection-overlay {
+    position: fixed;
+    overflow: visible;
+    pointer-events: none;
+    display: none;
+    z-index: 30;
+}
+#canvas-selection-overlay .selection-handle {
+    pointer-events: all;
+}
+
+/* Standalone Captures pill, left of the panel tabs pill */
+.app-toolbar .tabs.captures-tabs {
+    margin-right: 8px;
+}

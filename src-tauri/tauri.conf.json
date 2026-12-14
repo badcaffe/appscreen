@@ -23,7 +23,9 @@
           "x": 20,
           "y": 25
         },
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "backgroundColor": "#1e1e20",
+        "theme": "Dark"
       }
     ],
     "security": {

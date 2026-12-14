@@ -1226,6 +1226,29 @@ function getUse3D() {
     return state.defaults?.screenshot?.use3D || false;
 }
 
+// Approximate device rectangle in preview-canvas pixel space for the
+// current scale/position (rotation3D ignored — same simplification as the
+// other hit tests). Consumed by app.js for device hit-testing and the
+// selection frame in 3D mode.
+window.__get3DDeviceRect = function (dims, ss) {
+    if (!phonePivot || !threeCamera) return null;
+    const layout = threeDLayout(phonePivot, ss.scale);
+    const visibleH = 2 * threeCamera.position.z *
+        Math.tan((threeCamera.fov / 2) * Math.PI / 180);
+    const visibleW = visibleH * (dims.width / dims.height);
+    const frameW = (phonePivot.userData.frameWidthAtScale1 || 1.7) * layout.pivotScale;
+    const frameH = (phonePivot.userData.frameHeightAtScale1 || 3.75) * layout.pivotScale;
+    const xOffset = ((ss.x || 0) / 100) * layout.travelX + basePositionOffset.x;
+    const yOffset = -((ss.y || 0) / 100) * layout.travelY + basePositionOffset.y;
+    const pxPerWorldX = dims.width / visibleW;
+    const pxPerWorldY = dims.height / visibleH;
+    const cx = dims.width / 2 + xOffset * pxPerWorldX;
+    const cy = dims.height / 2 - yOffset * pxPerWorldY;
+    const w = frameW * pxPerWorldX;
+    const h = frameH * pxPerWorldY;
+    return { x: cx - w / 2, y: cy - h / 2, w, h, cx, cy };
+};
+
 function setup3DCanvasInteraction() {
     const canvas = document.getElementById('preview-canvas');
     if (!canvas) return;
@@ -1233,11 +1256,23 @@ function setup3DCanvasInteraction() {
     canvas.addEventListener('pointerdown', (e) => {
         if (typeof state === 'undefined') return;
         if (e.pointerType === 'mouse' && e.button !== 0) return;
-        isDragging3D = true;
         // Ctrl/⌘+drag pans the whole canvas view instead of the device
         isPanningCanvas = !!(e.ctrlKey || e.metaKey);
+        // app.js owns canvas selection: plain and Alt drags only start ON
+        // the device (resize handles count as app.js territory). Clicks
+        // elsewhere select/deselect there and must not move the device.
+        if (!isPanningCanvas) {
+            const onHandle = typeof window.__hitTestSelectionHandle === 'function' &&
+                window.__hitTestSelectionHandle(e.clientX, e.clientY);
+            const onDevice = !onHandle &&
+                typeof window.__hitTestDevice === 'function' &&
+                window.__hitTestDevice(e.clientX, e.clientY);
+            if (!onDevice) return;
+        }
+        isDragging3D = true;
         // Rotation only applies to the 3D device; 2D drag is always move
         isAltDragging = e.altKey && getUse3D() && !isPanningCanvas;
+        window.__threeDeviceDragging = true;
         lastMouseX = e.clientX;
         lastMouseY = e.clientY;
         // Capture the pointer so the drag keeps working when the cursor
@@ -1314,6 +1349,11 @@ function setup3DCanvasInteraction() {
             ss.x = Math.max(-100, Math.min(100, ss.x + deltaX * factorX));
             ss.y = Math.max(-100, Math.min(100, ss.y + deltaY * factorY));
 
+            // Snap the device center onto the canvas center within 3 pt
+            if (typeof window.__snapDeviceToCenter === 'function') {
+                window.__snapDeviceToCenter(ss);
+            }
+
             // Update sliders
             document.getElementById('screenshot-x').value = ss.x;
             document.getElementById('screenshot-x-value').textContent = Math.round(ss.x) + '%';
@@ -1328,6 +1368,9 @@ function setup3DCanvasInteraction() {
                 dragUpdatePending = false;
                 if (typeof updateCanvas === 'function') {
                     updateCanvas();
+                    // Center guides while the snapped device is being dragged
+                    // (not during Alt rotation, which doesn't change position)
+                    if (!isAltDragging && typeof drawSnapGuides === 'function') drawSnapGuides();
                 }
             });
         }
@@ -1338,19 +1381,15 @@ function setup3DCanvasInteraction() {
             isDragging3D = false;
             isAltDragging = false;
             isPanningCanvas = false;
-            canvas.style.cursor = 'grab';
+            window.__threeDeviceDragging = false;
+            // app.js restores the hover cursor on the next mousemove
+            canvas.style.cursor = '';
+            // Redraw so the snap guides don't stay painted after the drag
+            if (typeof updateCanvas === 'function') updateCanvas();
         }
     };
     canvas.addEventListener('pointerup', endCanvasDrag);
     canvas.addEventListener('pointercancel', endCanvasDrag);
-
-    // Draggable in every device mode — show the move cursor on hover
-    canvas.addEventListener('mouseenter', () => {
-        canvas.style.cursor = 'grab';
-    });
-    canvas.addEventListener('mouseleave', () => {
-        if (!isDragging3D) canvas.style.cursor = '';
-    });
 }
 
 // Initialize interaction when DOM is ready

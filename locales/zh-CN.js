@@ -35,6 +35,7 @@
         'Model': '模型',
 
         // ===== Tabs & panel headers =====
+        'Captures': '截图',
         'Screenshots': '截图',
         'Previews': '预览',
         'Background': '背景',

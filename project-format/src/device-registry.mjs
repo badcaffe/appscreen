@@ -22,10 +22,17 @@ export const DEVICE_REGISTRY = Object.freeze({
     'android-phone-hd': { width: 1440, height: 2560 },
     'android-tablet-7': { width: 1200, height: 1920 },
     'android-tablet-10': { width: 1600, height: 2560 },
+    'macos-2880x1800': { width: 2880, height: 1800 },
+    'macos-2560x1600': { width: 2560, height: 1600 },
+    'macos-1440x900': { width: 1440, height: 900 },
+    'macos-1280x800': { width: 1280, height: 800 },
     'web-og': { width: 1200, height: 630 },
     'web-twitter': { width: 1200, height: 675 },
     'web-hero': { width: 1920, height: 1080 },
     'web-feature': { width: 1024, height: 500 },
+    // Mac (ASC 1280x800) and Apple Watch 46mm.
+    'mac': { width: 1280, height: 800 },
+    'apple-watch': { width: 416, height: 496 },
     // User-defined canvas size; dimensions come from the project extensions.
     'custom': { width: 0, height: 0 }
 });

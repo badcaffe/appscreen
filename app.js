@@ -110,6 +110,10 @@ const baseTextDefaults = JSON.parse(JSON.stringify(state.defaults.text));
 let selectedElementId = null;
 let selectedPopoutId = null;
 let draggingElement = null;
+// Canvas selection for the device and the screenshot-level text blocks
+// ('headline' | 'subheadline'); mutually exclusive with the ids above
+let selectedDevice = false;
+let selectedTextBlock = null;
 
 // Preload laurel SVG images for element frames
 const laurelImages = {};
@@ -1317,10 +1321,17 @@ const deviceDimensions = {
     'ipad-13': { width: 2064, height: 2752 },            // iPad 13"
     'ipad-12.9': { width: 2048, height: 2732 },           // iPad Pro 12.9"
     'ipad-11': { width: 1668, height: 2388 },
+    'mac':        { width: 1280, height: 800 },   // Mac (ASC 1280x800)
+    'apple-watch': { width: 416, height: 496 },   // Apple Watch 46mm
     'android-phone': { width: 1080, height: 1920 },
     'android-phone-hd': { width: 1440, height: 2560 },
     'android-tablet-7': { width: 1200, height: 1920 },
     'android-tablet-10': { width: 1600, height: 2560 },
+    // macOS desktop resolutions (landscape)
+    'macos-2880x1800': { width: 2880, height: 1800 },
+    'macos-2560x1600': { width: 2560, height: 1600 },
+    'macos-1440x900': { width: 1440, height: 900 },
+    'macos-1280x800': { width: 1280, height: 800 },
     'web-og': { width: 1200, height: 630 },
     'web-twitter': { width: 1200, height: 675 },
     'web-hero': { width: 1920, height: 1080 },
@@ -1335,6 +1346,8 @@ function detectDeviceTypeFromDimensions(w, h) {
         key === '2007x2853' || key === '2853x2007') {
         return 'iPhone';
     }
+    if (key === '1280x800' || key === '800x1280') return 'Mac';
+    if (key === '416x496' || key === '496x416') return 'Apple Watch';
     return w / h > 0.6 ? 'iPad' : 'iPhone';
 }
 
@@ -1972,7 +1985,7 @@ function escapeHtmlText(v) {
 // Values are i18n keys, translated at use time so a language switch
 // (without a reload) is reflected
 const TAB_TITLES = {
-    library: 'Screenshots',
+    library: 'Captures',
     background: 'Background',
     screenshot: 'Device',
     text: 'Text',
@@ -2299,29 +2312,34 @@ const subsectionExpanded = {}; // key -> bool (device id or 'others')
 // Cached so it survives being detached while collapsed
 let _screenshotSectionEl = null;
 
-// Fixed taxonomy under Screenshots. The four iPhone sizes are always
-// present; every other output size lives under "Others".
-const PRIMARY_DEVICE_IDS = [
-    'iphone-di-large',
-    'iphone-di-medium',
-    'iphone-fid-large',
-    'iphone-fid-medium',
-    'iphone-duo',
-    'ipad-13',
-    'ipad-12.9',
-    'ipad-11'
+// Fixed taxonomy under Screenshots: five device-model groups. Models with
+// several output sizes (Dynamic Island / Face ID) expand to per-size
+// sub-groups; every other output size lives under "Others". The output
+// size menu itself is untouched — groups here are a display taxonomy.
+const PRIMARY_DEVICE_GROUPS = [
+    { id: 'iphone-di', name: 'iPhone with Dynamic Island',
+        sizes: ['iphone-di-large', 'iphone-di-medium'] },
+    { id: 'iphone-fid', name: 'iPhone with Face ID',
+        sizes: ['iphone-fid-large', 'iphone-fid-medium'] },
+    { id: 'iphone-duo', name: 'iPhone Duo',
+        sizes: ['iphone-duo'] },
+    { id: 'ipad-13', name: 'iPad 13"',
+        sizes: ['ipad-13'] },
+    { id: 'ipad-11', name: 'iPad 11"',
+        sizes: ['ipad-11'] }
 ];
 
-const PRIMARY_DEVICE_LABELS = {
-    'iphone-di-large': 'iPhone with Dynamic Island (large display)',
-    'iphone-di-medium': 'iPhone with Dynamic Island (medium display)',
-    'iphone-fid-large': 'iPhone with Face ID (large display)',
-    'iphone-fid-medium': 'iPhone with Face ID (medium display)',
-    'iphone-duo': 'iPhone Duo',
-    'ipad-13': 'iPad (13" display)',
-    'ipad-12.9': 'iPad Pro (2nd Gen) (12.9" display)',
-    'ipad-11': 'iPad (11" display)'
+// Short labels for the per-size sub-groups inside a model group
+const SIZE_VARIANT_LABELS = {
+    'iphone-di-large': 'Large display',
+    'iphone-di-medium': 'Medium display',
+    'iphone-fid-large': 'Large display',
+    'iphone-fid-medium': 'Medium display'
 };
+
+function isPrimaryModelSize(device) {
+    return PRIMARY_DEVICE_GROUPS.some(g => g.sizes.includes(device));
+}
 
 function groupShots(device) {
     return state.deviceGroups[device]?.screenshots || [];
@@ -2357,7 +2375,12 @@ function subsectionIsExpanded(key) {
     // with screenshots start expanded. "Others" starts expanded only when
     // it actually has a group to show.
     if (key === 'others') {
-        return Object.keys(state.deviceGroups).some(device => !PRIMARY_DEVICE_IDS.includes(device));
+        return Object.keys(state.deviceGroups).some(device => !isPrimaryModelSize(device));
+    }
+    const model = PRIMARY_DEVICE_GROUPS.find(g => g.id === key);
+    if (model) {
+        return model.sizes.includes(state.outputDevice) ||
+            model.sizes.some(d => groupShots(d).length > 0);
     }
     return key === state.outputDevice || groupShots(key).length > 0;
 }
@@ -2498,9 +2521,10 @@ function createTreeSection(wrap, title) {
     return body;
 }
 
-function createGroupHeader(device, name, count, expanded) {
+function createGroupHeader(device, name, count, expanded, active) {
+    if (active === undefined) active = device === state.outputDevice;
     const header = document.createElement('div');
-    header.className = 'subsection-row' + (device === state.outputDevice ? ' active-group' : '');
+    header.className = 'subsection-row' + (active ? ' active-group' : '');
     header.title = name;
     header.innerHTML = `
         <svg class="subsection-chevron${expanded ? ' open' : ''}" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -2525,7 +2549,7 @@ function createGroupHeader(device, name, count, expanded) {
 function renderDeviceGroup(parent, device, names, sectionEl) {
     const shots = groupShots(device);
     const expanded = subsectionIsExpanded(device);
-    const name = names[device] || PRIMARY_DEVICE_LABELS[device] || device;
+    const name = names[device] || SIZE_VARIANT_LABELS[device] || device;
 
     const header = createGroupHeader(device, name, shots.length, expanded);
     header.addEventListener('click', () => {
@@ -2562,6 +2586,28 @@ function renderDeviceGroup(parent, device, names, sectionEl) {
         empty.textContent = t('No screenshots in this group yet');
         list.appendChild(empty);
     }
+    parent.appendChild(list);
+}
+
+// Model group (e.g. "iPhone with Dynamic Island"): a header row with the
+// combined screenshot count; expanding reveals one sub-group per output
+// size. The header never switches the output device itself — a size
+// sub-group does.
+function renderModelDeviceGroup(parent, group, sectionEl) {
+    const total = group.sizes.reduce((sum, d) => sum + groupShots(d).length, 0);
+    const expanded = subsectionIsExpanded(group.id);
+    const active = group.sizes.includes(state.outputDevice);
+    const header = createGroupHeader(group.id, group.name, total, expanded, active);
+    header.addEventListener('click', () => toggleSubsection(group.id));
+    parent.appendChild(header);
+
+    if (!expanded) return;
+
+    const list = document.createElement('div');
+    list.className = 'tree-group-list model-size-list';
+    group.sizes.forEach(size => {
+        renderDeviceGroup(list, size, SIZE_VARIANT_LABELS, sectionEl);
+    });
     parent.appendChild(list);
 }
 
@@ -2618,13 +2664,17 @@ function renderSubsections(wrap, sectionEl) {
     groupList.className = 'tree-group-list';
     screenshotsBody.appendChild(groupList);
 
-    PRIMARY_DEVICE_IDS.forEach(device => {
-        renderDeviceGroup(groupList, device, names, sectionEl);
+    PRIMARY_DEVICE_GROUPS.forEach(group => {
+        if (group.sizes.length === 1) {
+            renderDeviceGroup(groupList, group.sizes[0], { [group.sizes[0]]: group.name }, sectionEl);
+        } else {
+            renderModelDeviceGroup(groupList, group, sectionEl);
+        }
     });
 
-    // --- Others: every non-iPhone output size ---
+    // --- Others: every output size outside the five model groups ---------
     const otherDevices = Object.keys(state.deviceGroups)
-        .filter(device => !PRIMARY_DEVICE_IDS.includes(device));
+        .filter(device => !isPrimaryModelSize(device));
     const menuOrder = Object.keys(names);
     otherDevices.sort((a, b) => {
         const aIndex = menuOrder.indexOf(a);
@@ -3888,6 +3938,10 @@ function syncUIWithState() {
     selectedPopoutId = null;
     updatePopoutsList();
     updatePopoutProperties();
+
+    // Device and screenshot-level text blocks
+    selectedDevice = false;
+    selectedTextBlock = null;
 }
 
 // ===== Elements Tab UI =====
@@ -4385,25 +4439,9 @@ function setupElementCanvasDrag() {
         for (const layer of layers) {
             const layerEls = elements.filter(el => el.layer === layer).reverse();
             for (const el of layerEls) {
-                const cx = dims.width * (el.x / 100);
-                const cy = dims.height * (el.y / 100);
-                const elWidth = dims.width * (el.width / 100);
-                let elHeight;
-
-                if (el.type === 'emoji' || el.type === 'icon') {
-                    elHeight = elWidth; // square bounding box
-                } else if (el.type === 'graphic' && el.image) {
-                    elHeight = elWidth * (el.image.height / el.image.width);
-                } else {
-                    elHeight = el.fontSize * 1.5;
-                }
-
-                // Simple bounding box hit test (ignoring rotation for simplicity)
-                const halfW = elWidth / 2;
-                const halfH = elHeight / 2;
-
-                if (canvasX >= cx - halfW && canvasX <= cx + halfW &&
-                    canvasY >= cy - halfH && canvasY <= cy + halfH) {
+                const r = getElementRect(el, dims);
+                if (canvasX >= r.x && canvasX <= r.x + r.w &&
+                    canvasY >= r.y && canvasY <= r.y + r.h) {
                     return el;
                 }
             }
@@ -4449,35 +4487,284 @@ function setupElementCanvasDrag() {
             draggingElement = null;
             activeSnapGuides = { x: null, y: null };
             canvasWrapper.classList.remove('element-dragging');
+            previewCanvas.style.cursor = '';
             updateCanvas(); // redraw without guides
         }
     }
 
+    // ===== Selection resize + headline/subheadline body drag ============
+    // resizingSelection: active handle drag on the current selection.
+    //   device    → corner handles map to the scale setting (aspect locked,
+    //               opposite corner stays fixed)
+    //   textblock → corner handles scale headlineSize / subheadlineSize
+    //               (vertical ratio; the layout-pinned edge is the anchor)
+    //   element   → corners zoom width+fontSize together (text) or width
+    //               alone (emoji/icon/graphic); w/e handles change the wrap
+    //               width of a text element and re-flow it
+    let resizingSelection = null;
+    let draggingTextBlock = null;
+
+    function startSelectionResize(handle, coords) {
+        const dims = getCanvasDimensions();
+        const rect = getSelectionRect();
+        if (!rect || rect.w <= 0 || rect.h <= 0) return;
+
+        if (selectedDevice) {
+            const anchorX = handle.includes('w') ? rect.x + rect.w : rect.x;
+            const anchorY = handle.includes('n') ? rect.y + rect.h : rect.y;
+            resizingSelection = {
+                kind: 'device',
+                handle,
+                anchor: { x: anchorX, y: anchorY },
+                signX: anchorX >= rect.cx ? 1 : -1,
+                signY: anchorY >= rect.cy ? 1 : -1,
+                startCorner: {
+                    x: handle.includes('w') ? rect.x : rect.x + rect.w,
+                    y: handle.includes('n') ? rect.y : rect.y + rect.h
+                },
+                startScale: getScreenshotSettings().scale || 70,
+                startW: rect.w,
+                startH: rect.h,
+                dims
+            };
+        } else if (selectedTextBlock) {
+            const text = getTextSettings();
+            const isHeadline = selectedTextBlock === 'headline';
+            // The layout pins one edge of the headline block (top when the
+            // text sits at the top, bottom when at the bottom); the
+            // subheadline always grows downward from its top edge.
+            const position = getTextBlockRects(dims)?.position || 'top';
+            const anchorY = (!isHeadline || position === 'top') ? rect.y : rect.y + rect.h;
+            resizingSelection = {
+                kind: 'textblock',
+                handle,
+                blockKind: selectedTextBlock,
+                anchorY,
+                startCornerY: handle.includes('n') ? rect.y : rect.y + rect.h,
+                startSize: isHeadline
+                    ? getEffectiveLayout(text, text.currentHeadlineLang || 'en').headlineSize
+                    : getEffectiveLayout(text, text.currentSubheadlineLang || 'en').subheadlineSize,
+                lang: isHeadline
+                    ? (text.currentHeadlineLang || 'en')
+                    : (text.currentSubheadlineLang || 'en'),
+                max: isHeadline ? 300 : 200
+            };
+        } else {
+            const el = getSelectedElement();
+            if (!el) return;
+            const anchorX = handle.includes('w') ? rect.x + rect.w : rect.x;
+            const anchorY = handle.includes('n') ? rect.y + rect.h : rect.y;
+            resizingSelection = {
+                kind: 'element',
+                handle,
+                el,
+                anchor: { x: anchorX, y: anchorY },
+                signX: anchorX >= rect.cx ? 1 : -1,
+                signY: anchorY >= rect.cy ? 1 : -1,
+                startCorner: {
+                    x: handle.includes('w') ? rect.x : rect.x + rect.w,
+                    y: handle.includes('n') ? rect.y : rect.y + rect.h
+                },
+                startWidth: el.width,
+                startFontSize: el.fontSize || 0,
+                startCenterX: rect.cx,
+                startCenterY: rect.cy,
+                startW: rect.w,
+                startH: rect.h,
+                dims
+            };
+        }
+        previewCanvas.style.cursor = SELECTION_HANDLE_CURSORS[handle] || 'default';
+    }
+
+    function syncScreenshotSliders(ss) {
+        const sync = (id, v) => {
+            const input = document.getElementById(id);
+            const label = document.getElementById(id + '-value');
+            if (input) input.value = v;
+            if (label) label.textContent = Math.round(v) + '%';
+        };
+        sync('screenshot-scale', ss.scale);
+        sync('screenshot-x', ss.x);
+        sync('screenshot-y', ss.y);
+    }
+
+    function applyHandleResize(coords) {
+        const r = resizingSelection;
+        if (!r) return;
+        const dims = r.dims || getCanvasDimensions();
+
+        if (r.kind === 'device') {
+            const ratioX = Math.abs(coords.x - r.anchor.x) / Math.max(Math.abs(r.startCorner.x - r.anchor.x), 1);
+            const ratioY = Math.abs(coords.y - r.anchor.y) / Math.max(Math.abs(r.startCorner.y - r.anchor.y), 1);
+            const newScale = Math.min(150, Math.max(20, r.startScale * Math.max(ratioX, ratioY)));
+            const applied = newScale / r.startScale;
+            const imgW = r.startW * applied;
+            const imgH = r.startH * applied;
+            // Keep the opposite corner fixed: recompute the center from the
+            // new size, then invert drawScreenshot's placement formula
+            const moveX = (dims.width + imgW) / 2;
+            const moveY = (dims.height + imgH) / 2;
+            const newCx = r.anchor.x - r.signX * imgW / 2;
+            const newCy = r.anchor.y - r.signY * imgH / 2;
+            const ss = getScreenshotSettings();
+            ss.scale = Math.round(newScale);
+            ss.x = Math.max(-100, Math.min(100, ((newCx - dims.width / 2) / moveX) * 100));
+            ss.y = Math.max(-100, Math.min(100, ((newCy - dims.height / 2) / moveY) * 100));
+            syncScreenshotSliders(ss);
+            updateCanvas();
+            return;
+        }
+
+        if (r.kind === 'textblock') {
+            // Vertical ratio only: the wrap width is layout-defined
+            const ratio = Math.abs(coords.y - r.anchorY) /
+                Math.max(Math.abs(r.startCornerY - r.anchorY), 1);
+            const newSize = Math.min(r.max, Math.max(12, Math.round(r.startSize * ratio)));
+            const key = r.blockKind === 'headline' ? 'headlineSize' : 'subheadlineSize';
+            setTextLanguageValue(key, newSize, r.lang);
+            const input = document.getElementById(r.blockKind === 'headline' ? 'headline-size' : 'subheadline-size');
+            if (input) input.value = newSize;
+            updateCanvas();
+            return;
+        }
+
+        // Element
+        const el = r.el;
+        const isText = el.type === 'text';
+
+        // Wrap-width side handles: keep the center, re-flow at the new width
+        if (isText && (r.handle === 'w' || r.handle === 'e')) {
+            el.width = Math.max(2, Math.min(100,
+                (Math.abs(coords.x - r.startCenterX) * 2 / dims.width) * 100));
+            updateElementProperties();
+            updateCanvas();
+            return;
+        }
+
+        // Corner handles
+        const ratioX = Math.abs(coords.x - r.anchor.x) / Math.max(Math.abs(r.startCorner.x - r.anchor.x), 1);
+        const ratioY = Math.abs(coords.y - r.anchor.y) / Math.max(Math.abs(r.startCorner.y - r.anchor.y), 1);
+        const ratio = Math.max(ratioX, ratioY);
+        const widthPct = Math.max(2, Math.min(100, r.startWidth * ratio));
+        el.width = widthPct;
+
+        let newCy;
+        if (isText) {
+            // Zoom: width and font size scale together so the line breaks
+            // stay stable; height is re-measured for the clamp edge cases
+            el.fontSize = Math.max(12, Math.min(300, Math.round(r.startFontSize * ratio)));
+            const wrapW = dims.width * widthPct / 100;
+            const boxH = measureElementTextHeight(el, wrapW);
+            newCy = r.anchor.y - r.signY * boxH / 2;
+        } else {
+            // emoji/icon are square, graphics keep their aspect
+            const w = dims.width * widthPct / 100;
+            newCy = r.anchor.y - r.signY * (w * r.startH / r.startW) / 2;
+        }
+        const newCx = r.anchor.x - r.signX * (dims.width * widthPct / 100) / 2;
+        el.x = Math.max(0, Math.min(100, (newCx / dims.width) * 100));
+        el.y = Math.max(0, Math.min(100, (newCy / dims.height) * 100));
+        updateElementProperties();
+        updateCanvas();
+    }
+
+    function startTextBlockMove(kind, coords, blocks) {
+        draggingTextBlock = {
+            kind,
+            startX: coords.x,
+            startY: coords.y,
+            startOffsetY: blocks.offsetY,
+            position: blocks.position
+        };
+        previewCanvas.style.cursor = 'grabbing';
+    }
+
+    function applyTextBlockMove(coords) {
+        const r = draggingTextBlock;
+        if (!r) return;
+        const dims = getCanvasDimensions();
+        // Vertical only: the blocks are horizontally centered by layout.
+        // offsetY anchors the top edge (position 'top') or the bottom edge
+        // (position 'bottom'), so the drag direction inverts there.
+        const deltaPct = ((coords.y - r.startY) / dims.height) * 100;
+        const raw = r.position === 'top'
+            ? r.startOffsetY + deltaPct
+            : r.startOffsetY - deltaPct;
+        const offsetY = Math.max(0, Math.min(100, raw));
+        setTextLanguageValue('offsetY', offsetY);
+        const input = document.getElementById('text-offset-y');
+        const label = document.getElementById('text-offset-y-value');
+        if (input) input.value = offsetY;
+        if (label) label.textContent = formatValue(offsetY) + '%';
+        updateCanvas();
+    }
+
+    // Claim helpers: exactly one of the four selection targets is active
+    function clearObjectSelection() {
+        selectedDevice = false;
+        selectedTextBlock = null;
+        selectedElementId = null;
+        selectedPopoutId = null;
+    }
+
+    function refreshSelectionPanels() {
+        updateElementsList();
+        updateElementProperties();
+        updatePopoutsList();
+        updatePopoutProperties();
+    }
+
+    function selectTextBlock(kind, coords, blocks) {
+        const changed = selectedTextBlock !== kind || selectedDevice ||
+            selectedElementId || selectedPopoutId;
+        clearObjectSelection();
+        selectedTextBlock = kind;
+        if (changed) {
+            refreshSelectionPanels();
+            updateCanvas();
+        }
+        startTextBlockMove(kind, coords, blocks);
+    }
+
     previewCanvas.addEventListener('mousedown', (e) => {
         const coords = getCanvasCoords(e);
+        const dims = getCanvasDimensions();
+
+        // Resize handles of the active selection win over everything
+        const handle = hitTestSelectionHandle(coords.x, coords.y);
+        if (handle) {
+            e.preventDefault();
+            e.stopPropagation();
+            startSelectionResize(handle, coords);
+            return;
+        }
 
         // Check popouts first (they render on top of elements above-screenshot)
         const popoutHit = hitTestPopouts(coords.x, coords.y);
         if (popoutHit) {
             e.preventDefault();
             e.stopPropagation();
-            const dims = getCanvasDimensions();
+            const needsRedraw = selectedPopoutId !== popoutHit.id || selectedDevice ||
+                selectedTextBlock || selectedElementId !== null;
+            clearObjectSelection();
+            const dims2 = getCanvasDimensions();
             draggingElement = {
                 id: popoutHit.id,
                 startX: coords.x,
                 startY: coords.y,
                 origX: popoutHit.x,
                 origY: popoutHit.y,
-                dims: dims,
+                dims: dims2,
                 isPopout: true
             };
             selectedPopoutId = popoutHit.id;
-            selectedElementId = null;
             updatePopoutsList();
             updatePopoutProperties();
             updateElementsList();
             updateElementProperties();
             canvasWrapper.classList.add('element-dragging');
+            if (needsRedraw) updateCanvas();
 
             const popoutsTab = document.querySelector('.tab[data-tab="popouts"]');
             if (popoutsTab && !popoutsTab.classList.contains('active')) {
@@ -4490,106 +4777,271 @@ function setupElementCanvasDrag() {
         if (hit) {
             e.preventDefault();
             e.stopPropagation();
-            const dims = getCanvasDimensions();
+            const needsRedraw = selectedElementId !== hit.id || selectedDevice ||
+                selectedTextBlock || selectedPopoutId !== null;
+            clearObjectSelection();
+            const dims2 = getCanvasDimensions();
             draggingElement = {
                 id: hit.id,
                 startX: coords.x,
                 startY: coords.y,
                 origX: hit.x,
                 origY: hit.y,
-                dims: dims,
+                dims: dims2,
                 isPopout: false
             };
             selectedElementId = hit.id;
-            selectedPopoutId = null;
             updateElementsList();
             updateElementProperties();
             updatePopoutsList();
             updatePopoutProperties();
             canvasWrapper.classList.add('element-dragging');
+            if (needsRedraw) updateCanvas();
 
             const elementsTab = document.querySelector('.tab[data-tab="elements"]');
             if (elementsTab && !elementsTab.classList.contains('active')) {
                 elementsTab.click();
             }
+            return;
         }
+
+        // Screenshot-level text blocks (below above-text elements, above
+        // the device in z-order)
+        const blocks = getTextBlockRects(dims);
+        if (blocks?.sub && pointInRect(coords, blocks.sub)) {
+            e.preventDefault();
+            e.stopPropagation();
+            selectTextBlock('sub', coords, blocks);
+            return;
+        }
+        if (blocks?.headline && pointInRect(coords, blocks.headline)) {
+            e.preventDefault();
+            e.stopPropagation();
+            selectTextBlock('headline', coords, blocks);
+            return;
+        }
+
+        // The device itself: select it; the three.js pointer drag (which
+        // gated its pointerdown on this same hit test) does the moving
+        const deviceRect = getDeviceRect(dims);
+        if (deviceRect && pointInRect(coords, deviceRect)) {
+            e.preventDefault();
+            selectCanvasDevice();
+            return;
+        }
+
+        // Clicking anywhere else on the canvas never moves the device —
+        // it just clears the selection
+        e.preventDefault();
+        clearCanvasSelection();
     });
 
     window.addEventListener('mousemove', (e) => {
+        if (resizingSelection) {
+            e.preventDefault();
+            applyHandleResize(getCanvasCoords(e));
+            return;
+        }
+        if (draggingTextBlock) {
+            e.preventDefault();
+            applyTextBlockMove(getCanvasCoords(e));
+            return;
+        }
         if (!draggingElement) {
-            // Hover detection
+            // Hover feedback. The three.js device drag owns the cursor
+            // while it is active.
+            if (window.__threeDeviceDragging) return;
             const coords = getCanvasCoords(e);
-            const popoutHit = hitTestPopouts(coords.x, coords.y);
-            const hit = popoutHit || hitTestElements(coords.x, coords.y);
-            canvasWrapper.classList.toggle('element-hover', !!hit);
+            let hover = false;
+            let cursor = '';
+            const handle = hitTestSelectionHandle(coords.x, coords.y);
+            if (handle) {
+                hover = true;
+                cursor = SELECTION_HANDLE_CURSORS[handle] || 'default';
+            } else {
+                const dims = getCanvasDimensions();
+                const popoutHit = hitTestPopouts(coords.x, coords.y);
+                const hit = popoutHit ? null : hitTestElements(coords.x, coords.y);
+                const blocks = getTextBlockRects(dims);
+                const blockHit = !!blocks &&
+                    ((blocks.headline && pointInRect(coords, blocks.headline)) ||
+                     (blocks.sub && pointInRect(coords, blocks.sub)));
+                const deviceRect = getDeviceRect(dims);
+                const deviceHit = deviceRect && pointInRect(coords, deviceRect);
+                hover = !!(popoutHit || hit || blockHit || deviceHit);
+                if (hover) cursor = 'grab';
+            }
+            previewCanvas.style.cursor = cursor;
+            canvasWrapper.classList.toggle('element-hover', hover);
             return;
         }
         e.preventDefault();
         applyDragMove(getCanvasCoords(e));
     });
 
-    window.addEventListener('mouseup', () => clearDrag());
+    window.addEventListener('mouseup', () => {
+        if (resizingSelection) resizingSelection = null;
+        if (draggingTextBlock) draggingTextBlock = null;
+        clearDrag();
+    });
 
     // Touch support
     previewCanvas.addEventListener('touchstart', (e) => {
         const coords = getCanvasCoords(e);
+        const dims = getCanvasDimensions();
+
+        const handle = hitTestSelectionHandle(coords.x, coords.y);
+        if (handle) {
+            e.preventDefault();
+            startSelectionResize(handle, coords);
+            return;
+        }
 
         const popoutHit = hitTestPopouts(coords.x, coords.y);
         if (popoutHit) {
             e.preventDefault();
-            const dims = getCanvasDimensions();
+            clearObjectSelection();
+            const dims2 = getCanvasDimensions();
             draggingElement = {
                 id: popoutHit.id,
                 startX: coords.x,
                 startY: coords.y,
                 origX: popoutHit.x,
                 origY: popoutHit.y,
-                dims: dims,
+                dims: dims2,
                 isPopout: true
             };
             selectedPopoutId = popoutHit.id;
-            selectedElementId = null;
             updatePopoutsList();
             updatePopoutProperties();
+            updateElementsList();
+            updateElementProperties();
+            updateCanvas();
             return;
         }
 
         const hit = hitTestElements(coords.x, coords.y);
         if (hit) {
             e.preventDefault();
-            const dims = getCanvasDimensions();
+            clearObjectSelection();
+            const dims2 = getCanvasDimensions();
             draggingElement = {
                 id: hit.id,
                 startX: coords.x,
                 startY: coords.y,
                 origX: hit.x,
                 origY: hit.y,
-                dims: dims,
+                dims: dims2,
                 isPopout: false
             };
             selectedElementId = hit.id;
             updateElementsList();
             updateElementProperties();
+            updatePopoutsList();
+            updatePopoutProperties();
+            updateCanvas();
+            return;
         }
+
+        const blocks = getTextBlockRects(dims);
+        if (blocks?.sub && pointInRect(coords, blocks.sub)) {
+            e.preventDefault();
+            selectTextBlock('sub', coords, blocks);
+            return;
+        }
+        if (blocks?.headline && pointInRect(coords, blocks.headline)) {
+            e.preventDefault();
+            selectTextBlock('headline', coords, blocks);
+            return;
+        }
+
+        // Device: selection only here — the move comes from the three.js
+        // pointer handlers, which gate on the same hit test
+        const deviceRect = getDeviceRect(dims);
+        if (deviceRect && pointInRect(coords, deviceRect)) {
+            selectCanvasDevice();
+            return;
+        }
+
+        clearCanvasSelection();
     }, { passive: false });
 
     previewCanvas.addEventListener('touchmove', (e) => {
+        const coords = getCanvasCoords(e);
+        if (resizingSelection) {
+            e.preventDefault();
+            applyHandleResize(coords);
+            return;
+        }
+        if (draggingTextBlock) {
+            e.preventDefault();
+            applyTextBlockMove(coords);
+            return;
+        }
         if (!draggingElement) return;
         e.preventDefault();
-        applyDragMove(getCanvasCoords(e));
+        applyDragMove(coords);
     }, { passive: false });
 
-    previewCanvas.addEventListener('touchend', () => clearDrag());
+    previewCanvas.addEventListener('touchend', () => {
+        resizingSelection = null;
+        draggingTextBlock = null;
+        clearDrag();
+    });
+
+    // Selection handles live in the fixed SVG overlay above the canvas, so
+    // handle clicks never reach the canvas listeners. Delegate them into
+    // the same resize/move state machines; the drags keep running through
+    // the window-level mousemove and the overlay's touchmove below.
+    const selectionOverlay = document.getElementById('canvas-selection-overlay');
+    if (selectionOverlay) {
+        const startFromOverlay = (e) => {
+            const handleEl = e.target.closest?.('[data-selection-handle]');
+            if (!handleEl) return;
+            e.preventDefault();
+            e.stopPropagation();
+            startSelectionResize(handleEl.getAttribute('data-selection-handle'), getCanvasCoords(e));
+        };
+        selectionOverlay.addEventListener('mousedown', startFromOverlay);
+        selectionOverlay.addEventListener('touchstart', startFromOverlay, { passive: false });
+        selectionOverlay.addEventListener('touchmove', (e) => {
+            if (!resizingSelection && !draggingTextBlock) return;
+            e.preventDefault();
+            const coords = getCanvasCoords(e);
+            if (resizingSelection) applyHandleResize(coords);
+            else applyTextBlockMove(coords);
+        }, { passive: false });
+        selectionOverlay.addEventListener('touchend', () => {
+            resizingSelection = null;
+            draggingTextBlock = null;
+            clearDrag();
+        });
+    }
 }
 
-// Draw snap guide lines over the canvas when dragging near center/middle
+// Draw snap guide lines over the canvas while a dragged object sits on the
+// horizontal/vertical center. Covers element drags, popout drags and the
+// three.js device drag (the latter calls in after its own updateCanvas).
 function drawSnapGuides() {
-    if (!draggingElement) return;
-
-    const el = getSelectedElement();
-    if (!el) return;
-
     const dims = getCanvasDimensions();
+    let snapX = false;
+    let snapY = false;
+
+    if (draggingElement) {
+        const el = draggingElement.isPopout ? getSelectedPopout() : getSelectedElement();
+        if (!el) return;
+        snapX = Math.abs(el.x - 50) < 0.01;
+        snapY = Math.abs(el.y - 50) < 0.01;
+    } else if (selectedDevice && window.__threeDeviceDragging) {
+        const ss = getScreenshotSettings();
+        snapX = Math.abs(ss.x || 0) < 0.01;
+        snapY = Math.abs(ss.y || 0) < 0.01;
+    } else {
+        return;
+    }
+
+    if (!snapX && !snapY) return;
+
     // Scale relative to canvas so guides stay visible in the scaled-down preview
     const scale = dims.width / 400;
 
@@ -4599,7 +5051,7 @@ function drawSnapGuides() {
     ctx.setLineDash([12 * scale, 8 * scale]);
 
     // Vertical center line (x = 50%)
-    if (Math.abs(el.x - 50) < 0.01) {
+    if (snapX) {
         const lineX = Math.round(dims.width * 0.5);
         ctx.beginPath();
         ctx.moveTo(lineX, 0);
@@ -4608,7 +5060,7 @@ function drawSnapGuides() {
     }
 
     // Horizontal middle line (y = 50%)
-    if (Math.abs(el.y - 50) < 0.01) {
+    if (snapY) {
         const lineY = Math.round(dims.height * 0.5);
         ctx.beginPath();
         ctx.moveTo(0, lineY);
@@ -4618,6 +5070,377 @@ function drawSnapGuides() {
 
     ctx.restore();
 }
+
+// ===== Canvas selection (device / text blocks / elements / popouts) ====
+// Selection frame + resize handles drawn on the preview canvas only —
+// exports and side previews render through their own pipeline, so the
+// overlay never leaks into saved images.
+
+function pointInRect(p, r) {
+    return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+}
+
+// Bounding box of an element in canvas px. Text height is the measured
+// wrap height (same math as drawElementsToContext), not the old crude
+// fontSize*1.5 estimate.
+function getElementRect(el, dims) {
+    const cx = dims.width * (el.x / 100);
+    const cy = dims.height * (el.y / 100);
+    const w = dims.width * (el.width / 100);
+    let h;
+    if (el.type === 'emoji' || el.type === 'icon') {
+        h = w; // square bounding box
+    } else if (el.type === 'graphic' && el.image) {
+        h = w * (el.image.height / el.image.width);
+    } else {
+        h = measureElementTextHeight(el, w);
+    }
+    return { x: cx - w / 2, y: cy - h / 2, w, h, cx, cy };
+}
+
+function measureElementTextHeight(el, wrapW) {
+    ctx.save();
+    const fontStyle = el.italic ? 'italic' : 'normal';
+    ctx.font = `${fontStyle} ${el.fontWeight} ${el.fontSize}px ${el.font}`;
+    const lines = wrapText(ctx, getElementText(el), wrapW);
+    ctx.restore();
+    const lineHeight = el.fontSize * 1.05;
+    return (lines.length - 1) * lineHeight + el.fontSize;
+}
+
+// Display rect of a popout (mirrors hitTestPopouts' geometry)
+function getPopoutRect(p, dims) {
+    const screenshot = getCurrentScreenshot();
+    const img = screenshot ? getScreenshotImage(screenshot) : null;
+    if (!img) return null;
+    const cx = dims.width * (p.x / 100);
+    const cy = dims.height * (p.y / 100);
+    const displayW = dims.width * (p.width / 100);
+    const sw = (p.cropWidth / 100) * img.width;
+    const sh = (p.cropHeight / 100) * img.height;
+    const displayH = displayW * (sh / sw);
+    return { x: cx - displayW / 2, y: cy - displayH / 2, w: displayW, h: displayH, cx, cy };
+}
+
+// Device rect in canvas px. 2D mirrors drawScreenshot's placement formula;
+// 3D asks the renderer for the shell rectangle (approximate: rotation3D
+// ignored, same simplification as the other hit tests). Null when nothing
+// device-shaped is on the canvas (2D without a screenshot, model not ready).
+function getDeviceRect(dims) {
+    const ss = getScreenshotSettings();
+    if (ss.use3D || false) {
+        if (!phoneModelLoaded || typeof window.__get3DDeviceRect !== 'function') return null;
+        return window.__get3DDeviceRect(dims, ss);
+    }
+    const screenshot = getCurrentScreenshot();
+    const img = screenshot ? getScreenshotImage(screenshot) : null;
+    if (!img) return null;
+    const scale = (ss.scale || 70) / 100;
+    let imgWidth = dims.width * scale;
+    let imgHeight = (img.height / img.width) * imgWidth;
+    if (imgHeight > dims.height * scale) {
+        imgHeight = dims.height * scale;
+        imgWidth = (img.width / img.height) * imgHeight;
+    }
+    const moveX = (dims.width + imgWidth) / 2;
+    const moveY = (dims.height + imgHeight) / 2;
+    const x = (dims.width - imgWidth) / 2 + ((ss.x || 0) / 100) * moveX;
+    const y = (dims.height - imgHeight) / 2 + ((ss.y || 0) / 100) * moveY;
+    return {
+        x, y, w: imgWidth, h: imgHeight,
+        cx: x + imgWidth / 2, cy: y + imgHeight / 2
+    };
+}
+
+// Rects of the screenshot-level headline / subheadline blocks, mirroring
+// drawText's layout math exactly (wrap, lineHeight, top/bottom baselines).
+// Also returns the layout position/offsetY the body drag writes back to.
+function getTextBlockRects(dims) {
+    const text = getTextSettings();
+    const headlineEnabled = text.headlineEnabled !== false;
+    const subheadlineEnabled = text.subheadlineEnabled || false;
+    const headlineLang = text.currentHeadlineLang || 'en';
+    const subheadlineLang = text.currentSubheadlineLang || 'en';
+    const layoutLang = getTextLayoutLanguage(text);
+    const headlineLayout = getEffectiveLayout(text, headlineLang);
+    const subheadlineLayout = getEffectiveLayout(text, subheadlineLang);
+    const layoutSettings = getEffectiveLayout(text, layoutLang);
+
+    const headline = headlineEnabled && text.headlines ? (text.headlines[headlineLang] || '') : '';
+    const subheadline = subheadlineEnabled && text.subheadlines ? (text.subheadlines[subheadlineLang] || '') : '';
+    if (!headline && !subheadline) return null;
+
+    const padding = dims.width * 0.08;
+    const textY = layoutSettings.position === 'top'
+        ? dims.height * (layoutSettings.offsetY / 100)
+        : dims.height * (1 - layoutSettings.offsetY / 100);
+
+    const result = { position: layoutSettings.position, offsetY: layoutSettings.offsetY, headline: null, sub: null };
+    let currentY = textY;
+
+    if (headline) {
+        ctx.save();
+        const fontStyle = text.headlineItalic ? 'italic' : 'normal';
+        ctx.font = `${fontStyle} ${text.headlineWeight} ${headlineLayout.headlineSize}px ${text.headlineFont}`;
+        const lines = wrapText(ctx, headline, dims.width - padding * 2);
+        ctx.restore();
+        const lineHeight = headlineLayout.headlineSize * (layoutSettings.lineHeight / 100);
+        const blockH = (lines.length - 1) * lineHeight + headlineLayout.headlineSize;
+        if (layoutSettings.position === 'top') {
+            // baseline 'top': first line's top edge sits at textY
+            result.headline = { x: padding, y: textY, w: dims.width - padding * 2, h: blockH };
+            currentY = textY + (lines.length) * lineHeight;
+        } else {
+            // baseline 'bottom': last line's bottom edge sits at textY
+            result.headline = { x: padding, y: textY - blockH, w: dims.width - padding * 2, h: blockH };
+            currentY = textY + (lineHeight - headlineLayout.headlineSize);
+        }
+    }
+
+    if (subheadline) {
+        const subLineHeight = subheadlineLayout.subheadlineSize * 1.4;
+        ctx.save();
+        const subFontStyle = text.subheadlineItalic ? 'italic' : 'normal';
+        const subWeight = text.subheadlineWeight || '400';
+        ctx.font = `${subFontStyle} ${subWeight} ${subheadlineLayout.subheadlineSize}px ${text.subheadlineFont || text.headlineFont}`;
+        const lines = wrapText(ctx, subheadline, dims.width - padding * 2);
+        ctx.restore();
+        const blockH = (lines.length - 1) * subLineHeight + subheadlineLayout.subheadlineSize;
+        // Subheadline always draws downward from currentY (top baseline)
+        result.sub = { x: padding, y: currentY, w: dims.width - padding * 2, h: blockH };
+    }
+
+    return result;
+}
+
+// Rect of whatever is currently selected (null when nothing/nothing visible)
+function getSelectionRect() {
+    const dims = getCanvasDimensions();
+    if (selectedDevice) return getDeviceRect(dims);
+    if (selectedTextBlock) {
+        const blocks = getTextBlockRects(dims);
+        return blocks ? blocks[selectedTextBlock] : null;
+    }
+    const el = getSelectedElement();
+    if (el) return getElementRect(el, dims);
+    const p = getSelectedPopout();
+    if (p) return getPopoutRect(p, dims);
+    return null;
+}
+
+// Device and text blocks are aspect-locked or fixed-width, so they only
+// get corner handles; text elements additionally get side handles that
+// change the wrap width (re-flow without changing the font size).
+function getSelectionHandles() {
+    if (selectedElementId) {
+        const el = getSelectedElement();
+        if (el && el.type === 'text') return ['nw', 'ne', 'sw', 'se', 'w', 'e'];
+    }
+    return ['nw', 'ne', 'sw', 'se'];
+}
+
+function getSelectionHandlePositions(rect) {
+    const midY = rect.y + rect.h / 2;
+    return {
+        nw: [rect.x, rect.y],
+        ne: [rect.x + rect.w, rect.y],
+        sw: [rect.x, rect.y + rect.h],
+        se: [rect.x + rect.w, rect.y + rect.h],
+        w: [rect.x, midY],
+        e: [rect.x + rect.w, midY]
+    };
+}
+
+const SELECTION_HANDLE_CURSORS = {
+    nw: 'nwse-resize', se: 'nwse-resize',
+    ne: 'nesw-resize', sw: 'nesw-resize',
+    w: 'ew-resize', e: 'ew-resize'
+};
+
+// Handle hit test in canvas px; radius tracks the preview scale like the
+// snap guides do (dims.width / 400 == preview width)
+function hitTestSelectionHandle(canvasX, canvasY) {
+    if (!selectedDevice && !selectedTextBlock && !selectedElementId && !selectedPopoutId) return null;
+    const dims = getCanvasDimensions();
+    const rect = getSelectionRect();
+    if (!rect || rect.w <= 0 || rect.h <= 0) return null;
+    const radius = 14 * (dims.width / 400);
+    const pts = getSelectionHandlePositions(rect);
+    let best = null;
+    let bestDist = Infinity;
+    for (const [id, [px, py]] of Object.entries(pts)) {
+        if (!getSelectionHandles().includes(id)) continue;
+        const d = Math.hypot(canvasX - px, canvasY - py);
+        if (d <= radius && d < bestDist) {
+            best = id;
+            bestDist = d;
+        }
+    }
+    return best;
+}
+
+// Selection frame + handles render into a fixed-position SVG above the
+// canvas (#canvas-selection-overlay) instead of onto the canvas itself:
+// canvas content is clipped at the canvas bounds, so a device or element
+// dragged past the edge would lose its frame and its outside handles.
+// The SVG tracks the canvas rect (view zoom included) with a rAF loop for
+// as long as it is visible. Exports render through their own pipeline and
+// never see any of this.
+function drawSelectionOverlay() {
+    const overlay = document.getElementById('canvas-selection-overlay');
+    if (!overlay) return;
+    const dims = getCanvasDimensions();
+    const rect = getSelectionRect();
+    if (!rect || rect.w <= 0 || rect.h <= 0) {
+        overlay.style.display = 'none';
+        overlay.innerHTML = '';
+        return;
+    }
+
+    const scale = dims.width / 400;
+    const handleSize = Math.max(6, 9 * scale);
+    const strokeW = Math.max(1, 1.5 * scale);
+    const pts = getSelectionHandlePositions(rect);
+    const handleIds = getSelectionHandles();
+
+    // Reuse the existing nodes when the handle set is unchanged: rebuilding
+    // via innerHTML mid-drag would destroy the element a touch drag is
+    // holding and cut its touchmove delivery
+    const existing = overlay.querySelectorAll('.selection-handle');
+    const frameEl = overlay.querySelector('.selection-frame');
+    const structureMatches = !!frameEl && existing.length === handleIds.length &&
+        [...existing].every((el, i) => el.getAttribute('data-selection-handle') === handleIds[i]);
+
+    if (!structureMatches) {
+        let svg = `<rect class="selection-frame" x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}"
+            fill="none" stroke="rgba(10, 132, 255, 0.9)" stroke-width="${strokeW}"
+            stroke-dasharray="${6 * scale} ${4 * scale}" pointer-events="none"/>`;
+        for (const id of handleIds) {
+            const [hx, hy] = pts[id];
+            svg += `<rect class="selection-handle" data-selection-handle="${id}"
+                x="${hx - handleSize / 2}" y="${hy - handleSize / 2}"
+                width="${handleSize}" height="${handleSize}"
+                fill="#ffffff" stroke="rgba(10, 132, 255, 0.9)" stroke-width="${strokeW}"
+                cursor="${SELECTION_HANDLE_CURSORS[id] || 'default'}"/>`;
+        }
+        overlay.innerHTML = svg;
+    } else {
+        frameEl.setAttribute('x', rect.x);
+        frameEl.setAttribute('y', rect.y);
+        frameEl.setAttribute('width', rect.w);
+        frameEl.setAttribute('height', rect.h);
+        handleIds.forEach((id, i) => {
+            const [hx, hy] = pts[id];
+            const el = existing[i];
+            el.setAttribute('x', hx - handleSize / 2);
+            el.setAttribute('y', hy - handleSize / 2);
+            el.setAttribute('width', handleSize);
+            el.setAttribute('height', handleSize);
+        });
+    }
+    overlay.style.display = '';
+    positionSelectionOverlay();
+    scheduleSelectionOverlaySync();
+}
+
+// Keep the SVG box glued to the canvas rect (screen px, view zoom and
+// wrapper transforms included). The box must fully CONTAIN the selection
+// rectangle: SVG content rendered outside the root box overflows visibly
+// but no longer receives clicks, so the margins grow with the part of the
+// selection that sits past the canvas edges.
+function positionSelectionOverlay() {
+    const overlay = document.getElementById('canvas-selection-overlay');
+    if (!overlay || overlay.style.display === 'none') return;
+    const dims = getCanvasDimensions();
+    const rect = getSelectionRect();
+    if (!rect || rect.w <= 0 || rect.h <= 0) {
+        overlay.style.display = 'none';
+        return;
+    }
+    const canvasRect = canvas.getBoundingClientRect();
+    const screenScale = canvasRect.width / dims.width; // css px per canvas unit
+    const handleMargin = Math.max(6, 9 * (dims.width / 400)) * 2;
+    const marginX = Math.max(handleMargin,
+        Math.max(0, -rect.x), Math.max(0, rect.x + rect.w - dims.width));
+    const marginY = Math.max(handleMargin,
+        Math.max(0, -rect.y), Math.max(0, rect.y + rect.h - dims.height));
+    overlay.style.left = (canvasRect.left - marginX * screenScale) + 'px';
+    overlay.style.top = (canvasRect.top - marginY * screenScale) + 'px';
+    overlay.style.width = (canvasRect.width + 2 * marginX * screenScale) + 'px';
+    overlay.style.height = (canvasRect.height + 2 * marginY * screenScale) + 'px';
+    overlay.setAttribute('viewBox',
+        `${-marginX} ${-marginY} ${dims.width + 2 * marginX} ${dims.height + 2 * marginY}`);
+}
+
+let _selectionOverlayRaf = 0;
+function scheduleSelectionOverlaySync() {
+    if (_selectionOverlayRaf) return;
+    const tick = () => {
+        _selectionOverlayRaf = 0;
+        const overlay = document.getElementById('canvas-selection-overlay');
+        if (!overlay || overlay.style.display === 'none') return;
+        positionSelectionOverlay();
+        _selectionOverlayRaf = requestAnimationFrame(tick);
+    };
+    _selectionOverlayRaf = requestAnimationFrame(tick);
+}
+
+// Selection state mutators shared by the mouse and touch handlers
+function clearCanvasSelection() {
+    if (!selectedDevice && !selectedTextBlock && !selectedElementId && !selectedPopoutId) return;
+    selectedDevice = false;
+    selectedTextBlock = null;
+    selectedElementId = null;
+    selectedPopoutId = null;
+    updateElementsList();
+    updateElementProperties();
+    updatePopoutsList();
+    updatePopoutProperties();
+    updateCanvas();
+}
+
+function selectCanvasDevice() {
+    if (selectedDevice) return;
+    selectedDevice = true;
+    selectedTextBlock = null;
+    selectedElementId = null;
+    selectedPopoutId = null;
+    updateElementsList();
+    updateElementProperties();
+    updatePopoutsList();
+    updatePopoutProperties();
+    updateCanvas();
+}
+
+// Client (window) coordinates → boolean, for the three.js pointer handler
+window.__hitTestDevice = function (clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return false;
+    const cx = (clientX - rect.left) * canvas.width / rect.width;
+    const cy = (clientY - rect.top) * canvas.height / rect.height;
+    const deviceRect = getDeviceRect(getCanvasDimensions());
+    return !!(deviceRect && pointInRect({ x: cx, y: cy }, deviceRect));
+};
+
+window.__hitTestSelectionHandle = function (clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const cx = (clientX - rect.left) * canvas.width / rect.width;
+    const cy = (clientY - rect.top) * canvas.height / rect.height;
+    return hitTestSelectionHandle(cx, cy);
+};
+
+// Snap the device center onto the canvas center (x/y = 0) when it is
+// within 1.5% of the canvas size — the same proximity the element drag
+// snaps with; called from the three.js drag handler before the slider
+// sync, and mirrored by the guides in drawSnapGuides.
+window.__snapDeviceToCenter = function (ss) {
+    const dims = getCanvasDimensions();
+    const deviceRect = getDeviceRect(dims);
+    if (!deviceRect) return;
+    if (Math.abs(deviceRect.cx - dims.width / 2) <= dims.width * 0.015) ss.x = 0;
+    if (Math.abs(deviceRect.cy - dims.height / 2) <= dims.height * 0.015) ss.y = 0;
+};
 
 // ===== Popouts Tab UI =====
 
@@ -5193,6 +6016,18 @@ function setupEventListeners() {
         updateCanvas();
     });
 
+    // External file drags must never reach WKWebView's default handling
+    // (it replaces the whole window with the dropped image). The drop zones
+    // below cancel their own dragover/drop; this backs them up everywhere
+    // else so a stray drop is simply ignored. Text/selection drags (no
+    // 'Files' type) stay untouched.
+    window.addEventListener('dragover', (e) => {
+        if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+    });
+    window.addEventListener('drop', (e) => {
+        if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+    });
+
     // Make the entire sidebar content area a drop zone
     const sidebarContent = screenshotList.closest('.sidebar-content');
     sidebarContent.addEventListener('dragover', (e) => {
@@ -5606,10 +6441,12 @@ function setupEventListeners() {
         });
         updatePanelHeader(document.querySelector('.app-toolbar .tab.active')?.dataset.tab || 'background');
 
-        // Drag from the library onto the device preview replaces the shot
+        // Drag from the library onto the device preview replaces the shot.
+        // An external image (e.g. from Finder) dropped here does the same.
         const wrapper = document.getElementById('canvas-wrapper');
         if (wrapper) {
             const hasFile = (e) => Array.from(e.dataTransfer?.types || []).includes('application/x-shotsuno-file');
+            const hasExternalFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
             const setDropHighlight = (on) => {
                 const empty = state.screenshots.length === 0;
                 wrapper.classList.toggle('library-drop-active', on && !empty);
@@ -5617,7 +6454,7 @@ function setupEventListeners() {
                     ?.classList.toggle('drop-active', on && empty);
             };
             wrapper.addEventListener('dragover', (e) => {
-                if (!window.__libraryDragPath && !hasFile(e)) return;
+                if (!window.__libraryDragPath && !hasFile(e) && !hasExternalFiles(e)) return;
                 e.preventDefault();
                 e.stopPropagation();
                 e.dataTransfer.dropEffect = 'copy';
@@ -5628,22 +6465,36 @@ function setupEventListeners() {
             });
             wrapper.addEventListener('drop', async (e) => {
                 setDropHighlight(false);
+                const libraryPath = e.dataTransfer.getData('application/x-shotsuno-file') || window.__libraryDragPath;
                 window.__libraryDragPath = null;
-                if (!hasFile(e)) return;
+                // Files carries real File objects only for external drags;
+                // internal library drags arrive via the custom type above.
+                const extFile = Array.from(e.dataTransfer?.files || [])
+                    .find(f => f.type.startsWith('image/'));
+                if (!libraryPath && !extFile) return;
                 e.preventDefault();
                 e.stopPropagation();
-                const path = e.dataTransfer.getData('application/x-shotsuno-file') || window.__libraryDragPath;
-                if (!path) return;
                 try {
-                    const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path });
-                    const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-                    const dataUrl = await new Promise((resolve, reject) => {
-                        const reader = new FileReader();
-                        reader.onloadend = () => resolve(reader.result);
-                        reader.onerror = reject;
-                        reader.readAsDataURL(new Blob([view]));
-                    });
-                    const name = path.split(/[\\/]/).pop();
+                    let dataUrl, name;
+                    if (libraryPath) {
+                        const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path: libraryPath });
+                        const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+                        dataUrl = await new Promise((resolve, reject) => {
+                            const reader = new FileReader();
+                            reader.onloadend = () => resolve(reader.result);
+                            reader.onerror = reject;
+                            reader.readAsDataURL(new Blob([view]));
+                        });
+                        name = libraryPath.split(/[\\/]/).pop();
+                    } else {
+                        dataUrl = await new Promise((resolve, reject) => {
+                            const reader = new FileReader();
+                            reader.onloadend = () => resolve(reader.result);
+                            reader.onerror = reject;
+                            reader.readAsDataURL(extFile);
+                        });
+                        name = extFile.name;
+                    }
                     if (state.screenshots.length === 0) {
                         const img = await loadImageFromDataUrl(dataUrl);
                         createNewScreenshot(img, dataUrl, name, state.currentLanguage, 'iPhone');
@@ -8718,6 +9569,9 @@ function updateCanvas() {
     drawElements(ctx, dims, 'above-text');
 
     updateDevicePlaceholder();
+
+    // Selection frame + handles (preview only, never exported)
+    drawSelectionOverlay();
 
     // Update side previews once per frame (skip while models cross-fade:
     // both pivots are in the scene and would leak into the previews)
