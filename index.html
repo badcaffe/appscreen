@@ -46,6 +46,17 @@
                     });
                 }
 
+                // F12 opens/closes the WebView devtools (debug builds only;
+                // the Rust command is a no-op in release)
+                window.addEventListener('keydown', async (e) => {
+                    if (e.key !== 'F12') return;
+                    try {
+                        if (window.__TAURI__ && await window.__TAURI__.core.invoke('is_dev_build')) {
+                            await window.__TAURI__.core.invoke('open_devtools_window');
+                        }
+                    } catch (err) { /* ignore */ }
+                });
+
                 // Listen for menu actions from Tauri backend
                 window.__TAURI__.event.listen('menu-action', (event) => {
                     switch (event.payload) {
@@ -54,12 +65,6 @@
                             break;
                         case 'import-screenshots':
                             importScreenshotsFromTauri();
-                            break;
-                        case 'export-current':
-                            exportCurrent();
-                            break;
-                        case 'export-all':
-                            exportAll();
                             break;
                         case 'open-project':
                             openProjectFromFile();
@@ -145,20 +150,20 @@
                     </button>
                 </div>
                 <div class="tabs">
-                        <button class="tab active" data-tab="background" title="Background">
-                            <svg class="lucide lucide-image" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <button class="tab active" data-tab="background" title="Canvas">
+                            <svg class="lucide lucide-columns-3" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>
-                                <circle cx="9" cy="9" r="2"/>
-                                <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+                                <path d="M9 3v18"/>
+                                <path d="M15 3v18"/>
                             </svg>
-                            <span>Background</span>
+                            <span>Canvas</span>
                         </button>
-                        <button class="tab" data-tab="screenshot" title="Device">
+                        <button class="tab" data-tab="screenshot" title="Mockups">
                             <svg class="lucide lucide-smartphone" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <rect x="6" y="2" width="12" height="20" rx="2" ry="2"/>
                                 <path d="M12 18h.01"/>
                             </svg>
-                            <span>Device</span>
+                            <span>Mockups</span>
                         </button>
                         <button class="tab" data-tab="text" title="Text">
                             <svg class="lucide lucide-type" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -208,6 +213,13 @@
                         <path d="M12 5v14"/>
                     </svg>
                 </button>
+                <button class="project-btn project-new-btn" id="export-project-btn" title="Export">
+                    <svg class="lucide lucide-download" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                        <polyline points="7 10 12 15 17 10"/>
+                        <line x1="12" x2="12" y1="3" y2="15"/>
+                    </svg>
+                </button>
             </div>
 
             <div class="sidebar-content">
@@ -245,187 +257,6 @@
                 </button>
             </div>
 
-            <div class="sidebar-footer">
-                <div class="export-output-section">
-                    <div class="export-row">
-                        <div class="output-size-dropdown" id="output-size-dropdown">
-                            <button class="output-size-trigger" id="output-size-trigger">
-                                <div class="output-size-info">
-                                    <span class="output-size-name" id="output-size-name">iPhone with Dynamic Island (large display)</span>
-                                    <span class="output-size-dims" id="output-size-dims">1320 × 2868</span>
-                                </div>
-                                <svg class="dropdown-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <polyline points="6 9 12 15 18 9"/>
-                                </svg>
-                            </button>
-                            <div class="output-size-menu" id="output-size-menu">
-                                <div class="device-option selected" data-device="iphone-di-large" data-full-name="iPhone with Dynamic Island (large display)">
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">iPhone with Dynamic Island</span>
-                                        <span class="device-option-subtitle">Large display</span>
-                                    </div>
-                                    <span class="device-option-size">1320 × 2868</span>
-                                </div>
-                                <div class="device-option" data-device="iphone-di-medium" data-full-name="iPhone with Dynamic Island (medium display)">
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">iPhone with Dynamic Island</span>
-                                        <span class="device-option-subtitle">Medium display</span>
-                                    </div>
-                                    <span class="device-option-size">1206 × 2622</span>
-                                </div>
-                                <div class="device-option" data-device="iphone-fid-large" data-full-name="iPhone with Face ID (large display)">
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">iPhone with Face ID</span>
-                                        <span class="device-option-subtitle">Large display</span>
-                                    </div>
-                                    <span class="device-option-size">1284 × 2778</span>
-                                </div>
-                                <div class="device-option" data-device="iphone-fid-medium" data-full-name="iPhone with Face ID (medium display)">
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">iPhone with Face ID</span>
-                                        <span class="device-option-subtitle">Medium display</span>
-                                    </div>
-                                    <span class="device-option-size">1170 × 2532</span>
-                                </div>
-                                <div class="device-option" data-device="iphone-duo">
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">iPhone Duo</span>
-                                        <span class="device-option-subtitle">Foldable</span>
-                                    </div>
-                                    <span class="device-option-size">2007 × 2853</span>
-                                </div>
-                                <div class="output-size-divider"></div>
-                                <div class="device-option" data-device="ipad-13" data-full-name='iPad (13" display)'>
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">iPad</span>
-                                        <span class="device-option-subtitle">13" display</span>
-                                    </div>
-                                    <span class="device-option-size">2064 × 2752</span>
-                                </div>
-                                <div class="device-option" data-device="ipad-12.9" data-full-name='iPad Pro (2nd Gen) (12.9" display)'>
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">iPad Pro (2nd Gen)</span>
-                                        <span class="device-option-subtitle">12.9" display</span>
-                                    </div>
-                                    <span class="device-option-size">2048 × 2732</span>
-                                </div>
-                                <div class="device-option" data-device="ipad-11" data-full-name='iPad (11" display)'>
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">iPad</span>
-                                        <span class="device-option-subtitle">11" display</span>
-                                    </div>
-                                    <span class="device-option-size">1668 × 2388</span>
-                                </div>
-                                <div class="device-option" data-device="mac" data-full-name='Mac'>
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">Mac</span>
-                                        <span class="device-option-subtitle">macOS</span>
-                                    </div>
-                                    <span class="device-option-size">1280 × 800</span>
-                                </div>
-                                <div class="device-option" data-device="apple-watch" data-full-name='Apple Watch'>
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">Apple Watch</span>
-                                        <span class="device-option-subtitle">46mm</span>
-                                    </div>
-                                    <span class="device-option-size">416 × 496</span>
-                                </div>
-                                <div class="output-size-divider"></div>
-                                <div class="device-option" data-device="macos-2880x1800" data-full-name="macOS (2880 × 1800)">
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">macOS</span>
-                                        <span class="device-option-subtitle">Desktop</span>
-                                    </div>
-                                    <span class="device-option-size">2880 × 1800</span>
-                                </div>
-                                <div class="device-option" data-device="macos-2560x1600" data-full-name="macOS (2560 × 1600)">
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">macOS</span>
-                                        <span class="device-option-subtitle">Desktop</span>
-                                    </div>
-                                    <span class="device-option-size">2560 × 1600</span>
-                                </div>
-                                <div class="device-option" data-device="macos-1440x900" data-full-name="macOS (1440 × 900)">
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">macOS</span>
-                                        <span class="device-option-subtitle">Desktop</span>
-                                    </div>
-                                    <span class="device-option-size">1440 × 900</span>
-                                </div>
-                                <div class="device-option" data-device="macos-1280x800" data-full-name="macOS (1280 × 800)">
-                                    <div class="device-option-label">
-                                        <span class="device-option-name">macOS</span>
-                                        <span class="device-option-subtitle">Desktop</span>
-                                    </div>
-                                    <span class="device-option-size">1280 × 800</span>
-                                </div>
-                                <div class="output-size-divider"></div>
-                                <button type="button" class="output-size-group-toggle" id="other-devices-toggle" aria-expanded="false" aria-controls="other-devices-submenu">
-                                    <span class="output-size-group-name">Other Devices</span>
-                                    <svg class="output-size-group-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                        <polyline points="9 6 15 12 9 18"/>
-                                    </svg>
-                                </button>
-                                <div class="output-size-submenu" id="other-devices-submenu">
-                                    <div class="device-option" data-device="android-phone">
-                                        <span class="device-option-name">Android Phone</span>
-                                        <span class="device-option-size">1080 × 1920</span>
-                                    </div>
-                                    <div class="device-option" data-device="android-phone-hd">
-                                        <span class="device-option-name">Android Phone HD</span>
-                                        <span class="device-option-size">1440 × 2560</span>
-                                    </div>
-                                    <div class="device-option" data-device="android-tablet-7">
-                                        <span class="device-option-name">Android Tablet 7"</span>
-                                        <span class="device-option-size">1200 × 1920</span>
-                                    </div>
-                                    <div class="device-option" data-device="android-tablet-10">
-                                        <span class="device-option-name">Android Tablet 10"</span>
-                                        <span class="device-option-size">1600 × 2560</span>
-                                    </div>
-                                    <div class="device-option" data-device="web-og">
-                                        <span class="device-option-name">Open Graph</span>
-                                        <span class="device-option-size">1200 × 630</span>
-                                    </div>
-                                    <div class="device-option" data-device="web-twitter">
-                                        <span class="device-option-name">Twitter/X Card</span>
-                                        <span class="device-option-size">1200 × 675</span>
-                                    </div>
-                                    <div class="device-option" data-device="web-hero">
-                                        <span class="device-option-name">Website Hero</span>
-                                        <span class="device-option-size">1920 × 1080</span>
-                                    </div>
-                                    <div class="device-option" data-device="web-feature">
-                                        <span class="device-option-name">Feature Graphic</span>
-                                        <span class="device-option-size">1024 × 500</span>
-                                    </div>
-                                </div>
-                                <div class="output-size-divider"></div>
-                                <div class="device-option" data-device="custom">
-                                    <span class="device-option-name">Custom Size</span>
-                                    <span class="device-option-size">Set dimensions</span>
-                                </div>
-                                <div id="custom-size-inputs" class="custom-size-inputs">
-                                    <input type="number" id="custom-width" value="1290" min="100" max="4000" placeholder="Width">
-                                    <span class="custom-size-x">×</span>
-                                    <input type="number" id="custom-height" value="2796" min="100" max="4000" placeholder="Height">
-                                </div>
-                            </div>
-                        </div>
-                        <button class="export-btn secondary" id="export-current" title="Export current screenshot">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/>
-                            </svg>
-                        </button>
-                    </div>
-                    <button class="export-btn export-all-btn" id="export-all" title="Export all screenshots as ZIP">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/>
-                        </svg>
-                        Export All
-                    </button>
-                </div>
-            </div>
         </div>
 
         <!-- Main Canvas Area -->
@@ -441,13 +272,14 @@
                     <canvas id="preview-canvas"></canvas>
                     <div id="threejs-container" style="display: none;"></div>
                     <div class="no-screenshot" id="no-screenshot">
-                        <div class="device-placeholder" id="device-placeholder">
+                        <div class="empty-state-box">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
                                 <rect x="3" y="3" width="18" height="18" rx="3"/>
-                                <circle cx="8.5" cy="8.5" r="1.5"/>
-                                <path d="M21 15l-5-5L5 21"/>
+                                <path d="M12 8v8"/>
+                                <path d="M8 12h8"/>
                             </svg>
-                            <p>Drag a screenshot here</p>
+                            <p id="empty-group-text">No screenshots for this group yet</p>
+                            <button class="empty-create-btn" id="empty-create-btn">New Screenshot</button>
                         </div>
                     </div>
                 </div>
@@ -458,13 +290,27 @@
                     <canvas id="preview-canvas-far-right"></canvas>
                 </div>
             </div>
+            <div class="canvas-zoom-pill" id="canvas-zoom-pill">
+                <button class="zoom-pill-btn" id="canvas-zoom-out-btn" title="Zoom Out" aria-label="Zoom Out">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                        <path d="M5 12h14"/>
+                    </svg>
+                </button>
+                <button class="zoom-pill-level" id="canvas-zoom-level" title="Reset zoom" aria-label="Reset zoom">100%</button>
+                <button class="zoom-pill-btn" id="canvas-zoom-in-btn" title="Zoom In" aria-label="Zoom In">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                        <path d="M12 5v14"/>
+                        <path d="M5 12h14"/>
+                    </svg>
+                </button>
+            </div>
         </div>
 
         <!-- Right Sidebar - Settings -->
         <div class="sidebar sidebar-right">
             <div class="sidebar-content">
             <div class="panel-header">
-                <span class="panel-title" id="panel-title">Background</span>
+                <span class="panel-title" id="panel-title">Canvas</span>
                 <div class="library-view-toggle" id="library-view-toggle" style="display: none;">
                     <button class="view-btn active" data-view="list" title="List">
                         <svg class="lucide lucide-list" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -485,6 +331,12 @@
                         </svg>
                     </button>
                 </div>
+                <button class="mockup-add-btn" id="add-mockup-btn" title="Add Mockup" style="display: none;">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M5 12h14"/>
+                        <path d="M12 5v14"/>
+                    </svg>
+                </button>
             </div>
             <!-- Background Tab -->
             <div class="tab-content" id="tab-library">
@@ -505,6 +357,13 @@
             </div>
 
             <div class="tab-content active" id="tab-background">
+                <div class="control-group">
+                    <label class="control-label">Orientation</label>
+                    <div class="btn-group" id="canvas-orientation-selector">
+                        <button class="active" data-orientation="portrait">Portrait</button>
+                        <button data-orientation="landscape">Landscape</button>
+                    </div>
+                </div>
                 <div class="control-group">
                     <label class="control-label">Background Type</label>
                     <div class="btn-group" id="bg-type-selector">
@@ -668,13 +527,13 @@
 
             <!-- Screenshot Tab -->
             <div class="tab-content" id="tab-screenshot">
-                <div class="control-group">
-                    <label class="control-label">Device Type</label>
-                    <div class="btn-group" id="device-type-selector">
-                        <button class="active" data-device="frameless">Frameless</button>
-                        <button data-device="iphone">iPhone</button>
-                        <button data-device="android">Android</button>
+                <div class="placement-toolbar" id="placement-toolbar">
+                    <div class="device-placement-list" id="device-placement-list">
+                        <!-- Mockup cards rendered by JS -->
                     </div>
+                    <div class="placement-picker" id="placement-picker"><!-- populated by JS --></div>
+                    <div class="placement-picker" id="placement-type-menu"><!-- device type menu, populated by JS --></div>
+                    <div class="placement-picker" id="placement-mode-menu"><!-- Surface/Model menu, populated by JS --></div>
                 </div>
 
                 <div id="position-presets-section">
@@ -865,7 +724,7 @@
                     <div class="control-group">
                         <label class="control-label">Tilt / Rotation</label>
                         <div class="control-row">
-                            <input type="range" id="screenshot-rotation" min="-90" max="90" value="0">
+                            <input type="range" id="screenshot-rotation" min="-180" max="180" value="0">
                             <span class="range-value" id="screenshot-rotation-value">0°</span>
                         </div>
                     </div>
@@ -1883,6 +1742,13 @@
         </div>
     </div>
 
+    <!-- Selection frame + handles for the preview canvas; positioned fixed
+         over the canvas so objects dragged past the canvas edges stay
+         framed and their handles stay grabbable (see app.js). It must be
+         in the DOM before app.js runs: setupElementCanvasDrag() binds its
+         handle listeners during init. -->
+    <svg id="canvas-selection-overlay" xmlns="http://www.w3.org/2000/svg" fill="none"></svg>
+
     <script src="i18n.js"></script>
     <script src="locales/zh-CN.js"></script>
     <script src="context-menu.js"></script>
@@ -1896,9 +1762,5 @@
     <script src="contract-engine.js"></script>
     <script src="contract-mapping.js"></script>
     <script src="app.js"></script>
-    <!-- Selection frame + handles for the preview canvas; positioned fixed
-         over the canvas so objects dragged past the canvas edges stay
-         framed and their handles stay grabbable (see app.js) -->
-    <svg id="canvas-selection-overlay" xmlns="http://www.w3.org/2000/svg" fill="none"></svg>
 </body>
 </html>

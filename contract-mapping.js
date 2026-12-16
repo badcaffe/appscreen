@@ -102,7 +102,7 @@ function languagesOf(record) {
     return [...langs].sort();
 }
 
-function referenceDims(record, dev) {
+function baseReferenceDims(record, dev) {
     const engine = shotsUnoEngine();
     if (dev === 'custom') {
         return { width: record.customWidth || 1290, height: record.customHeight || 2796 };
@@ -110,6 +110,33 @@ function referenceDims(record, dev) {
     const dims = engine.DEVICE_REGISTRY[dev];
     if (dims && dims.width > 0) return { width: dims.width, height: dims.height };
     return { width: 1290, height: 2796 };
+}
+
+// Canvas orientation is stored per device group on the app record. Packages
+// keep it in manifest.extensions.shotsuno.canvasOrientations and also write
+// the oriented dimensions into each Design's referenceWidth/referenceHeight.
+function groupOrientation(record, dev) {
+    const stored = record.deviceGroups && record.deviceGroups[dev]
+        ? record.deviceGroups[dev].orientation : null;
+    if (stored === 'portrait' || stored === 'landscape') return stored;
+    const base = baseReferenceDims(record, dev);
+    return base.width > base.height ? 'landscape' : 'portrait';
+}
+
+function referenceDims(record, dev) {
+    const base = baseReferenceDims(record, dev);
+    const orientation = groupOrientation(record, dev);
+    const natural = base.width > base.height ? 'landscape' : 'portrait';
+    if (orientation !== natural) return { width: base.height, height: base.width };
+    return base;
+}
+
+function groupOrientations(record) {
+    const out = {};
+    for (const dev of Object.keys(record.deviceGroups || {})) {
+        out[dev] = groupOrientation(record, dev);
+    }
+    return out;
 }
 
 function newMap() {
@@ -164,7 +191,8 @@ async function serializeProject(record, meta) {
                 currentLanguage: record.currentLanguage || 'en',
                 selectedIndex: typeof record.selectedIndex === 'number' ? record.selectedIndex : 0,
                 customWidth: record.customWidth || null,
-                customHeight: record.customHeight || null
+                customHeight: record.customHeight || null,
+                canvasOrientations: groupOrientations(record)
             }
         }
     };
@@ -755,6 +783,18 @@ function deserializePackage(project, binaries) {
     for (const group of Object.values(record.deviceGroups)) {
         group.screenshots.sort((a, b) => (a.__order || 0) - (b.__order || 0));
         for (const shot of group.screenshots) delete shot.__order;
+    }
+
+    // Restore canvas orientation. An active canvas with no screenshots has
+    // no ScreenshotSet in the package, so recreate its empty group here.
+    const orientations = mx.canvasOrientations || {};
+    for (const [dev, ori] of Object.entries(orientations)) {
+        if (ori !== 'portrait' && ori !== 'landscape') continue;
+        if (record.deviceGroups[dev]) {
+            record.deviceGroups[dev].orientation = ori;
+        } else if (dev === record.outputDevice) {
+            record.deviceGroups[dev] = { screenshots: [], orientation: ori };
+        }
     }
 
     return { record, contractMap: map };

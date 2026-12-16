@@ -36,7 +36,7 @@ let phoneModelCache = {};  // { deviceType: { model, pivot, screenPlane, baseSca
 // Device-specific configurations
 const deviceConfigs = {
     iphone: {
-        modelPath: 'models/iphone-18-pro-max.glb',
+        modelPath: 'devices/3d/iphone-18-pro-max.glb',
         // OLED display mesh is 0.0729 x 0.1583 in model units, centered at
         // (0, 0.0067, -0.0034); the display faces -Z, so turn it to camera
         aspectRatio: 0.0729 / 0.1583,
@@ -48,10 +48,14 @@ const deviceConfigs = {
         // our screenshot plane covers — paint it back on top. Coordinates
         // are normalized to the screen image.
         screenCutout: { shape: 'pill', cx: 0.5, cy: 0.037, w: 0.215, h: 0.036 },
-        hiddenMaterials: []  // Sketchfab backdrop/floor grids, if any
+        hiddenMaterials: [],  // Sketchfab backdrop/floor grids, if any
+        // Shell extents at pivot scale 1 (measured from the GLB: the model
+        // lies lengthwise along Z), for the 3D device-rect computation
+        frameWidthAtScale1: 0.079 / 0.163 * 3.75,
+        frameHeightAtScale1: 3.75
     },
     samsung: {
-        modelPath: 'models/samsung-galaxy-s25-ultra.glb',
+        modelPath: 'devices/3d/iphone-14.glb', // legacy samsung asset not migrated; stand-in
         aspectRatio: 1440 / 3120,
         screenHeightFactor: 0.66,
         screenOffset: { x: 0, y: 0.0, z: 0.08},
@@ -59,6 +63,92 @@ const deviceConfigs = {
         modelRotation: { x: 0, y: 0, z: 0 },
         // Punch-hole selfie camera baked into the model's display image
         screenCutout: { shape: 'circle', cx: 0.5, cy: 0.0153, w: 0.0455, h: 0.0455 }
+    },
+    // iPad Pro 11" — portrait, screen quad on +Z front face (mesh 0.166 x
+    // 0.219 measured from the GLB; values in model units, tunable)
+    ipad11: {
+        modelPath: 'devices/3d/ipad-pro-11inch.glb',
+        aspectRatio: 0.166 / 0.219,
+        screenHeightFactor: 0.219 / 4.3,
+        screenOffset: { x: 0, y: 0, z: 0.004 },
+        cornerRadiusFactor: 0.03,
+        modelRotation: { x: 0, y: 0, z: 0 },
+        frameWidthAtScale1: 0.178 / 0.233 * 3.75,
+        frameHeightAtScale1: 3.75
+    },
+    // iPad Pro 13" — landscape (screen quad 0.264 x 0.198 = the real
+    // 2752:2064 aspect exactly)
+    ipad13: {
+        modelPath: 'devices/3d/ipad-pro-13inch.glb',
+        aspectRatio: 0.264 / 0.198,
+        screenHeightFactor: 0.198 / 4.3,
+        screenOffset: { x: 0, y: 0, z: 0.004 },
+        cornerRadiusFactor: 0.03,
+        modelRotation: { x: 0, y: 0, z: 0 },
+        frameWidthAtScale1: 3.75,
+        frameHeightAtScale1: 0.216 / 0.282 * 3.75
+    },
+    // MacBook Pro 16" 2021 — landscape. Measured from the GLB: the glass
+    // panel is 3.537 x 2.2408, centred in the scene's LOCAL space at
+    // (0, +1.2626, -1.2619) — the Sketchfab scene's bounding-box centre is
+    // NOT the local origin (it sits at y +1.126), so screenOffset carries
+    // the absolute local coordinates of the active-screen centre, not a
+    // relative nudge. The glass faces +Z (the lid back sits BEHIND it at
+    // z -1.29), so unlike the iPhone no y-flip is needed. The screen plane
+    // is inset to the native 3456:2234 active area (bezel ~0.9cm top /
+    // ~0.44cm bottom), centre nudged down for the camera housing.
+    macbook: {
+        modelPath: 'devices/3d/macbook-pro-16-2021.glb',
+        aspectRatio: 3456 / 2234,
+        screenHeightFactor: 2.1305 / 4.3,
+        screenOffset: { x: 0, y: 1.2407, z: -1.2302 },
+        cornerRadiusFactor: 0.01,
+        modelRotation: { x: 0, y: 0, z: 0 },
+        hiddenMaterials: []
+    },
+    // iPhone Duo, unfolded: inner display across both panels (quad
+    // 0.153 x 0.107 on the +Z face)
+    'duo-open': {
+        modelPath: 'devices/3d/iphone-duo-open.glb',
+        aspectRatio: 0.153 / 0.107,
+        screenHeightFactor: 0.107 / 4.3,
+        // Inner-display quad centre measured from the GLB ('screen' mesh
+        // at (-0.0003, -0.0003, 0.0044)) — must match exactly or the
+        // capture plane floats in front of the glass when rotated.
+        // Capture plane: right edge pulled in 0.001 model units (left /
+        // top / bottom edges unchanged — the shift anchors the left edge),
+        // all four corners rounded at 0.122 of the capture width.
+        screenPlaneWidth: 0.152,
+        screenPlaneShift: { x: -0.0005, y: 0 },
+        screenCornerRadii: { left: 0.122, right: 0.122 },
+        screenOffset: { x: -0.0003, y: -0.0003, z: 0.0044 },
+        cornerRadiusFactor: 0.04,
+        modelRotation: { x: 0, y: 0, z: 0 },
+        frameWidthAtScale1: 3.75,
+        frameHeightAtScale1: 0.114 / 0.160 * 3.75
+    },
+    // iPhone Duo, folded: the cover display is baked into the front glass
+    // texture (no separate mesh), so the screen plane is sized as a
+    // fraction of the glass panel (0.079 x 0.114). The display sits
+    // slightly HIGH on the panel (bigger bottom bezel) — hence the small
+    // negative y offset. TUNE: screenHeightFactor / screenOffset.y /
+    // screenCornerRadii.
+    'duo-closed': {
+        // iPhone Duo, folded: cover display measured from the simulator
+        // reference — 90.7% of shell width, 95.5% of shell height, center
+        // nudged right +0.6% / up 0.3%; right free edge rounds ~7.5% of
+        // width, left hinge edge ~2%
+        modelPath: 'devices/3d/iphone-duo-closed.glb',
+        aspectRatio: 0.0745 / 0.1084,
+        screenHeightFactor: 0.1084 / 4.3,
+        // Cover-display quad centre measured from the GLB ('screen' mesh
+        // at (0.0001, -0.0003, 0.0068)) — see duo-open note
+        screenOffset: { x: 0.0001, y: -0.0003, z: 0.0068 },
+        cornerRadiusFactor: 0.03,
+        screenCornerRadii: { left: 0.015, right: 0.122 },
+        modelRotation: { x: 0, y: 0, z: 0 },
+        frameWidthAtScale1: 0.081 / 0.114 * 3.75,
+        frameHeightAtScale1: 3.75
     }
 };
 
@@ -295,14 +385,27 @@ function assemblePhoneModel(scene, deviceType) {
     pivot.add(model);
 
     const planeHeight = 4.3 * cfg.screenHeightFactor;
-    const planeWidth = planeHeight * cfg.aspectRatio;
+    // Optional per-device width override: trims the capture plane without
+    // touching the shared aspect ratio (e.g. Duo open pulls its right
+    // edge in by 0.001 model units)
+    const planeWidth = cfg.screenPlaneWidth ?? planeHeight * cfg.aspectRatio;
     const geometry = new THREE.PlaneGeometry(planeWidth, planeHeight);
     const material = new THREE.MeshBasicMaterial({
         color: 0x111111,
-        side: THREE.DoubleSide
+        side: THREE.DoubleSide,
+        depthTest: false,
+        depthWrite: false
     });
     const screenPlane = new THREE.Mesh(geometry, material);
-    screenPlane.position.set(offset.x, offset.y, offset.z);
+    // Local shift for the plane only (model units): screenOffset is
+    // cancelled by the model's counter-shift, so an extra delta here is
+    // the way to anchor one plane edge while the opposite edge moves
+    screenPlane.position.set(
+        offset.x + (cfg.screenPlaneShift?.x || 0),
+        offset.y + (cfg.screenPlaneShift?.y || 0),
+        offset.z
+    );
+    screenPlane.renderOrder = 10;
 
     const rot = cfg.modelRotation || { x: 0, y: 0, z: 0 };
     screenPlane.rotation.set(
@@ -317,6 +420,17 @@ function assemblePhoneModel(scene, deviceType) {
     pivot.userData.screenHeightAtScale1 = planeHeight * baseScale;
     pivot.userData.frameHeightAtScale1 = size.y * baseScale;
     pivot.userData.frameWidthAtScale1 = size.x * baseScale;
+    // Local shell extents in pivot space. Measure the transformed model
+    // itself: the GLB scene has internal rotations and the screen-offset
+    // correction above overwrites (rather than offsets) the root position,
+    // so a hand-derived box from the pre-transform bounds is not reliable.
+    // These extents are used to project the current 3D pose for hit-testing
+    // and the selection frame (including Rotation X/Y/Z).
+    const shellBox = new THREE.Box3().setFromObject(model);
+    pivot.userData.shellBoundsAtScale1 = {
+        min: shellBox.min.clone(),
+        max: shellBox.max.clone()
+    };
 
     return { model, pivot, screenPlane, baseScale };
 }
@@ -398,6 +512,9 @@ function loadPhoneModel() {
         }
     );
 }
+
+// Center-snap hysteresis for the active device drag (see pointermove)
+const centerSnap = { x: false, y: false };
 
 // ----- Device switching with a cross-fade -----------------------------
 // The outgoing model stays on screen while the incoming one loads, then the
@@ -671,7 +788,7 @@ function loadCachedPhoneModel(deviceType) {
             undefined,
             (error) => {
                 console.error('Error loading cached ' + deviceType + ' model:', error);
-                phoneModelCache[deviceType] = { loading: false, loaded: false };
+                phoneModelCache[deviceType] = { loading: false, loaded: false, failed: true };
                 reject(error);
             }
         );
@@ -687,8 +804,27 @@ function preloadAllPhoneModels() {
 }
 
 // Create a rounded corner version of the screenshot
-function createRoundedScreenImage(image, cornerRadius, deviceType) {
-    const canvas = document.createElement('canvas');
+// Solid dark screen image for blank screens (no capture yet), clipped to
+// the device's rounded screen corners like a real capture would be.
+const blankScreenImageCache = new Map(); // deviceType -> canvas
+function blankScreenImage(deviceType) {
+    const cfg = deviceConfigs[deviceType || currentDeviceModel] || deviceConfigs.iphone;
+    let canvas = blankScreenImageCache.get(deviceType);
+    if (!canvas) {
+        const w = 256;
+        const h = Math.max(2, Math.round(w / (cfg.aspectRatio || 0.5)));
+        canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#111111';
+        ctx.fillRect(0, 0, w, h);
+        blankScreenImageCache.set(deviceType, canvas);
+    }
+    return canvas;
+}
+
+function createRoundedScreenImage(image, cornerRadius, deviceType) {    const canvas = document.createElement('canvas');
     canvas.width = image.width;
     canvas.height = image.height;
     const ctx = canvas.getContext('2d');
@@ -696,24 +832,29 @@ function createRoundedScreenImage(image, cornerRadius, deviceType) {
     // Draw rounded rectangle path
     const w = canvas.width;
     const h = canvas.height;
-    const r = cornerRadius;
+    // Optional asymmetric radii (normalized to width): e.g. the folded
+    // Duo's hinge edge stays square while the free edge rounds widely
+    const cfg = deviceConfigs[deviceType || currentDeviceModel] || deviceConfigs.iphone;
+    const radii = cfg.screenCornerRadii;
+    const rl = radii ? radii.left * w : cornerRadius;
+    const rr = radii ? radii.right * w : cornerRadius;
 
     ctx.beginPath();
     // True circular corners (arcTo) — quadratic curves read as squarer
     // corners, which shows against the device frame's curvature
-    ctx.moveTo(r, 0);
-    ctx.arcTo(w, 0, w, h, r);
-    ctx.arcTo(w, h, 0, h, r);
-    ctx.arcTo(0, h, 0, 0, r);
-    ctx.arcTo(0, 0, w, 0, r);
+    ctx.moveTo(rl, 0);
+    ctx.arcTo(w, 0, w, h, rr);
+    ctx.arcTo(w, h, 0, h, rr);
+    ctx.arcTo(0, h, 0, 0, rl);
+    ctx.arcTo(0, 0, w, 0, rl);
     ctx.closePath();
 
     // Clip to rounded rectangle and draw image
     ctx.clip();
     ctx.drawImage(image, 0, 0);
 
-    const cfg = deviceConfigs[deviceType || currentDeviceModel] || deviceConfigs.iphone;
-    if (cfg.screenCutout) drawScreenCutout(ctx, w, h, cfg.screenCutout);
+    const cutoutCfg = deviceConfigs[deviceType || currentDeviceModel] || deviceConfigs.iphone;
+    if (cutoutCfg.screenCutout) drawScreenCutout(ctx, w, h, cutoutCfg.screenCutout);
 
     return canvas;
 }
@@ -744,16 +885,25 @@ function drawScreenCutout(ctx, w, h, cutout) {
 }
 
 // Update the screen texture with current screenshot
-function updateScreenTexture() {
+function updateScreenTexture(placement) {
     if (!phoneModel) return;
 
     const screenshot = (typeof state !== 'undefined' && state.screenshots.length)
         ? state.screenshots[state.selectedIndex]
         : null;
-    // Use getScreenshotImage() for localized image support
-    const screenshotImage = screenshot
-        ? (typeof getScreenshotImage === 'function' ? getScreenshotImage(screenshot) : screenshot.image)
-        : null;
+    // Use the focused placement's capture when available (multi-device);
+    // otherwise fall back to the localized image
+    let screenshotImage = null;
+    if (screenshot) {
+        if (placement && typeof getPlacementCaptureImage === 'function') {
+            screenshotImage = (getPlacementCaptureImage(screenshot, placement) || {}).image || null;
+        }
+        if (!screenshotImage && typeof getScreenshotImage === 'function') {
+            screenshotImage = getScreenshotImage(screenshot);
+        } else if (!screenshotImage) {
+            screenshotImage = screenshot.image;
+        }
+    }
 
     if (!screenshot || !screenshotImage) {
         // No image to show (empty project / blank screen): fall back to the
@@ -867,13 +1017,52 @@ function animateThreeJS() {
     requestThreeJSRender();
 }
 
+// Apply the device's screen-space 2D rotation directly to the projection
+// instead of rotating a canvas-sized rendered bitmap afterwards. The old
+// post-canvas approach cropped the 3D scene to the unrotated canvas first,
+// so content outside that rectangle (but inside after rotation) was lost.
+// Rotating in clip space keeps the perspective render uncropped; the final
+// canvas rasterisation performs the crop last, as intended.
+function beginProjectionRotation(rotationDeg, pivot, dims) {
+    if (!rotationDeg || !pivot) return null;
+    const saved = {
+        projection: threeCamera.projectionMatrix.clone(),
+        inverse: threeCamera.projectionMatrixInverse.clone()
+    };
+    // Canvas 2D angles are clockwise in a y-down coordinate system; NDC is
+    // y-up, so the equivalent NDC rotation has the opposite sign.
+    const rad = -rotationDeg * Math.PI / 180;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    const px = (pivot.cx / dims.width) * 2 - 1;
+    const py = 1 - (pivot.cy / dims.height) * 2;
+    const tx = px - c * px + s * py;
+    const ty = py - s * px - c * py;
+    const M = new THREE.Matrix4().set(
+        c, -s, 0, tx,
+        s, c, 0, ty,
+        0, 0, 1, 0,
+        0, 0, 0, 1
+    );
+    // clip' = M * (projection * view * world)
+    threeCamera.projectionMatrix.copy(M).multiply(saved.projection);
+    threeCamera.projectionMatrixInverse.copy(threeCamera.projectionMatrix).invert();
+    return saved;
+}
+
+function endProjectionRotation(saved) {
+    if (!saved) return;
+    threeCamera.projectionMatrix.copy(saved.projection);
+    threeCamera.projectionMatrixInverse.copy(saved.inverse);
+}
+
 // Render 3D phone only (with transparent background) to be composited.
 // `deviceType` overrides the config used for base rotation (cross-fades
 // render the outgoing and incoming models in the same frame).
-function renderThreeJSToCanvas(targetCanvas, width, height, deviceType) {
-    if (!threeRenderer || !threeScene || !threeCamera || !phonePivot) return;
+function renderThreeJSToCanvas(targetCanvas, width, height, deviceType, placement) {
+    if (!threeRenderer || !threeScene || !threeCamera) return;
 
-    const device = deviceType || currentDeviceModel;
+    const device = (placement && placement.screenshot.device3D) || deviceType || currentDeviceModel;
     const dims = { width: width || 1290, height: height || 2796 };
 
     // Store original values
@@ -882,11 +1071,16 @@ function renderThreeJSToCanvas(targetCanvas, width, height, deviceType) {
     const originalScale = phonePivot.scale.clone();
     const originalRotation = phonePivot.rotation.clone();
 
+    const config = deviceConfigs[device] || deviceConfigs.iphone;
+    let activeSS = null;
+
     // Apply position, scale, and rotation from screenshot settings
     if (typeof state !== 'undefined') {
         // Use getScreenshotSettings() helper if available, otherwise fall back to defaults
-        const ss = typeof getScreenshotSettings === 'function' ? getScreenshotSettings() : state.defaults?.screenshot;
+        const ss = (placement && placement.screenshot) ||
+            (typeof getScreenshotSettings === 'function' ? getScreenshotSettings() : state.defaults?.screenshot);
         if (ss) {
+            activeSS = ss;
             // Scale the screen to the same view fraction as a 2D screenshot
             const layout = threeDLayout(phonePivot, ss.scale);
             phonePivot.scale.setScalar(layout.pivotScale);
@@ -903,7 +1097,6 @@ function renderThreeJSToCanvas(targetCanvas, width, height, deviceType) {
 
             // Rotation: apply 3D rotation from current screenshot settings + model base rotation
             const rotation3D = ss.rotation3D || { x: 0, y: 0, z: 0 };
-            const config = deviceConfigs[device] || deviceConfigs.iphone;
             const r = pivotRotationRadians(rotation3D, config);
             phonePivot.rotation.set(r.x, r.y, r.z);
         }
@@ -921,12 +1114,19 @@ function renderThreeJSToCanvas(targetCanvas, width, height, deviceType) {
     threeRenderer.setSize(Math.round(dims.width * factor), Math.round(dims.height * factor));
     threeCamera.aspect = dims.width / dims.height;
     threeCamera.updateProjectionMatrix();
+    threeCamera.updateMatrixWorld();
+    const deviceScreenRect = activeSS ? projectPivotBounds(phonePivot, activeSS, dims, config) : null;
 
     // Clear the renderer before drawing (ensures clean transparency)
     threeRenderer.clear();
 
-    // Render with transparency
+    // 2D screen rotation is baked into the projection so the GPU renders the
+    // already-rotated scene and only the final canvas clips it.
+    const savedProjection = activeSS
+        ? beginProjectionRotation(activeSS.rotation, deviceScreenRect, dims)
+        : null;
     threeRenderer.render(threeScene, threeCamera);
+    endProjectionRotation(savedProjection);
 
     // Draw to target canvas (compositing the 3D phone onto existing content)
     const ctx = targetCanvas.getContext('2d');
@@ -945,16 +1145,47 @@ function renderThreeJSToCanvas(targetCanvas, width, height, deviceType) {
 }
 
 // Render 3D for a specific screenshot index (used for side previews)
-function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex) {
+// Which loaded model a placement renders: iPad/Duo placements derive it
+// from their device class (and the Duo, from the capture's fold state);
+// everything else uses the device-type selector value.
+function placementModelType(screenshot, placement, ss) {
+    const dc = placement?.deviceClass || '';
+    if (dc === 'iphone-duo') {
+        const cap = typeof getPlacementCaptureImage === 'function'
+            ? getPlacementCaptureImage(screenshot, placement) : null;
+        const w = cap?.width || cap?.image?.width || 0;
+        const h = cap?.height || cap?.image?.height || 0;
+        // Folded outer-display captures are 1398 × 2034 (either
+        // orientation); inner-display captures are 2007 × 2853
+        return (w === 1398 || h === 1398) ? 'duo-closed' : 'duo-open';
+    }
+    if (dc === 'ipad-11') return 'ipad11';
+    if (dc === 'ipad-13' || dc === 'ipad-12.9') return 'ipad13';
+    if (dc === 'mac' || dc === 'macos-2560x1600') return 'macbook';
+    return ss.device3D || 'iphone';
+}
+
+// Exposed for app.js so the selection frame and the render pipeline agree
+// on which placements have a real 3D model (classes without a
+// deviceConfigs entry — e.g. 'mac' — fall back to the 2D frame pipeline
+// instead of silently rendering/showing an iPhone shell).
+window.__placementModelType = placementModelType;
+window.__has3DModelConfig = (modelType) => !!deviceConfigs[modelType];
+window.__modelFailedToLoad = (modelType) =>
+    !!phoneModelCache[modelType]?.failed;
+
+function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex, placement, qualityFactor) {
     if (!threeRenderer || !threeScene || !threeCamera) return;
     if (typeof state === 'undefined' || !state.screenshots[screenshotIndex]) return;
 
     const screenshot = state.screenshots[screenshotIndex];
-    const ss = screenshot.screenshot;
+    // A placement carries its own device settings + capture slot; without
+    // one, fall back to the screenshot's primary placement
+    const ss = (placement && placement.screenshot) || screenshot.screenshot;
     const dims = { width: width || 1290, height: height || 2796 };
 
-    // Determine which device model this screenshot uses
-    const screenshotDeviceType = ss.device3D || 'iphone';
+    // Determine which device model this placement uses
+    const screenshotDeviceType = placementModelType(screenshot, placement, ss);
     const config = deviceConfigs[screenshotDeviceType] || deviceConfigs.iphone;
 
     // Check if this screenshot uses the same device as currently active
@@ -999,10 +1230,15 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
     }
 
     // Temporarily update screen texture for this screenshot
-    // Use getScreenshotImage() for localized image support
-    const screenshotImage = typeof getScreenshotImage === 'function'
-        ? getScreenshotImage(screenshot)
-        : screenshot?.image;
+    // Use the placement's capture (per-language slot), falling back to the
+    // screenshot's localized image
+    const screenshotImage = placement
+        ? (typeof getPlacementCaptureImage === 'function'
+            ? (getPlacementCaptureImage(screenshot, placement) || {}).image || null
+            : null)
+        : (typeof getScreenshotImage === 'function'
+            ? getScreenshotImage(screenshot)
+            : screenshot?.image);
     const oldMaterial = screenPlaneToUse ? screenPlaneToUse.material : null;
     if (screenshotImage && screenPlaneToUse) {
         const cornerRadius = Math.round(screenshotImage.width * config.cornerRadiusFactor);
@@ -1015,8 +1251,37 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
         const newMaterial = new THREE.MeshBasicMaterial({
             map: newTexture,
             side: THREE.FrontSide,
-            transparent: true
+            transparent: true,
+            // The plane sits exactly ON the GLB's baked screen mesh —
+            // depth-testing would let that coplanar mesh win the fight
+            // and bleed its baked texture through the capture. Draw the
+            // plane last, always on top; FrontSide still hides it when
+            // the model is rotated away from the camera.
+            depthTest: false,
+            depthWrite: false
         });
+        screenPlaneToUse.renderOrder = 10;
+        screenPlaneToUse.material = newMaterial;
+    } else if (screenPlaneToUse) {
+        // Blank screen (no capture yet): texture the plane with a solid
+        // dark image clipped to the device's rounded screen corners — a
+        // flat material would overhang the curved glass corners.
+        const blank = blankScreenImage(screenshotDeviceType);
+        const cornerRadius = Math.round(blank.width * config.cornerRadiusFactor);
+        const roundedImage = createRoundedScreenImage(blank, cornerRadius, screenshotDeviceType);
+        const newTexture = new THREE.Texture(roundedImage);
+        newTexture.needsUpdate = true;
+        newTexture.encoding = THREE.sRGBEncoding;
+        newTexture.flipY = true;
+
+        const newMaterial = new THREE.MeshBasicMaterial({
+            map: newTexture,
+            side: THREE.FrontSide,
+            transparent: true,
+            depthTest: false,
+            depthWrite: false
+        });
+        screenPlaneToUse.renderOrder = 10;
         screenPlaneToUse.material = newMaterial;
     }
 
@@ -1054,18 +1319,30 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
     // 2x supersampling: 4x MSAA alone leaves visible steps on edges that are
     // nearly horizontal/vertical; the downsample adds the missing coverage.
     const oldSize = { width: 400, height: 700 };
-    const ssFactor = 2;
+    // qualityFactor: 1 for the live preview loop, 2 (default) for exports
+    // and side previews so nearly-horizontal edges keep their coverage
+    const ssFactor = qualityFactor || 2;
     threeRenderer.setSize(dims.width * ssFactor, dims.height * ssFactor);
     threeCamera.aspect = dims.width / dims.height;
     threeCamera.updateProjectionMatrix();
+    threeCamera.updateMatrixWorld();
+
+    // The selection/hit rect uses the same (unrotated) projected shell box.
+    // Compute it before rendering (the camera aspect above is the target
+    // aspect).
+    const deviceScreenRect = projectPivotBounds(pivotToUse, ss, dims, config);
 
     // Clear the renderer before drawing (ensures clean transparency)
     threeRenderer.clear();
 
-    // Render with transparency
+    // Apply screen-space 2D rotation in the projection so the scene is
+    // rasterised already rotated; only the final canvas clips it. (Rotating
+    // a canvas-sized bitmap afterwards would crop the unrotated scene first.)
+    const savedProjection = beginProjectionRotation(ss.rotation, deviceScreenRect, dims);
     threeRenderer.render(threeScene, threeCamera);
+    endProjectionRotation(savedProjection);
 
-    // Draw to target canvas (composite 3D phone onto existing background)
+    // Draw to target canvas (composite 3D phone onto existing background).
     const ctx = targetCanvas.getContext('2d');
     ctx.imageSmoothingEnabled = true;
     if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
@@ -1210,7 +1487,12 @@ function threeDLayout(pivot, scalePercent) {
     const frameH1 = u.frameHeightAtScale1 || 3.75;
     const frameW1 = u.frameWidthAtScale1 || 1.7;
     const s = (scalePercent || 0) / 100;
-    const pivotScale = Math.max((visibleH * s) / Math.max(screenH1, 1e-6), 1e-4);
+    let pivotScale = Math.max((visibleH * s) / Math.max(screenH1, 1e-6), 1e-4);
+    // Height-fit alone overflows landscape devices (MacBook) on portrait
+    // canvases — cap the scale so the frame also fits the visible width.
+    if (frameW1 * pivotScale > visibleW) {
+        pivotScale = Math.max(visibleW / Math.max(frameW1, 1e-6), 1e-4);
+    }
     return {
         pivotScale,
         travelX: Math.max((visibleW + frameW1 * pivotScale) / 2, 0.05),
@@ -1226,27 +1508,102 @@ function getUse3D() {
     return state.defaults?.screenshot?.use3D || false;
 }
 
-// Approximate device rectangle in preview-canvas pixel space for the
-// current scale/position (rotation3D ignored — same simplification as the
-// other hit tests). Consumed by app.js for device hit-testing and the
-// selection frame in 3D mode.
-window.__get3DDeviceRect = function (dims, ss) {
+// Local shell extents in pivot space. New models record the real box from
+// the loaded GLB; older cached objects get a conservative fallback.
+function getPivotShellBounds(pivot, config) {
+    const u = (pivot && pivot.userData) || {};
+    if (u.shellBoundsAtScale1) return u.shellBoundsAtScale1;
+    const w = config?.frameWidthAtScale1 ?? u.frameWidthAtScale1 ?? 1.7;
+    const h = config?.frameHeightAtScale1 ?? u.frameHeightAtScale1 ?? 3.75;
+    const d = Math.max(0.02, Math.min(w, h) * 0.08);
+    return {
+        min: { x: -w / 2, y: -h / 2, z: -d / 2 },
+        max: { x: w / 2, y: h / 2, z: d / 2 }
+    };
+}
+
+// Project the device shell's eight local corners with the same pose the
+// renderer uses (scale/position + full Rotation X/Y/Z). The returned rect
+// is the screen-space AABB of the tilted 3D shell; 2D canvas rotation is
+// applied by the caller on top of this rect.
+function projectPivotBounds(pivot, ss, dims, config) {
+    const cfg = config || deviceConfigs[currentDeviceModel] || deviceConfigs.iphone;
+    const layout = threeDLayout(pivot, ss.scale || 70);
+    const rotation3D = ss.rotation3D || { x: 0, y: 0, z: 0 };
+    const r = pivotRotationRadians(rotation3D, cfg);
+    const position = new THREE.Vector3(
+        ((ss.x || 0) / 100) * layout.travelX + basePositionOffset.x,
+        -((ss.y || 0) / 100) * layout.travelY + basePositionOffset.y,
+        basePositionOffset.z
+    );
+    const matrix = new THREE.Matrix4().compose(
+        position,
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(r.x, r.y, r.z)),
+        new THREE.Vector3(layout.pivotScale, layout.pivotScale, layout.pivotScale)
+    );
+    const { min, max } = getPivotShellBounds(pivot, cfg);
+    const corners = [];
+    for (const x of [min.x, max.x]) {
+        for (const y of [min.y, max.y]) {
+            for (const z of [min.z, max.z]) {
+                const v = new THREE.Vector3(x, y, z).applyMatrix4(matrix).project(threeCamera);
+                corners.push([
+                    (v.x + 1) * 0.5 * dims.width,
+                    (1 - (v.y + 1) * 0.5) * dims.height
+                ]);
+            }
+        }
+    }
+    const xs = corners.map(c => c[0]);
+    const ys = corners.map(c => c[1]);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    return {
+        x: minX, y: minY,
+        w: maxX - minX, h: maxY - minY,
+        cx: (minX + maxX) / 2, cy: (minY + maxY) / 2
+    };
+}
+
+// Device rectangle in preview-canvas pixel space. This follows the actual
+// 3D pose (Rotation X/Y/Z) by projecting the model's local shell box, so
+// the selection frame tracks both the size and the position of the device.
+window.__get3DDeviceRect = function (dims, ss, screenshot, placement) {
     if (!phonePivot || !threeCamera) return null;
-    const layout = threeDLayout(phonePivot, ss.scale);
-    const visibleH = 2 * threeCamera.position.z *
-        Math.tan((threeCamera.fov / 2) * Math.PI / 180);
-    const visibleW = visibleH * (dims.width / dims.height);
-    const frameW = (phonePivot.userData.frameWidthAtScale1 || 1.7) * layout.pivotScale;
-    const frameH = (phonePivot.userData.frameHeightAtScale1 || 3.75) * layout.pivotScale;
-    const xOffset = ((ss.x || 0) / 100) * layout.travelX + basePositionOffset.x;
-    const yOffset = -((ss.y || 0) / 100) * layout.travelY + basePositionOffset.y;
-    const pxPerWorldX = dims.width / visibleW;
-    const pxPerWorldY = dims.height / visibleH;
-    const cx = dims.width / 2 + xOffset * pxPerWorldX;
-    const cy = dims.height / 2 - yOffset * pxPerWorldY;
-    const w = frameW * pxPerWorldX;
-    const h = frameH * pxPerWorldY;
-    return { x: cx - w / 2, y: cy - h / 2, w, h, cx, cy };
+
+    // The layout must be computed from the SAME pivot the render uses:
+    // cached iPad/Duo models have different screen/shell proportions than
+    // the current phone model, and the mismatch grows toward the edges
+    const modelType = (typeof placementModelType === 'function' && screenshot && placement)
+        ? placementModelType(screenshot, placement, ss)
+        : (ss.device3D || 'iphone');
+    let layoutPivot = phonePivot;
+    if (modelType !== currentDeviceModel && phoneModelCache[modelType]?.pivot) {
+        layoutPivot = phoneModelCache[modelType].pivot;
+    }
+    const cfg = deviceConfigs[modelType] || deviceConfigs.iphone;
+
+    // projectPivotBounds() projects with threeCamera, so make sure the
+    // camera aspect matches the target canvas (the preview and any
+    // off-screen render can differ during an export).
+    const aspect = dims.width / dims.height;
+    const oldAspect = threeCamera.aspect;
+    const changedAspect = Math.abs(oldAspect - aspect) > 1e-6;
+    if (changedAspect) {
+        threeCamera.aspect = aspect;
+        threeCamera.updateProjectionMatrix();
+    }
+    try {
+        threeCamera.updateMatrixWorld();
+        return projectPivotBounds(layoutPivot, ss, dims, cfg);
+    } finally {
+        if (changedAspect) {
+            threeCamera.aspect = oldAspect;
+            threeCamera.updateProjectionMatrix();
+        }
+    }
 };
 
 function setup3DCanvasInteraction() {
@@ -1272,6 +1629,9 @@ function setup3DCanvasInteraction() {
         isDragging3D = true;
         // Rotation only applies to the 3D device; 2D drag is always move
         isAltDragging = e.altKey && getUse3D() && !isPanningCanvas;
+        // Fresh drag: clear center-snap hysteresis state
+        centerSnap.x = false;
+        centerSnap.y = false;
         window.__threeDeviceDragging = true;
         lastMouseX = e.clientX;
         lastMouseY = e.clientY;
@@ -1297,6 +1657,10 @@ function setup3DCanvasInteraction() {
         if (wrapper && wrapper.classList.contains('element-dragging')) {
             isDragging3D = false;
             isAltDragging = false;
+            // Clear the drag flag too, or it stays stuck after element
+            // clicks inside the device area and blocks all hover feedback
+            // and handle interactions for the rest of the session
+            window.__threeDeviceDragging = false;
             canvas.style.cursor = '';
             return;
         }
@@ -1351,7 +1715,7 @@ function setup3DCanvasInteraction() {
 
             // Snap the device center onto the canvas center within 3 pt
             if (typeof window.__snapDeviceToCenter === 'function') {
-                window.__snapDeviceToCenter(ss);
+                window.__snapDeviceToCenter(ss, centerSnap);
             }
 
             // Update sliders
@@ -1390,6 +1754,16 @@ function setup3DCanvasInteraction() {
     };
     canvas.addEventListener('pointerup', endCanvasDrag);
     canvas.addEventListener('pointercancel', endCanvasDrag);
+    // The SVG selection overlay (and anything else stacked above the
+    // canvas) can swallow the pointerup when pointer capture was not
+    // granted — a window-level capture-phase fallback guarantees the drag
+    // flag resets, otherwise handle-resize stays locked out forever.
+    window.addEventListener('pointerup', () => {
+        if (isDragging3D) endCanvasDrag();
+    }, true);
+    window.addEventListener('pointercancel', () => {
+        if (isDragging3D) endCanvasDrag();
+    }, true);
 }
 
 // Initialize interaction when DOM is ready

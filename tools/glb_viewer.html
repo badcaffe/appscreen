@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>GLB Viewer</title>
+<style>
+  body{margin:0;background:#222;font-family:-apple-system,Helvetica,sans-serif;color:#eee}
+  canvas{display:block}
+  #log{position:fixed;left:8px;top:8px;font-size:11px;color:#9f9;white-space:pre;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="c" width="900" height="900"></canvas>
+<div id="log"></div>
+<script src="../vendor/three.min.js"></script>
+<script src="../vendor/GLTFLoader.js"></script>
+<script>
+const W = 900, H = 900;
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true, preserveDrawingBuffer:true, alpha:false});
+renderer.setSize(W, H, false);
+renderer.setPixelRatio(1);
+renderer.setClearColor(0x1b1b1f, 1);
+renderer.outputEncoding = THREE.sRGBEncoding;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 2000);
+
+let root = null;          // loaded gltf scene
+let parts = [];
+let meshes = [];           // top-level groups under USDRoot
+let mode = 'parts';
+const HIDDEN = new Set();
+
+const PALETTE = [0xff5555,0x55aaff,0x66dd66,0xffcc33,0xcc66ff,0x33dddd,0xff8844,0xdddddd,0xaa7744,0x77ddff,0xff66aa,0x99aa66];
+
+function log(msg){ document.getElementById('log').textContent = msg; }
+
+function meshWorldBBox(obj, box){
+  obj.updateWorldMatrix(true, false);
+  const geo = obj.geometry;
+  if(geo){
+    if(!geo.boundingBox) geo.computeBoundingBox();
+    const b = geo.boundingBox.clone().applyMatrix4(obj.matrixWorld);
+    box.union(b);
+  }
+  obj.children.forEach(c => meshWorldBBox(c, box));
+}
+
+function syncVisibility(){
+  parts.forEach((p,i)=>{ p.obj.visible = !HIDDEN.has(i); });
+}
+
+function setMode(m){
+  mode = m;
+  if(!root) return;
+  parts.forEach((p,i)=>{
+    const color = PALETTE[i % PALETTE.length];
+    p.obj.traverse(o=>{
+      if(o.isMesh){
+        if(!o.userData.__origMat) o.userData.__origMat = o.material;
+        if(mode === 'parts'){
+          o.material = new THREE.MeshStandardMaterial({color, metalness:0.1, roughness:0.6, side:THREE.DoubleSide});
+        } else if(mode === 'clay'){
+          o.material = new THREE.MeshStandardMaterial({color:0xbfbfbf, metalness:0.0, roughness:0.55, side:THREE.DoubleSide});
+        } else {
+          o.material = o.userData.__origMat;
+        }
+      }
+    });
+  });
+}
+
+function addLights(){
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x303030, 0.55));
+  const d1 = new THREE.DirectionalLight(0xffffff, 2.2); d1.position.set(3, -4, 5); scene.add(d1);
+  const d2 = new THREE.DirectionalLight(0xffffff, 0.9); d2.position.set(-5, 3, -2); scene.add(d2);
+  const d3 = new THREE.DirectionalLight(0xffffff, 0.6); d3.position.set(0, 6, 0); scene.add(d3);
+}
+
+let lastBBox = null;
+
+function visibleBBox(){
+  const box = new THREE.Box3();
+  parts.forEach((p,i)=>{ if(!HIDDEN.has(i)) meshWorldBBox(p.obj, box); });
+  if(box.isEmpty()) box.set(new THREE.Vector3(-1,-1,-1), new THREE.Vector3(1,1,1));
+  return box;
+}
+
+function renderFrom(dir, opts){
+  opts = opts || {};
+  let box = visibleBBox();
+  if(opts.bbox){ box = new THREE.Box3(new THREE.Vector3().fromArray(opts.bbox[0]), new THREE.Vector3().fromArray(opts.bbox[1])); }
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const radius = Math.max(size.length()*0.5, 1e-3);
+  const d = new THREE.Vector3(dir[0], dir[1], dir[2]).normalize();
+  const dist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov*0.5)) * (opts.margin || 1.02);
+  camera.position.copy(center).addScaledVector(d, dist);
+  camera.near = Math.max(dist*0.01, 0.001);
+  camera.far = dist*10;
+  camera.up.set(0,1,0);   // glTF import converts to y-up
+  camera.lookAt(center);
+  camera.updateProjectionMatrix();
+  renderer.render(scene, camera);
+  lastBBox = {center:center.toArray(), size:size.toArray()};
+  return {center:center.toArray(), size:size.toArray(), dist};
+}
+
+function load(url){
+  return new Promise((resolve, reject)=>{
+    new THREE.GLTFLoader().load(url, (gltf)=>{
+      root = gltf.scene;
+      root.updateMatrixWorld(true);
+      scene.add(root);
+      // parts = children of the node that holds the logical groups
+      let container = null;
+      root.traverse(o=>{ if(!container && (o.name === 'USDRoot' || o.name === 'GLTF_SceneRootNode')) container = o; });
+      if(!container){
+        // fall back: the node with the most direct children is the group container
+        let best = root, bestN = -1;
+        root.traverse(o=>{ if(o.children.length > bestN){ bestN = o.children.length; best = o; } });
+        container = best;
+      }
+      const holder = container || root;
+      parts = holder.children.map((o,i)=>({obj:o, name:o.name, idx:i}));
+      meshes = [];
+      root.traverse(o=>{ if(o.isMesh) meshes.push(o); });
+      addLights();
+      setMode('parts');
+      const info = parts.map((p,i)=>{
+        const box = new THREE.Box3(); meshWorldBBox(p.obj, box);
+        const s = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+        let tris = 0, meshes = 0, mats = new Set();
+        p.obj.traverse(o=>{ if(o.isMesh){ meshes++; mats.add(o.material && o.material.name);
+          const g=o.geometry; tris += (g.index? g.index.count : g.attributes.position.count)/3; }});
+        return {i, name:p.name, meshes, tris:Math.round(tris), mats:[...mats],
+                min:box.min.toArray().map(v=>+v.toFixed(4)),
+                max:box.max.toArray().map(v=>+v.toFixed(4)),
+                size:s.toArray().map(v=>+v.toFixed(4)),
+                center:c.toArray().map(v=>+v.toFixed(4))};
+      });
+      const all = new THREE.Box3(); parts.forEach(p=>meshWorldBBox(p.obj, all));
+      log('loaded ' + parts.length + ' parts');
+      resolve({parts:info, bbox:{min:all.min.toArray(), max:all.max.toArray(),
+        size:all.getSize(new THREE.Vector3()).toArray()}});
+    }, undefined, (e)=>reject(String(e)));
+  });
+}
+
+
+function meshInfo(){
+  const rows = [];
+  root.traverse(o=>{
+    if(!o.isMesh) return;
+    const box = new THREE.Box3();
+    if(!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    box.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+    const s = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    const mat = o.userData.__origMat || o.material;
+    rows.push({name:o.name, tris:Math.round((o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3),
+      mat: mat && mat.name, color: mat && mat.color ? mat.color.getHexString() : null,
+      opacity: mat ? mat.opacity : null, transparent: mat ? !!mat.transparent : null,
+      map: !!(mat && mat.map), metal: mat && mat.metalness != null ? mat.metalness : null,
+      rough: mat && mat.roughness != null ? mat.roughness : null,
+      size: s.toArray().map(v=>+v.toFixed(4)), center: c.toArray().map(v=>+v.toFixed(4))});
+  });
+  return rows;
+}
+
+window.API = {
+  meshCount(){ return meshes.length; },
+  meshBBox(i){
+    const o = meshes[i]; const b = new THREE.Box3();
+    if(!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    b.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+    return [b.min.toArray(), b.max.toArray()];
+  },
+  isolateMesh(i){ meshes.forEach((o,j)=>{ o.visible = (j===i); }); },
+  showAllMeshes(){ meshes.forEach(o=>{ o.visible = true; }); },
+
+  load, renderFrom, setMode,
+  hide(idx){ HIDDEN.add(idx); syncVisibility(); },
+  show(idx){ HIDDEN.delete(idx); syncVisibility(); },
+  hideAll(){ parts.forEach((p,i)=>HIDDEN.add(i)); syncVisibility(); },
+  showAll(){ HIDDEN.clear(); syncVisibility(); },
+  png(){ return canvas.toDataURL('image/png'); },
+  lastBBox(){ return lastBBox; },
+  parts(){ return parts.map(p=>p.name); },
+  meshInfo(){ return meshInfo(); }
+};
+</script>
+</body>
+</html>

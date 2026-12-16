@@ -86,6 +86,7 @@ fn window_title(locale: &str, window: &str) -> String {
         "about" => l10n(locale, "About ShotsUno", "关于 ShotsUno").to_string(),
         "new-project" => l10n(locale, "New Project", "新建项目").to_string(),
         "languages" => l10n(locale, "Project Languages", "项目语言").to_string(),
+        "export" => l10n(locale, "Export", "导出").to_string(),
         _ => String::new(),
     }
 }
@@ -149,7 +150,7 @@ fn set_app_locale(
 
     persist_locale(&app, &norm);
 
-    for name in ["settings", "about", "new-project", "languages"] {
+    for name in ["settings", "about", "new-project", "languages", "export"] {
         if let Some(w) = app.get_webview_window(name) {
             let _ = w.set_title(&window_title(&norm, name));
         }
@@ -173,6 +174,27 @@ fn take_pending_open_file(state: tauri::State<'_, OpenState>) -> Option<String> 
 #[tauri::command]
 fn is_dev_build() -> bool {
     cfg!(debug_assertions)
+}
+
+/// F12 in debug builds: open/close the WKWebView devtools for the
+/// focused webview (main window as fallback). No-op in release builds.
+#[tauri::command]
+fn open_devtools_window(app: tauri::AppHandle) {
+    // WKWebView devtools are compiled in for debug builds only (no
+    // `devtools` cargo feature); release builds get a no-op and the
+    // frontend gates F12 behind is_dev_build.
+    #[cfg(debug_assertions)]
+    if let Some(w) = app.get_webview_window("main") {
+        if w.is_devtools_open() {
+            w.close_devtools();
+        } else {
+            w.open_devtools();
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = app; // release: no-op, silence unused parameter
+    }
 }
 
 #[tauri::command]
@@ -347,6 +369,213 @@ fn path_kind(path: String) -> Result<String, String> {
         "dir".into()
     } else {
         "missing".into()
+    })
+}
+
+/// Probe a save location: accessibility + an app-icon candidate found
+/// near it (AppIcon.icon package, .icns, Xcode/Flutter asset catalogs,
+/// Android mipmaps). Used by the New Project window.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveLocationProbe {
+    accessible: bool,
+    kind: String,
+    error: Option<String>,
+    icon_base64: Option<String>,
+    icon_source: Option<String>,
+}
+
+fn find_largest_png_in_dir(dir: &std::path::Path) -> Option<(Vec<u8>, String)> {
+    let mut best: Option<(u64, Vec<u8>, String)> = None;
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let name_ok = p
+                .extension()
+                .map(|e| e.to_string_lossy().to_ascii_lowercase() == "png")
+                .unwrap_or(false);
+            if !name_ok {
+                continue;
+            }
+            if let Ok(md) = p.metadata() {
+                let size = md.len();
+                if best.as_ref().map(|(s, _, _)| size > *s).unwrap_or(true) {
+                    if let Ok(bytes) = std::fs::read(&p) {
+                        best = Some((size, bytes, p.to_string_lossy().into_owned()));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(_, bytes, src)| (bytes, src))
+}
+
+fn find_largest_icns_png(icns_path: &std::path::Path) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(icns_path).ok()?;
+    if bytes.len() < 8 || &bytes[0..4] != b"icns" {
+        return None;
+    }
+    // Modern icon types store PNG payloads; prefer the largest.
+    const PNG_TYPES: &[&[u8; 4]] = &[
+        b"ic16", b"ic15", b"ic14", b"ic13", b"ic12", b"ic11", b"ic10", b"ic09",
+        b"ic08", b"ic07", b"icp6", b"icp5", b"icp4",
+    ];
+    let mut best: Option<(usize, Vec<u8>)> = None;
+    let mut off = 8usize;
+    while off + 8 <= bytes.len() {
+        let ctype = &bytes[off..off + 4];
+        let clen =
+            u32::from_be_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]])
+                as usize;
+        if clen < 8 || off + clen > bytes.len() {
+            break;
+        }
+        let data = &bytes[off + 8..off + clen];
+        let is_png_type = PNG_TYPES.iter().any(|t| &t[..] == ctype);
+        if is_png_type && data.len() > 8 && data[0..4] == *b"\x89PNG" {
+            let rank = PNG_TYPES.iter().position(|t| &t[..] == ctype).unwrap_or(99);
+            if best.as_ref().map(|(r, _)| rank < *r).unwrap_or(true) {
+                best = Some((rank, data.to_vec()));
+            }
+        }
+        off += clen;
+    }
+    best.map(|(_, data)| data)
+}
+
+fn find_app_icon_near(path: &std::path::Path) -> Option<(Vec<u8>, String)> {
+    // Roots to search: the package/package dir itself and its parent
+    // (a .shotsuno package usually sits next to the app project folder).
+    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    if path.is_dir() {
+        roots.push(path.to_path_buf());
+    }
+    if let Some(parent) = path.parent() {
+        roots.push(parent.to_path_buf());
+    }
+
+    for root in &roots {
+        // 1. AppIcon.icon package (Xcode 26+)
+        let appicon = root.join("AppIcon.icon");
+        if appicon.is_dir() {
+            if let Some((bytes, src)) = find_largest_png_in_dir(&appicon) {
+                return Some((bytes, src));
+            }
+        }
+        // 2. .icns next to it
+        if let Ok(rd) = std::fs::read_dir(root) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.is_file()
+                    && p.extension()
+                        .map(|e| e.to_string_lossy().to_ascii_lowercase() == "icns")
+                        .unwrap_or(false)
+                {
+                    if let Some(png) = find_largest_icns_png(&p) {
+                        return Some((png, p.to_string_lossy().into_owned()));
+                    }
+                }
+            }
+        }
+        // 3/4. Xcode asset catalogs (Flutter ios/macos layouts included)
+        for rel in [
+            "ios/Runner/Assets.xcassets/AppIcon.appiconset",
+            "macos/Runner/Assets.xcassets/AppIcon.appiconset",
+            "Assets.xcassets/AppIcon.appiconset",
+            "Runner/Assets.xcassets/AppIcon.appiconset",
+        ] {
+            let dir = root.join(rel);
+            if dir.is_dir() {
+                if let Some((bytes, src)) = find_largest_png_in_dir(&dir) {
+                    return Some((bytes, src));
+                }
+            }
+        }
+        // 5. Flutter/Android launcher mipmap
+        for rel in [
+            "android/app/src/main/res/mipmap-xxxhdpi",
+            "android/app/src/main/res/mipmap-xxhdpi",
+            "android/app/src/main/res/mipmap-xhdpi",
+        ] {
+            let dir = root.join(rel);
+            if dir.is_dir() {
+                if let Some((bytes, src)) = find_largest_png_in_dir(&dir) {
+                    return Some((bytes, src));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// File metadata for a capture source (name/size/mtime) — the Mockup
+/// cards show the file time next to the capture name.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileMeta {
+    name: String,
+    size: u64,
+    modified_ms: Option<u64>,
+}
+
+#[tauri::command]
+fn file_meta(path: String) -> Result<FileMeta, String> {
+    let p = std::path::Path::new(&path);
+    let md = std::fs::metadata(p).map_err(|e| e.to_string())?;
+    let modified_ms = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64);
+    Ok(FileMeta {
+        name: p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        size: md.len(),
+        modified_ms,
+    })
+}
+
+#[tauri::command]
+fn probe_save_location(path: String) -> Result<SaveLocationProbe, String> {
+    let p = std::path::Path::new(&path);
+    let (accessible, kind, error) = match std::fs::metadata(p) {
+        Ok(md) => {
+            let kind = if md.is_dir() { "dir" } else { "file" };
+            // A read probe: metadata can succeed while reads are denied.
+            let readable = if md.is_dir() {
+                std::fs::read_dir(p).is_ok()
+            } else {
+                std::fs::File::open(p).is_ok()
+            };
+            (readable, kind.to_string(), None)
+        }
+        Err(e) => (false, "missing".to_string(), Some(e.to_string())),
+    };
+    if !accessible {
+        return Ok(SaveLocationProbe {
+            accessible,
+            kind,
+            error,
+            icon_base64: None,
+            icon_source: None,
+        });
+    }
+    let icon = find_app_icon_near(p);
+    use base64::Engine as _;
+    let engine = base64::engine::general_purpose::STANDARD;
+    Ok(SaveLocationProbe {
+        accessible: true,
+        kind,
+        error: None,
+        icon_base64: icon
+            .as_ref()
+            .map(|(bytes, _)| engine.encode(bytes)),
+        icon_source: icon.map(|(_, src)| src),
     })
 }
 
@@ -639,6 +868,23 @@ fn open_languages_window(app: tauri::AppHandle) {
     show_languages_window(&app);
 }
 
+fn show_export_window(app: &tauri::AppHandle) {
+    let locale = current_locale(app);
+    show_modal_window(
+        app,
+        "export",
+        "export.html",
+        window_title(&locale, "export"),
+        480.0,
+        420.0,
+    );
+}
+
+#[tauri::command]
+fn open_export_window(app: tauri::AppHandle) {
+    show_export_window(&app);
+}
+
 /// Returns the App Store storefront country code (ISO 3166-1 alpha-3),
 /// e.g. "CHN", "USA", "DEU". None when unavailable (fail-closed for AI).
 #[tauri::command]
@@ -898,6 +1144,7 @@ pub fn run() {
             read_project_file,
             open_new_project_window,
             open_languages_window,
+            open_export_window,
             get_default_watch_dir,
             set_watch_dir,
             read_binary_file,
@@ -906,6 +1153,8 @@ pub fn run() {
             path_is_file,
             path_kind,
             canonicalize_path,
+            probe_save_location,
+            file_meta,
             read_package_tree,
             write_package_tree,
             remove_path,
@@ -913,7 +1162,8 @@ pub fn run() {
             frontend_ready,
             take_pending_open_file,
             set_app_locale,
-            is_dev_build
+            is_dev_build,
+            open_devtools_window
         ])
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -979,6 +1229,11 @@ pub fn run() {
                             540.0,
                         );
                     }
+                    // Export flows live in a dedicated dialog window; both
+                    // menu items open it (size is chosen there)
+                    "export-current" | "export-all" => {
+                        show_export_window(app_handle);
+                    }
                     // Help links open directly in system browser
                     "documentation" => {
                         let _ = tauri_plugin_opener::open_url(
@@ -1041,4 +1296,82 @@ pub fn run() {
         #[cfg(not(target_os = "macos"))]
         let _ = (&app_handle, &event);
     });
+}
+
+#[cfg(test)]
+mod save_location_tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn tmp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("shotsuno_probe_test_{}", name));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    const PNG_1PX: &[u8] = b"\x89PNG\r\n\x1a\n0000000"; // header + junk (probe only reads magic)
+
+    #[test]
+    fn icns_png_extraction_prefers_largest_type() {
+        let dir = tmp_dir("icns");
+        let mut icns: Vec<u8> = b"icns\x00\x00\x00\x00".to_vec();
+        let mut chunk = |t: &[u8; 4], data: &[u8]| {
+            let mut c = t.to_vec();
+            c.extend_from_slice(&(8 + data.len() as u32).to_be_bytes());
+            c.extend_from_slice(data);
+            icns.extend_from_slice(&c);
+        };
+        chunk(b"icp5", b"\x89PNG\r\n\x1a\n small");
+        chunk(b"ic10", b"\x89PNG\r\n\x1a\n big1024");
+        let total = (icns.len() + 8) as u32;
+        icns[4..8].copy_from_slice(&total.to_be_bytes());
+        let p = dir.join("App.icns");
+        fs::write(&p, &icns).unwrap();
+        let png = find_largest_icns_png(&p).expect("png extracted");
+        assert!(png.windows(8).any(|w| w == b" big1024"), "largest chunk wins");
+    }
+
+    #[test]
+    fn appicon_package_and_flutter_layouts() {
+        // AppIcon.icon package under the parent dir
+        let dir = tmp_dir("appicon");
+        let pkg = dir.join("My App.shotsuno");
+        fs::create_dir_all(&pkg).unwrap();
+        let icon_dir = dir.join("AppIcon.icon");
+        fs::create_dir_all(&icon_dir).unwrap();
+        fs::write(icon_dir.join("icon_256x256.png"), PNG_1PX).unwrap();
+        let icon = find_app_icon_near(&pkg);
+        assert!(icon.is_some(), "AppIcon.icon found");
+    }
+
+    #[test]
+    fn flutter_ios_appiconset() {
+        let dir = tmp_dir("flutter");
+        let pkg = dir.join("app.shotsuno");
+        fs::create_dir_all(&pkg).unwrap();
+        let set = dir.join("ios/Runner/Assets.xcassets/AppIcon.appiconset");
+        fs::create_dir_all(&set).unwrap();
+        fs::write(set.join("AppIcon60x60@2x.png"), PNG_1PX).unwrap();
+        fs::write(set.join("Icon-App-1024x1024@1x.png"), PNG_1PX).unwrap();
+        let icon = find_app_icon_near(&pkg);
+        assert!(icon.is_some(), "flutter ios appiconset found");
+    }
+
+    #[test]
+    fn nothing_found_returns_none() {
+        let dir = tmp_dir("empty");
+        let pkg = dir.join("x.shotsuno");
+        fs::create_dir_all(&pkg).unwrap();
+        assert!(find_app_icon_near(&pkg).is_none());
+    }
+
+    #[test]
+    fn probe_reports_inaccessible() {
+        let res = probe_save_location("/definitely/not/a/real/path/xyz".into())
+            .expect("probe ok");
+        assert!(!res.accessible);
+        assert!(res.icon_base64.is_none());
+    }
 }

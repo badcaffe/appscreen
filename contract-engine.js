@@ -166,7 +166,7 @@ const DEVICE_REGISTRY = Object.freeze({
     'web-hero': { width: 1920, height: 1080 },
     'web-feature': { width: 1024, height: 500 },
     // Mac (ASC 1280x800) and Apple Watch 46mm.
-    'mac': { width: 1280, height: 800 },
+    'mac': { width: 2560, height: 1600 },
     'apple-watch': { width: 416, height: 496 },
     // User-defined canvas size; dimensions come from the project extensions.
     'custom': { width: 0, height: 0 }

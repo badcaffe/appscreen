@@ -230,6 +230,49 @@
             createBtn.disabled = !(nameInput.value.trim() && chosenPath);
         }
 
+        // Probe the save location: accessibility + an app-icon candidate
+        // found near it (AppIcon.icon / .icns / Xcode / Flutter layouts).
+        let probedIcon = null; // base64 PNG (no data: prefix)
+        let probing = false;
+
+        async function probeSaveLocation() {
+            if (!window.__TAURI__ || !chosenPath || probing) return;
+            probing = true;
+            try {
+                const res = await window.__TAURI__.core.invoke('probe_save_location', { path: chosenPath });
+                probedIcon = res && res.accessible ? (res.iconBase64 || null) : null;
+                if (res && !res.accessible) {
+                    // Not accessible: ask the user to re-pick the folder
+                    // (native chooser) — that grants the access we need.
+                    showError(t('Save location is not accessible. Choose it again to grant access.'));
+                    await requestAccess();
+                }
+            } catch (e) { /* probe is best-effort */ }
+            probing = false;
+        }
+
+        // Native folder chooser: picking the folder grants access to it.
+        async function requestAccess() {
+            try {
+                const parent = chosenPath.split('/').slice(0, -1).join('/') || defaultDir;
+                const dir = await window.__TAURI__.dialog.open({
+                    directory: true, multiple: false,
+                    defaultPath: parent || undefined,
+                    title: t('Choose the save location folder to grant access')
+                });
+                if (!dir) return;
+                const picked = Array.isArray(dir) ? dir[0] : dir;
+                chosenPath = picked.replace(/\/$/, '') + '/' + safeName() + '.shotsuno';
+                userChosenLocation = true;
+                pathDisplay.textContent = chosenPath;
+                pathDisplay.title = chosenPath;
+                pathDisplay.classList.add('chosen');
+                refreshCreateState();
+            } catch (e) {
+                showError(t('Could not open the folder dialog: {msg}', { msg: e.message }));
+            }
+        }
+
         function showError(msg) {
             errorEl.textContent = msg;
             errorEl.style.display = msg ? 'block' : 'none';
@@ -260,6 +303,24 @@
             const name = nameInput.value.trim();
             if (!name) { showError(t('Please enter a project name.')); return; }
             if (!chosenPath) { showError(t('Please choose a save location.')); return; }
+            // Accessibility: probe, and if the location is not readable,
+            // ask the user to re-pick the folder (grants access) before
+            // creating anything.
+            if (window.__TAURI__) {
+                try {
+                    const res = await window.__TAURI__.core.invoke('probe_save_location', { path: chosenPath });
+                    if (res && !res.accessible) {
+                        showError(t('Save location is not accessible. Choose it again to grant access.'));
+                        await requestAccess();
+                        const re = await window.__TAURI__.core.invoke('probe_save_location', { path: chosenPath });
+                        if (re && !re.accessible) {
+                            showError(t('Save location is still not accessible.'));
+                            return;
+                        }
+                    }
+                    probedIcon = re_probe_icon(re);
+                } catch (e) { /* best-effort probe */ }
+            }
             // Hand the request to the main window via localStorage; it owns
             // the IndexedDB project store and creates the .shotsuno file.
             localStorage.setItem('pendingNewProject', JSON.stringify({
@@ -267,9 +328,15 @@
                 duplicateFrom: document.getElementById('duplicate-from').value || null,
                 filePath: chosenPath,
                 watchDir: watchDir || null,
-                createdAt: new Date().toISOString()
+                createdAt: new Date().toISOString(),
+                projectIcon: probedIcon || null
             }));
             closeWindow();
+        }
+
+        function re_probe_icon(res) {
+            try { return res && res.accessible ? (res.iconBase64 || null) : null; }
+            catch (e) { return null; }
         }
 
         async function chooseWatchDir() {
@@ -295,9 +362,12 @@
                 closeWindow();
             }
         });
+        let probeDebounce = null;
         nameInput.addEventListener('input', () => {
             updateDefaultSavePath();
             refreshCreateState();
+            clearTimeout(probeDebounce);
+            probeDebounce = setTimeout(() => { probeSaveLocation(); }, 500);
         });
         createBtn.addEventListener('click', create);
         document.getElementById('cancel-btn').addEventListener('click', closeWindow);

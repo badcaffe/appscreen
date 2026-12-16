@@ -1,0 +1,261 @@
+{
+  "source": {
+    "title": "Apple Design Resources - Product Bezels",
+    "page": "https://developer.apple.com/design/resources/#product-bezels",
+    "retrieved": "2026-12-15"
+  },
+  "notes": [
+    "One 2D frame per GLB filename; other colors/orientations remain available in the source DMGs.",
+    "screenOpening is the bounding box of the transparent display aperture (alpha <= 1) in frame-image pixels; draw content underneath the frame.",
+    "iPhone 12/14 and MacBook Pro 2021 packages are still hosted by Apple but are no longer listed on the current Product Bezels page; they carry the older App Store Marketing Artwork License Agreement.",
+    "Apple provides only folded (Outer Closed) and unfolded (Inner Open, portrait/landscape) iPhone Duo frames, plus an exterior composite (Outer Open). There is no separate 120-degree frame; iphone-duo-120 uses the unfolded inner-display frame as the closest name match."
+  ],
+  "packages": {
+    "Bezel-iPad-Pro-(M5).dmg": {
+      "url": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPad-Pro-(M5).dmg",
+      "license": "Apple Design Resources License",
+      "licenseFile": "devices/licenses/Apple-Design-Resources-License.rtf"
+    },
+    "Bezel-iPhone-12.dmg": {
+      "url": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-12.dmg",
+      "license": "App Store Marketing Artwork License Agreement",
+      "licenseFile": "devices/licenses/App-Store-Marketing-Artwork-License-Agreement.rtf"
+    },
+    "Bezel-iPhone-14.dmg": {
+      "url": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-14.dmg",
+      "license": "App Store Marketing Artwork License Agreement",
+      "licenseFile": "devices/licenses/App-Store-Marketing-Artwork-License-Agreement.rtf"
+    },
+    "Bezel-iPhone-17.dmg": {
+      "url": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-17.dmg",
+      "license": "Apple Design Resources License",
+      "licenseFile": "devices/licenses/Apple-Design-Resources-License.rtf"
+    },
+    "Bezel-iPhone-18.dmg": {
+      "url": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-18.dmg",
+      "license": "Apple Design Resources License",
+      "licenseFile": "devices/licenses/Apple-Design-Resources-License.rtf"
+    },
+    "Bezel-iPhone-Duo.dmg": {
+      "url": "https://devimages-cdn.apple.com/design/resources/download/Bezel-iPhone-Duo.dmg",
+      "license": "Apple Design Resources License",
+      "licenseFile": "devices/licenses/Apple-Design-Resources-License.rtf"
+    },
+    "Bezel-MacBook-Pro-5th-Gen.dmg": {
+      "url": "https://devimages-cdn.apple.com/design/resources/download/Bezel-MacBook-Pro-5th-Gen.dmg",
+      "license": "App Store Marketing Artwork License Agreement",
+      "licenseFile": "devices/licenses/App-Store-Marketing-Artwork-License-Agreement.rtf"
+    }
+  },
+  "frames": [
+    {
+      "glb": "models/ipad-pro-11inch.glb",
+      "frame": "devices/ipad-pro-11inch.png",
+      "appleProduct": "iPad Pro (M5) 11-inch",
+      "variant": "Silver, portrait",
+      "package": "Bezel-iPad-Pro-(M5).dmg",
+      "sourceFile": "PNG/iPad Pro (M5) 11\" - Silver - Portrait.png",
+      "image": {
+        "width": 1880,
+        "height": 2640
+      },
+      "screenOpening": {
+        "x": 106,
+        "y": 110,
+        "width": 1668,
+        "height": 2420
+      },
+      "sha256": "387eb3ef50ccb070157add0fc7f65fc12b8104fba54b3f848e7330ae369c85d5"
+    },
+    {
+      "glb": "models/ipad-pro-13inch.glb",
+      "frame": "devices/ipad-pro-13inch.png",
+      "appleProduct": "iPad Pro (M5) 13-inch",
+      "variant": "Silver, landscape",
+      "package": "Bezel-iPad-Pro-(M5).dmg",
+      "sourceFile": "PNG/iPad Pro (M5) 13\" - Silver - Landscape.png",
+      "image": {
+        "width": 3000,
+        "height": 2300
+      },
+      "screenOpening": {
+        "x": 124,
+        "y": 118,
+        "width": 2752,
+        "height": 2064
+      },
+      "sha256": "d3c4cc8f58e0a7d3f40930d688330b7311926f83d81ce9c2cd34041b3b780f0a"
+    },
+    {
+      "glb": "models/iphone-12-pro.glb",
+      "frame": "devices/iphone-12-pro.png",
+      "appleProduct": "iPhone 12 Pro",
+      "variant": "Silver, portrait",
+      "package": "Bezel-iPhone-12.dmg",
+      "sourceFile": "PNG/iPhone 12 Pro - Silver - Portrait.png",
+      "image": {
+        "width": 1370,
+        "height": 2712
+      },
+      "screenOpening": {
+        "x": 100,
+        "y": 90,
+        "width": 1170,
+        "height": 2532
+      },
+      "sha256": "28f7713828289fa976db6df3373522a25ef87fc1207c4bc5f62d343116f32779"
+    },
+    {
+      "glb": "models/iphone-14.glb",
+      "frame": "devices/iphone-14.png",
+      "appleProduct": "iPhone 14",
+      "variant": "Starlight, portrait",
+      "package": "Bezel-iPhone-14.dmg",
+      "sourceFile": "PNG/iPhone 14/iPhone 14 - Starlight - Portrait.png",
+      "image": {
+        "width": 1370,
+        "height": 2732
+      },
+      "screenOpening": {
+        "x": 100,
+        "y": 100,
+        "width": 1170,
+        "height": 2532
+      },
+      "sha256": "a6c6f9df2389b40e61dac50ce710b8e73550417ba9e4ff21e410d13cb0e28b16"
+    },
+    {
+      "glb": "models/iphone-17-pro.glb",
+      "frame": "devices/iphone-17-pro.png",
+      "appleProduct": "iPhone 17 Pro",
+      "variant": "Silver, portrait",
+      "package": "Bezel-iPhone-17.dmg",
+      "sourceFile": "PNG/iPhone 17 Pro/iPhone 17 Pro - Silver - Portrait.png",
+      "image": {
+        "width": 1350,
+        "height": 2760
+      },
+      "screenOpening": {
+        "x": 72,
+        "y": 69,
+        "width": 1206,
+        "height": 2622
+      },
+      "sha256": "5b5219661fea8955d72e5e9f0d6c81b6b0631f86f57967b66fb10a614e940763"
+    },
+    {
+      "glb": "models/iphone-18-pro-max.glb",
+      "frame": "devices/iphone-18-pro-max.png",
+      "appleProduct": "iPhone 18 Pro Max",
+      "variant": "Silver, portrait",
+      "package": "Bezel-iPhone-18.dmg",
+      "sourceFile": "PNG/iPhone 18 Pro Max/iPhone 18 Pro Max - Silver - Portrait.png",
+      "image": {
+        "width": 1470,
+        "height": 3000
+      },
+      "screenOpening": {
+        "x": 75,
+        "y": 66,
+        "width": 1320,
+        "height": 2868
+      },
+      "sha256": "6cb9e72efb88c172710d0388f63f51fad883c86895ee382fb402559c0315343d"
+    },
+    {
+      "glb": "models/iphone-duo-120.glb",
+      "frame": "devices/iphone-duo-120.png",
+      "appleProduct": "iPhone Duo (120-degree open pose)",
+      "variant": "Star White, inner display, landscape (no 120-degree asset from Apple; uses the open inner-display frame)",
+      "package": "Bezel-iPhone-Duo.dmg",
+      "sourceFile": "PNG/iPhone Duo - Star White - Inner Open Landscape.png",
+      "image": {
+        "width": 3093,
+        "height": 2247
+      },
+      "screenOpening": {
+        "x": 120,
+        "y": 120,
+        "width": 2853,
+        "height": 2007
+      },
+      "sha256": "7a5eb3f52238b68d53d887bd77667a21374cf781b7d18baebb3f69436fca65c0"
+    },
+    {
+      "glb": "models/iphone-duo-closed.glb",
+      "frame": "devices/iphone-duo-closed.png",
+      "appleProduct": "iPhone Duo, closed",
+      "variant": "Star White, outer cover display, portrait",
+      "package": "Bezel-iPhone-Duo.dmg",
+      "sourceFile": "PNG/iPhone Duo - Star White - Outer Closed Portrait.png",
+      "image": {
+        "width": 1574,
+        "height": 2194
+      },
+      "screenOpening": {
+        "x": 88,
+        "y": 80,
+        "width": 1398,
+        "height": 2034
+      },
+      "sha256": "1129243087c318fdb993ee64fe1e0df6db27b33d1d8176cd9f4be59a88925145"
+    },
+    {
+      "glb": "models/iphone-duo-open.glb",
+      "frame": "devices/iphone-duo-open.png",
+      "appleProduct": "iPhone Duo, open",
+      "variant": "Star White, inner display, landscape",
+      "package": "Bezel-iPhone-Duo.dmg",
+      "sourceFile": "PNG/iPhone Duo - Star White - Inner Open Landscape.png",
+      "image": {
+        "width": 3093,
+        "height": 2247
+      },
+      "screenOpening": {
+        "x": 120,
+        "y": 120,
+        "width": 2853,
+        "height": 2007
+      },
+      "sha256": "7a5eb3f52238b68d53d887bd77667a21374cf781b7d18baebb3f69436fca65c0"
+    },
+    {
+      "glb": "models/iphone-duo.glb",
+      "frame": "devices/iphone-duo.png",
+      "appleProduct": "iPhone Duo",
+      "variant": "Star White, inner display, landscape",
+      "package": "Bezel-iPhone-Duo.dmg",
+      "sourceFile": "PNG/iPhone Duo - Star White - Inner Open Landscape.png",
+      "image": {
+        "width": 3093,
+        "height": 2247
+      },
+      "screenOpening": {
+        "x": 120,
+        "y": 120,
+        "width": 2853,
+        "height": 2007
+      },
+      "sha256": "7a5eb3f52238b68d53d887bd77667a21374cf781b7d18baebb3f69436fca65c0"
+    },
+    {
+      "glb": "models/macbook-pro-16-2021.glb",
+      "frame": "devices/macbook-pro-16-2021.png",
+      "appleProduct": "MacBook Pro 16-inch (5th Gen, 2021)",
+      "variant": "Silver",
+      "package": "Bezel-MacBook-Pro-5th-Gen.dmg",
+      "sourceFile": "PNG/MacBook Pro 16\" - 5th Gen - Silver.png",
+      "image": {
+        "width": 4340,
+        "height": 2860
+      },
+      "screenOpening": {
+        "x": 443,
+        "y": 314,
+        "width": 3454,
+        "height": 2232
+      },
+      "sha256": "23ff600a6f8268fd01aae466da87d9ff77bf6d78712db6538f9b7a7d47954d90"
+    }
+  ]
+}
