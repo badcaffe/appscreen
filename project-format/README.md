@@ -1,6 +1,6 @@
 # Shots Uno Project Format — Data Contract v1 Engine
 
-`.shotsuno` 项目格式(Data Contract v1)的校验/解析引擎。决策基线见
+`.deer` 项目格式(Data Contract v1)的校验/解析引擎。决策基线见
 [docs/design/DataContract/CodingAgent/01_Data_Contract_v1_Decision_Baseline.md](../docs/design/DataContract/CodingAgent/01_Data_Contract_v1_Decision_Baseline.md),
 Schema 修订记录见 [docs/design/DataContract/v1/REVISIONS.md](../docs/design/DataContract/v1/REVISIONS.md)。
 
@@ -11,7 +11,7 @@ Schema 修订记录见 [docs/design/DataContract/v1/REVISIONS.md](../docs/design
 | `src/ajv.mjs` | Ajv 工厂(S8):Draft 2020-12、strict、allErrors、ajv-formats;Schema 从 `docs/design/DataContract/v1/schemas/` 按 `$id` 注册,无网络依赖 |
 | `src/errors.mjs` | 稳定错误/警告码 + 诊断构造(只增不改) |
 | `src/device-registry.mjs` | D10 引擎内置设备注册表(类别 + 原生截图尺寸) |
-| `src/project-loader.mjs` | `.shotsuno` 目录扫描与 JSON 解析;未知文件 → UNKNOWN_FILE(D12,豁免被引用图片与点文件) |
+| `src/project-loader.mjs` | `.deer` 目录扫描与 JSON 解析;未知文件 → UNKNOWN_FILE(D12,豁免被引用图片与点文件) |
 | `src/semantic.mjs` | 解析前语义层:全局 ULID 唯一、引用存在/类型、设备与 Variant 规则(D1/D10)、Slot 绑定、order 唯一(D14)、背景联动(D9)、Locale 规则(D15/S5)、兼容性警告 |
 | `src/resolver.mjs` | Resolver(D4 插入、D8 Partial Override 递归合并、数组整体替换、null/身份字段禁止)+ 解析后校验(类型 Schema 重验、文案 key、fontRole、D2 字号约束)+ D2 Typography 优先级合并 |
 | `src/filesystem.mjs` | 文件完整性:规范化路径解析、FILE_MISSING、大小写/NFC 冲突、realpath 符号链接越界、SHA-256、真实图片尺寸(PNG/JPEG)与 deviceFrame 孔径 |
@@ -56,7 +56,7 @@ npm run test:contract                             # 仅 Schema strict 编译检�
 
 ## 应用集成(2026-12-13)
 
-`.shotsuno` 已从“IndexedDB 记录的单文件镜像”切换为**契约目录包**(原生格式):
+`.deer` 已从“IndexedDB 记录的单文件镜像”切换为**契约目录包**(原生格式):
 
 - `contract-engine.js`(repo 根,由 `scripts/build-contract-engine.mjs` 生成)+ `vendor/ajv-bundle.js`
   + `contract-mapping.js` 以 classic script 接入 index.html;引擎纯逻辑通过 **fs 适配器**
@@ -69,7 +69,7 @@ npm run test:contract                             # 仅 Schema strict 编译检�
 - 打开链(`openPackageAtPath`):`read_package_tree` → 全量校验 → `deserializePackage` 重建编辑态;
   校验失败拒开。File > Open 现在选**目录**。
 - ULID 幂等:`contractMap`(IndexedDB 记录字段)跨保存稳定;图像内容变化即换新 Capture/Asset ULID
-  (不可变规则);应用特有属性(渐变、popouts、3D、per-language layout)走 `extensions.shotsuno`。
+  (不可变规则);应用特有属性(渐变、popouts、3D、per-language layout)走 `extensions.deer`。
 
 ## 已知限制
 

@@ -3,7 +3,7 @@
 // constructor, the formats plugin and the schema documents; this module
 // owns registration, options and the validate API.
 
-export const BASE_ID = 'https://schemas.shotsuno.com/v1/';
+export const BASE_ID = 'https://schemas.deerworks.com/v1/';
 
 /**
  * @param {Function} Ajv2020Ctor the Ajv2020 class

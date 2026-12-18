@@ -1,8 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-config-schema/schema.json",
-  "productName": "ShotsUno",
+  "productName": "DeerWorks",
   "version": "1.0.0",
-  "identifier": "com.yuzuhub.yuzushot",
+  "identifier": "cc.whitehole.deerworks",
   "build": {
     "beforeBuildCommand": "node scripts/copy-frontend.js",
     "frontendDist": "../frontend-dist",
@@ -12,7 +12,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "ShotsUno",
+        "title": "DeerWorks",
         "width": 1400,
         "height": 900,
         "minWidth": 1024,
@@ -45,7 +45,7 @@
     "category": "GraphicsDesign",
     "macOS": {
       "minimumSystemVersion": "10.15",
-      "infoPlist": "ShotsUno-InfoPlist.plist"
+      "infoPlist": "DeerWorks-InfoPlist.plist"
     },
     "windows": {
       "webviewInstallMode": {
@@ -55,19 +55,20 @@
     "fileAssociations": [
       {
         "ext": [
+          "deer",
           "shotsuno"
         ],
-        "name": "ShotsUno Project",
-        "description": "ShotsUno project file",
+        "name": "DeerWorks Project",
+        "description": "DeerWorks project file",
         "role": "Editor",
         "rank": "Owner",
         "contentTypes": [
-          "com.shotsuno.project"
+          "com.deerworks.project"
         ]
       }
     ],
     "resources": {
-      "icons/ShotsUnoDoc.icns": "ShotsUnoDoc.icns"
+      "icons/DeerWorksDoc.icns": "DeerWorksDoc.icns"
     }
   },
   "plugins": {}

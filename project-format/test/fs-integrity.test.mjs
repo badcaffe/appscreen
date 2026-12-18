@@ -74,7 +74,7 @@ test('SHA-256 mismatch is reported', async () => {
 
 test('symlink escaping the project is reported', async () => {
     const { files, binaries } = fsProject();
-    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shotsuno-outside-'));
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deerworks-outside-'));
     const outsideFile = path.join(outsideDir, 'secret.png');
     fs.writeFileSync(outsideFile, binaries['Captures/home-01ARZ3NDEKTSV4RRFFQ69G5FAE/img/screen.png']);
     const dir = writeWithBinaries(files, {});

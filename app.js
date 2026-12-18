@@ -454,7 +454,10 @@ function getDeviceFrameImg(path) {
     let img = deviceFrameImgCache.get(path);
     if (!img) {
         img = new Image();
-        img.onload = () => { if (typeof updateCanvas === 'function') updateCanvas(); };
+        img.onload = () => {
+            if (typeof updateCanvas === 'function') updateCanvas();
+            scheduleThumbnailRefresh(false);
+        };
         img.src = path;
         deviceFrameImgCache.set(path, img);
     }
@@ -501,54 +504,115 @@ function drawPlacementSurface(context, dims, shot, placement, capImg) {
     const frameAspect = (frameImg && frameImg.height)
         ? frameImg.width / frameImg.height
         : (meta && meta.image ? meta.image.width / meta.image.height : 0.5);
-    let shellW = dims.width * scale;
-    let shellH = shellW / frameAspect;
-    if (shellH > dims.height * scale) {
-        shellH = dims.height * scale;
-        shellW = shellH * frameAspect;
+    // The frame is laid out in its NATURAL orientation, then rotated ±90°
+    // ONLY when the requested orientation differs from the frame's natural
+    // one (a landscape-native Duo frame in a portrait canvas, or a
+    // portrait iPhone frame shown landscape). The capture is placed into
+    // the on-screen aperture upright — never rotated with the frame.
+    const frameNatural = frameAspect > 1 ? 'landscape' : 'portrait';
+    const requested = pss.orientation ||
+        (dims.width > dims.height ? 'landscape' : 'portrait');
+    const needRotate = frameNatural !== requested;
+    // Local (natural-orientation) frame size, fitted so the footprint
+    // (rotated when needRotate) fills dims per scale
+    let pw, ph;
+    if (!needRotate) {
+        pw = dims.width * scale;
+        ph = pw / frameAspect;
+        if (ph > dims.height * scale) {
+            ph = dims.height * scale;
+            pw = ph * frameAspect;
+        }
+    } else {
+        ph = dims.height * scale;
+        pw = ph * frameAspect;
     }
+    const shellW = needRotate ? ph : pw;
+    const shellH = needRotate ? pw : ph;
     const shellX = (dims.width - shellW) / 2 +
         ((pss.x || 0) / 100) * ((dims.width + shellW) / 2);
     const shellY = (dims.height - shellH) / 2 +
         ((pss.y || 0) / 100) * ((dims.height + shellH) / 2);
+    const cx = shellX + shellW / 2;
+    const cy = shellY + shellH / 2;
 
-    // Screen aperture rect in shell space (transparent window of the
-    // frame PNG — the capture may only show inside it; the transparent
-    // bezel margin around it must NOT let the capture bleed out)
-    const px = shellW / (frameImg ? frameImg.width : shellW);
+    // Screen aperture rect in frame-local space (transparent window of
+    // the frame PNG — the capture may only show inside it)
+    const px = pw / (frameImg ? frameImg.width : pw);
     const so = meta && meta.screenOpening
         ? meta.screenOpening
-        : { x: 0, y: 0, width: meta && meta.image ? meta.image.width : shellW / px,
-            height: meta && meta.image ? meta.image.height : shellH / px };
-    const apX = shellX + so.x * px;
-    const apY = shellY + so.y * px;
+        : { x: 0, y: 0, width: meta && meta.image ? meta.image.width : pw / px,
+            height: meta && meta.image ? meta.image.height : ph / px };
+    const apX = so.x * px;
+    const apY = so.y * px;
     const apW = so.width * px;
     const apH = so.height * px;
 
-    context.save();
-    context.translate(shellX + shellW / 2, shellY + shellH / 2);
-    if (pss.rotation) context.rotate(pss.rotation * Math.PI / 180);
-    context.translate(-(shellX + shellW / 2), -(shellY + shellH / 2));
+    const swapRad = needRotate ? Math.PI / 2 : 0;
+    const tiltRad = (pss.rotation || 0) * Math.PI / 180;
+    const th = swapRad + tiltRad;
+    const cosT = Math.cos(th), sinT = Math.sin(th);
+    // frame-local (pw x ph, natural orientation) -> screen
+    const toScreen = (lx, ly) => {
+        const dx = lx - pw / 2, dy = ly - ph / 2;
+        return [cx + (dx * cosT - dy * sinT), cy + (dx * sinT + dy * cosT)];
+    };
 
-    // Capture stretched into the aperture, clipped to its rounded corners
+    // 1. Capture: placed into the rotated screen aperture FIRST (upright
+    //    on screen; only the user tilt rotates it, together with the
+    //    device), clipped to the rounded aperture.
     if (capImg) {
-        const ar = Math.min(apW, apH) * 0.035;
+        // Screen corner radius: per-frame factor = the metallic edge's
+        // max intrusion into the aperture box / aperture width, measured
+        // from each frame PNG's alpha arc (see devices/2d/manifest.json)
+        const FRAME_CORNER_FACTORS = {
+            'ipad-pro-11inch.png': 0.0324,
+            'ipad-pro-13inch.png': 0.02,
+            'iphone-12-pro.png': 0.1342,
+            'iphone-14.png': 0.1333,
+            'iphone-17-pro.png': 0.0531,
+            'iphone-18-pro-max.png': 0.0462,
+            'iphone-duo-120.png': 0.0407,
+            'iphone-duo-closed.png': 0.015,
+            'iphone-duo-open.png': 0.0407,
+            'iphone-duo.png': 0.0407,
+            'macbook-pro-16-2021.png': 0.0101,
+        };
+        const cornerKey = (asset && asset.surface2d ? asset.surface2d : '').split('/').pop();
+        const ar = apW * (FRAME_CORNER_FACTORS[cornerKey] ?? 0.05);
+        const [scx, scy] = toScreen(apX + apW / 2, apY + apH / 2);
+        const screenW = needRotate ? apH : apW;
+        const screenH = needRotate ? apW : apH;
+        const capAspect = capImg.width / capImg.height;
+        const apAspect = screenW / screenH;
+        let dw = screenW, dh = screenH;
+        if (capAspect > apAspect) {
+            dh = screenW / capAspect;   // letterbox top/bottom
+        } else if (capAspect < apAspect) {
+            dw = screenH * capAspect;   // letterbox left/right
+        }
         context.save();
+        context.translate(scx, scy);
+        context.rotate(tiltRad);        // tilt rotates device + capture together
         context.beginPath();
-        context.roundRect(apX, apY, apW, apH, ar);
+        context.roundRect(-dw / 2, -dh / 2, dw, dh, ar);
         context.clip();
-        context.drawImage(capImg, apX, apY, apW, apH);
+        context.drawImage(capImg, -dw / 2, -dh / 2, dw, dh);
         context.restore();
     }
 
-    // Frame shell over the capture
+    // 2. Device frame OVER the capture (the frame PNG's transparent
+    //    aperture shows the capture; its Dynamic Island graphic draws on
+    //    top so it stays visible over any capture)
+    context.save();
+    context.translate(cx, cy);
+    context.rotate(th);
+    context.translate(-pw / 2, -ph / 2);
     if (frameImg) {
-        context.drawImage(frameImg, shellX, shellY, shellW, shellH);
+        context.drawImage(frameImg, 0, 0, pw, ph);
     }
-
     context.restore();
 }
-
 function updateMockupAddButton() {
     const btn = document.getElementById('add-mockup-btn');
     if (!btn) return;
@@ -587,57 +651,107 @@ function renderDevicePlacementList() {
                     <circle cx="9" cy="19" r="1.6"/><circle cx="15" cy="19" r="1.6"/>
                 </svg>
                 <span class="mc-name"></span>
+                <button class="mc-mode" title="${t('Switch 2D / 3D')}">
+                    <svg class="ico-model" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+                        <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>
+                    </svg>
+                    <svg class="ico-surface" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/>
+                    </svg>
+                </button>
+                <button class="mc-orient" title="${t('Toggle portrait / landscape')}">
+                    <svg class="ico-portrait" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="7" y="2" width="10" height="20" rx="2"/>
+                    </svg>
+                    <svg class="ico-landscape" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="2" y="7" width="20" height="10" rx="2"/>
+                    </svg>
+                </button>
                 <button class="mc-menu" title="${t('Mockup options')}">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                         <circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/>
                     </svg>
                 </button>
-                <button class="row-remove" title="${t('Remove Device')}">
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
-                </button>
             </div>
             <div class="mc-body">
                 <canvas class="mc-preview" width="144" height="108"></canvas>
                 <div class="mc-info">
-                    <div class="mc-line mc-file"></div>
-                    <div class="mc-line mc-meta"></div>
+                    <div class="mc-line mc-line1"></div>
+                    <div class="mc-line mc-line2"></div>
+                    <div class="mc-line mc-line3"></div>
                 </div>
             </div>`;
         row.querySelector('.mc-name').textContent = placementTypeLabel(placement);
 
-        // Capture info: current language slot of THIS placement — file
-        // name, resolution, device name (parsed from the file name) and
-        // the file date/time. Items without data are omitted.
+        // Capture info (current language slot of THIS placement):
+        //  • iOS-simulator style file names ("Screenshot <device> <date>
+        //    at <h>.<m>.<s>.png") → Captured: date time / From: device
+        //  • anything else → Created: file mtime / From: best-guess device
+        //  • resolution always last. Missing items are omitted.
         const cap = getPlacementCaptureImage(shot, placement);
-        const parts = [];
-        if (cap) {
-            if (cap.width && cap.height) parts.push(`${cap.width} × ${cap.height}`);
-            const devFromName = deviceNameFromFilename(cap.name);
-            if (devFromName) parts.push(devFromName);
-            if (cap.mtimeMs) parts.push(formatDateTime(cap.mtimeMs));
+        const sim = cap ? parseSimulatorScreenshot(cap.name) : null;
+        const line1 = row.querySelector('.mc-line1');
+        const line2 = row.querySelector('.mc-line2');
+        const line3 = row.querySelector('.mc-line3');
+        if (!cap) {
+            line1.textContent = t('No capture assigned');
+            line2.textContent = '';
+            line3.textContent = '';
+        } else {
+            if (sim && sim.ms) {
+                line1.textContent = `${t('Captured at')} ${formatDateTime(sim.ms)}`;
+                line2.textContent = `${t('From')} ${sim.device}`;
+            } else {
+                line1.textContent = cap.mtimeMs ? `${t('Created at')} ${formatDateTime(cap.mtimeMs)}` : '';
+                const devGuess = deviceNameFromFilename(cap.name) ||
+                    guessDeviceFromResolution(cap.width, cap.height);
+                line2.textContent = devGuess ? `${t('From')} ${devGuess}` : '';
+            }
+            line3.textContent = (cap.width && cap.height) ? `${cap.width} × ${cap.height}` : '';
         }
-        row.querySelector('.mc-file').textContent =
-            cap ? (cap.name || t('Capture')) : t('No capture assigned');
-        row.querySelector('.mc-meta').textContent = parts.join(' · ');
-        row.querySelector('.mc-meta').style.display = parts.length ? '' : 'none';
+        line1.parentElement.title = cap ? (cap.name || '') : '';
 
         // Click selects the placement (inspector + canvas frame follow);
-        // the ... button opens the combined mockup menu
+        // buttons handle their own actions
         row.addEventListener('click', (e) => {
-            if (e.target.closest('.row-remove') || e.target.closest('.mc-menu')) return;
+            if (e.target.closest('.mc-header button')) return;
             selectCanvasPlacement(placement);
         });
 
-        // Mockup menu: render mode + device type + clear capture
+        // 2D / 3D mode toggle (hidden for frameless placements)
+        const isFramelessCard = placement.deviceClass === 'none';
+        const modeBtn = row.querySelector('.mc-mode');
+        const mode = placement.renderMode || 'model';
+        modeBtn.style.display = isFramelessCard ? 'none' : '';
+        modeBtn.classList.toggle('is-model', mode === 'model');
+        modeBtn.title = mode === 'model' ? t('Switch to Surface (2D)') : t('Switch to Model (3D)');
+        modeBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            changePlacementMode(placement, mode === 'model' ? 'surface' : 'model');
+        });
+
+        // Portrait / landscape toggle — 2D mode only. Swaps the device
+        // footprint (rotates the frame ±90) and re-fits the capture into
+        // the rotated screen; any legacy rotation is cleared.
+        const orientBtn = row.querySelector('.mc-orient');
+        const isLandscape = placement.screenshot.orientation === 'landscape';
+        orientBtn.style.display = (!isFramelessCard && mode === 'surface') ? '' : 'none';
+        orientBtn.classList.toggle('is-landscape', isLandscape);
+        orientBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            placement.screenshot.rotation = 0;
+            placement.screenshot.orientation = isLandscape ? 'portrait' : 'landscape';
+            renderDevicePlacementList();
+            updateCanvas();
+            saveState();
+            scheduleMockupPreviews();
+            syncUIWithState();
+        });
+
+        // ... menu: device type + clear capture + remove mockup
         row.querySelector('.mc-menu').addEventListener('click', (e) => {
             e.stopPropagation();
             openMockupCardMenu(placement, e.currentTarget);
-        });
-
-        // Remove releases its capture references
-        row.querySelector('.row-remove').addEventListener('click', (e) => {
-            e.stopPropagation();
-            removePlacement(placement);
         });
 
         // Card preview: the device (frame/model) with its capture —
@@ -695,6 +809,41 @@ function renderDevicePlacementList() {
 
 // Device name parsed out of a capture file name (e.g. "Simulator
 // Screenshot - iPhone 16 Pro - ..."). Null when nothing matches.
+// iOS-simulator screenshot file names:
+// "Screenshot <device> <YYYY-MM-DD> at <h>.<m>.<s>.png"
+function parseSimulatorScreenshot(name) {
+    const m = String(name || '').match(
+        /^Screenshot\s+(.+?)\s+(\d{4})-(\d{2})-(\d{2})\s+at\s+(\d{1,2})\.(\d{2})\.(\d{2})\s*([AP]M)?\.png$/i);
+    if (!m) return null;
+    let hour = parseInt(m[5], 10);
+    if (m[8]) {
+        const isPM = /p/i.test(m[8]);
+        if (isPM && hour < 12) hour += 12;
+        if (!isPM && hour === 12) hour = 0;
+    }
+    // Local time from the parsed components; the display format follows
+    // the system locale via toLocaleString (see formatDateTime).
+    const d = new Date(+m[2], +m[3] - 1, +m[4], hour, +m[6], +m[7]);
+    const ms = isNaN(d.getTime()) ? null : d.getTime();
+    return {
+        device: m[1].replace(/_+/g, ' ').trim(),
+        ms
+    };
+}
+
+// Best-effort device name from the capture resolution
+function guessDeviceFromResolution(width, height) {
+    if (!width || !height || typeof matchDeviceClassForCapture !== 'function') return null;
+    const names = {
+        'iphone': 'iPhone', 'iphone-duo': 'iPhone Duo', 'ipad': 'iPad',
+        'mac': 'Mac', 'watch': 'Apple Watch'
+    };
+    try {
+        const m = matchDeviceClassForCapture(width, height);
+        return (m && names[m.group]) || null;
+    } catch (e) { return null; }
+}
+
 function deviceNameFromFilename(name) {
     if (!name) return null;
     const m = String(name).match(
@@ -891,14 +1040,7 @@ function openMockupCardMenu(placement, anchor) {
     };
 
     const isFrameless = placement.deviceClass === 'none';
-    const mode = placement.renderMode || 'model';
 
-    addHeader(t('Render'));
-    if (!isFrameless) {
-        addOpt(t('Surface'), mode === 'surface', () => changePlacementMode(placement, 'surface'));
-        addOpt(t('Model'), mode === 'model', () => changePlacementMode(placement, 'model'));
-        addDivider();
-    }
     addHeader(t('Device'));
     addOpt(t('Automatic'), placement.autoResolved || placement.deviceClass === 'auto',
         () => changePlacementDeviceType(placement, 'auto'));
@@ -913,6 +1055,8 @@ function openMockupCardMenu(placement, anchor) {
         addDivider();
         addOpt(t('Clear capture'), false, () => clearPlacementCapture(placement));
     }
+    addDivider();
+    addOpt(t('Remove Device'), false, () => removePlacement(placement));
 
     positionFixedMenu(menu, anchor, 210);
 }
@@ -922,8 +1066,12 @@ function openMockupCardMenu(placement, anchor) {
 function positionFixedMenu(menu, anchorEl, minWidth = 210) {
     menu.classList.add('open');
     const r = anchorEl.getBoundingClientRect();
-    menu.style.left = r.left + 'px';
-    menu.style.width = Math.max(r.width, minWidth) + 'px';
+    const width = Math.max(r.width, minWidth);
+    // Clamp inside the window on BOTH axes: anchors near the right edge
+    // (mockup card ... buttons) must not push the menu off-screen.
+    const left = Math.min(Math.max(r.left, 8), Math.max(8, window.innerWidth - width - 8));
+    menu.style.left = left + 'px';
+    menu.style.width = width + 'px';
     menu.style.bottom = 'auto';
     const menuH = menu.offsetHeight;
     const maxTop = Math.max(8, window.innerHeight - menuH - 8);
@@ -2197,27 +2345,18 @@ function detectDeviceTypeFromDimensions(w, h) {
 // DOM elements
 const canvas = document.getElementById('preview-canvas');
 const ctx = canvas.getContext('2d');
-const canvasLeft = document.getElementById('preview-canvas-left');
-const ctxLeft = canvasLeft.getContext('2d');
-const canvasRight = document.getElementById('preview-canvas-right');
-const ctxRight = canvasRight.getContext('2d');
-const canvasFarLeft = document.getElementById('preview-canvas-far-left');
-const ctxFarLeft = canvasFarLeft.getContext('2d');
-const canvasFarRight = document.getElementById('preview-canvas-far-right');
-const ctxFarRight = canvasFarRight.getContext('2d');
-const sidePreviewLeft = document.getElementById('side-preview-left');
-const sidePreviewRight = document.getElementById('side-preview-right');
-const sidePreviewFarLeft = document.getElementById('side-preview-far-left');
-const sidePreviewFarRight = document.getElementById('side-preview-far-right');
+
+// Deferred-work timers/flags, declared early: async callbacks (device
+// frame manifest, capture image loads) can fire while the module is
+// still evaluating and must not hit a temporal-dead-zone reference.
+let _stateSaveTimer = null;
+let _gridUnit = 16; // content-px spacing of the workspace dot grid
+let _thumbRefreshTimer = null;
+let _thumbRefreshFull = false;
+let _selectionOverlayRaf = 0;
 const previewStrip = document.querySelector('.preview-strip');
 const canvasWrapper = document.getElementById('canvas-wrapper');
 
-let isSliding = false;
-let skipSidePreviewRender = false;  // Flag to skip re-rendering side previews after pre-render
-
-// Two-finger horizontal swipe to navigate between screenshots
-let swipeAccumulator = 0;
-const SWIPE_THRESHOLD = 50; // Minimum accumulated delta to trigger navigation
 
 // Prevent browser back/forward gesture on the entire canvas area
 canvasWrapper.addEventListener('wheel', (e) => {
@@ -2227,34 +2366,6 @@ canvasWrapper.addEventListener('wheel', (e) => {
     }
 }, { passive: false });
 
-previewStrip.addEventListener('wheel', (e) => {
-    // Only handle horizontal scrolling (two-finger swipe on trackpad)
-    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
-
-    e.preventDefault();
-    e.stopPropagation();
-
-    if (isSliding) return;
-    if (state.screenshots.length <= 1) return;
-
-    swipeAccumulator += e.deltaX;
-
-    if (swipeAccumulator > SWIPE_THRESHOLD) {
-        // Swipe left = go to next screenshot
-        const nextIndex = state.selectedIndex + 1;
-        if (nextIndex < state.screenshots.length) {
-            slideToScreenshot(nextIndex, 'right');
-        }
-        swipeAccumulator = 0;
-    } else if (swipeAccumulator < -SWIPE_THRESHOLD) {
-        // Swipe right = go to previous screenshot
-        const prevIndex = state.selectedIndex - 1;
-        if (prevIndex >= 0) {
-            slideToScreenshot(prevIndex, 'left');
-        }
-        swipeAccumulator = 0;
-    }
-}, { passive: false });
 let suppressSwitchModelUpdate = false;  // Flag to suppress updateCanvas from switchPhoneModel
 const fileInput = document.getElementById('file-input');
 const screenshotList = document.getElementById('screenshot-list');
@@ -2263,9 +2374,10 @@ const noScreenshot = document.getElementById('no-screenshot');
 // IndexedDB for larger storage (can store hundreds of MB vs localStorage's 5-10MB)
 let db = null;
 const DB_NAME = 'AppStoreScreenshotGenerator';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const PROJECTS_STORE = 'projects';
 const META_STORE = 'meta';
+const THUMBS_STORE = 'thumbs';
 
 let currentProjectId = 'default';
 let projects = [{ id: 'default', name: 'Default Project', screenshotCount: 0 }];
@@ -2303,6 +2415,12 @@ function openDatabase() {
                 if (!database.objectStoreNames.contains(META_STORE)) {
                     database.createObjectStore(META_STORE, { keyPath: 'key' });
                 }
+
+                // Persisted sidebar thumbnails (v3): painted instantly on
+                // the next launch, before captures/frames finish loading
+                if (!database.objectStoreNames.contains(THUMBS_STORE)) {
+                    database.createObjectStore(THUMBS_STORE);
+                }
             };
 
             request.onblocked = () => {
@@ -2318,6 +2436,14 @@ function openDatabase() {
 
 // Load project list and current project
 async function loadProjectsMeta() {
+    // One-time migration of the pre-rebrand meta key
+    try {
+        const legacy = localStorage.getItem('shotsunoProjectsMeta');
+        if (legacy && !localStorage.getItem('deerworksProjectsMeta')) {
+            localStorage.setItem('deerworksProjectsMeta', legacy);
+            localStorage.removeItem('shotsunoProjectsMeta');
+        }
+    } catch (e) { /* storage unavailable */ }
     if (!db) return;
 
     return new Promise((resolve) => {
@@ -2361,12 +2487,12 @@ async function loadProjectsMeta() {
 }
 
 // Save project list and current project
-// ===== File-backed projects (.shotsuno) ==========================
+// ===== File-backed projects (.deer) ==========================
 // A project bound to a file keeps the file as the source of truth: every
 // saveState() schedules an atomic write of the full project envelope.
-const SHOTSUNO_FORMAT = 'shotsuno';
-const SHOTSUNO_VERSION = 1;
-const PROJECT_FILE_EXT = '.shotsuno';
+const DEERWORKS_FORMAT = 'deerworks';
+const DEERWORKS_VERSION = 1;
+const PROJECT_FILE_EXT = '.deer';
 
 function getProjectMeta(id = currentProjectId) {
     return projects.find(p => p.id === id) || null;
@@ -2374,8 +2500,8 @@ function getProjectMeta(id = currentProjectId) {
 
 function buildProjectFileJson(record, meta) {
     return JSON.stringify({
-        format: SHOTSUNO_FORMAT,
-        version: SHOTSUNO_VERSION,
+        format: DEERWORKS_FORMAT,
+        version: DEERWORKS_VERSION,
         metadata: {
             createdAt: meta?.fileCreatedAt || new Date().toISOString(),
             modifiedAt: new Date().toISOString(),
@@ -2404,13 +2530,13 @@ function putCurrentRecord(record) {
 }
 
 // ===== Contract package save (Data Contract v1) ===================
-// The .shotsuno path now names a DIRECTORY package (manifest.json,
+// The .deer path now names a DIRECTORY package (manifest.json,
 // Designs/, Captures/, Assets/, Typography/, Localizations/,
 // ScreenshotSets/). Every write runs the full contract validation gate
 // first: a package that fails validation is never written to disk.
 
 function contractEngineAvailable() {
-    return !!(window.ShotsUnoEngine && window.ContractMapping);
+    return !!(window.DeerWorksEngine && window.ContractMapping);
 }
 
 function base64FromText(text) {
@@ -2463,8 +2589,8 @@ async function writeProjectFileToDisk() {
 
     // Validation gate: schema + semantic + resolver + post-resolution +
     // filesystem checks all run against the in-memory package.
-    const mem = window.ShotsUnoEngine.createMemoryAdapter('mem', Object.assign({}, docs, binaries));
-    const result = await window.ShotsUnoEngine.validateProject('mem', mem);
+    const mem = window.DeerWorksEngine.createMemoryAdapter('mem', Object.assign({}, docs, binaries));
+    const result = await window.DeerWorksEngine.validateProject('mem', mem);
     if (result.errors.length > 0) {
         await showContractDiagnostics(
             t('Contract validation failed — the project was not saved'), result.errors, result.warnings);
@@ -2480,7 +2606,7 @@ async function writeProjectFileToDisk() {
         if (kind === 'file') {
             const backup = meta.filePath + '.legacy';
             await invoke('rename_path', { from: meta.filePath, to: backup });
-            showAppAlert(t('Converted the legacy project file to a .shotsuno package.'), 'success');
+            showAppAlert(t('Converted the legacy project file to a .deer package.'), 'success');
         }
     } catch (e) {
         console.warn('legacy conversion check failed:', e);
@@ -2600,7 +2726,7 @@ async function saveProjectNow() {
             const safeName = (meta.name || 'Project').replace(/[\\/:*?"<>|]/g, '-');
             const path = await window.__TAURI__.dialog.save({
                 defaultPath: safeName + PROJECT_FILE_EXT,
-                filters: [{ name: 'ShotsUno Project', extensions: ['shotsuno'] }]
+                filters: [{ name: 'DeerWorks Project', extensions: ['deer', 'shotsuno'] }]
             });
             if (!path) return;
             meta.filePath = path.endsWith(PROJECT_FILE_EXT) ? path : path + PROJECT_FILE_EXT;
@@ -2615,7 +2741,7 @@ async function saveProjectNow() {
     }
 }
 
-// Create a project bound to a .shotsuno file
+// Create a project bound to a .deer file
 async function createProjectFromFile(name, filePath, duplicateFromId, createdAt, watchDir, projectIcon) {
     let id;
     if (duplicateFromId) {
@@ -2638,16 +2764,16 @@ async function createProjectFromFile(name, filePath, duplicateFromId, createdAt,
     return id;
 }
 
-// Open an existing .shotsuno project: directory packages are documents
+// Open an existing .deer project: directory packages are documents
 // (bundles), NOT folders -- a directory-only panel grays them out. File
-// mode + the shotsuno extension filter makes both packages and legacy
+// mode + the deerworks extension filter makes both packages and legacy
 // single-file projects selectable (path_kind dispatches on open).
 async function openProjectFromFile() {
     const selected = await window.__TAURI__.dialog.open({
         multiple: false,
         directory: false,
-        title: t('Open ShotsUno Project Package'),
-        filters: [{ name: 'ShotsUno Project', extensions: ['shotsuno'] }]
+        title: t('Open DeerWorks Project Package'),
+        filters: [{ name: 'DeerWorks Project', extensions: ['deer', 'shotsuno'] }]
     });
     if (!selected) return;
     const filePath = Array.isArray(selected) ? selected[0] : selected;
@@ -2671,21 +2797,24 @@ async function openProjectAtPath(filePath) {
         const text = await window.__TAURI__.core.invoke('read_project_file', { path: filePath });
         let parsed;
         try { parsed = JSON.parse(text); } catch (e) {
-            await showAppAlert(t('This file is not a valid ShotsUno project.'), 'error');
+            await showAppAlert(t('This file is not a valid DeerWorks project.'), 'error');
             return;
         }
-        const isShotsuno = parsed.format === SHOTSUNO_FORMAT && parsed.project;
-        const isLegacyExport = parsed.format === 'shotsuno-project' && parsed.project;
-        if (!isShotsuno && !isLegacyExport) {
-            await showAppAlert(t('This file is not a ShotsUno project.'), 'error');
+        const isDeerworks = parsed.format === DEERWORKS_FORMAT && parsed.project;
+        // Pre-rebrand packages identify as shotsuno / shotsuno-project
+        const isLegacyShotsuno = (parsed.format === 'shotsuno' ||
+            parsed.format === 'shotsuno-project') && parsed.project;
+        const isLegacyExport = parsed.format === 'deerworks-project' && parsed.project;
+        if (!isDeerworks && !isLegacyShotsuno && !isLegacyExport) {
+            await showAppAlert(t('This file is not a DeerWorks project.'), 'error');
             return;
         }
-        if (isShotsuno && parsed.version > SHOTSUNO_VERSION) {
-            await showAppAlert(t('This project was created by a newer version of ShotsUno.'), 'error');
+        if (isDeerworks && parsed.version > DEERWORKS_VERSION) {
+            await showAppAlert(t('This project was created by a newer version of DeerWorks.'), 'error');
             return;
         }
         const record = parsed.project;
-        const baseName = record.name || filePath.split(/[\\/]/).pop().replace(/\.shotsuno$/, '');
+        const baseName = record.name || filePath.split(/[\\/]/).pop().replace(/\.(deer|deerworks)$/, '');
         const name = baseName;
 
         // Identity is the file path: reopening a file refreshes the project
@@ -2733,7 +2862,7 @@ async function openPackageAtPath(packagePath) {
     const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
     const entries = await invoke('read_package_tree', { root: packagePath });
     if (!Array.isArray(entries) || !entries.length) {
-        await showAppAlert(t('This folder is not a ShotsUno project package.'), 'error');
+        await showAppAlert(t('This folder is not a DeerWorks project package.'), 'error');
         return;
     }
     const memFiles = {};
@@ -2751,12 +2880,12 @@ async function openPackageAtPath(packagePath) {
     }
     // The validation adapter must see the image bytes too — filesystem
     // integrity checks read them from the package tree.
-    const adapter = window.ShotsUnoEngine.createMemoryAdapter(
+    const adapter = window.DeerWorksEngine.createMemoryAdapter(
         packagePath, Object.assign({}, memFiles, binaries));
-    const result = await window.ShotsUnoEngine.validateProject(packagePath, adapter);
+    const result = await window.DeerWorksEngine.validateProject(packagePath, adapter);
     if (result.errors.length > 0) {
         await showContractDiagnostics(
-            t('This package is not a valid .shotsuno project'), result.errors, result.warnings);
+            t('This package is not a valid .deer project'), result.errors, result.warnings);
         return;
     }
     if (result.warnings.length > 0) {
@@ -2766,14 +2895,14 @@ async function openPackageAtPath(packagePath) {
     const { record, contractMap } = ContractMapping.deserializePackage(result.project, binaries);
     record.contractMap = contractMap;
     record.contractMap.savedFiles = entries.map(e => e.relPath);
-    record.name = (result.project.manifest.doc.extensions?.shotsuno?.name) || record.name;
+    record.name = (result.project.manifest.doc.extensions?.deerworks?.name) || record.name;
 
     // Identity is the package path: reopening refreshes the bound project.
     const existing = projects.find(p => p.filePath === packagePath);
     const id = existing ? existing.id
         : (record.id && !projects.some(p => p.id === record.id) ? record.id : 'project_' + Date.now());
     record.id = id;
-    const baseName = record.name || packagePath.split(/[\\/]/).pop().replace(/\.shotsuno$/, '');
+    const baseName = record.name || packagePath.split(/[\\/]/).pop().replace(/\.(deer|deerworks)$/, '');
     record.name = baseName;
 
     await putCurrentRecord(record);
@@ -2807,7 +2936,7 @@ function saveProjectsMeta() {
         store.put({ key: 'currentProject', value: currentProjectId });
         // Mirror for the New Project window (separate WKWebView)
         try {
-            localStorage.setItem('shotsunoProjectsMeta',
+            localStorage.setItem('deerworksProjectsMeta',
                 JSON.stringify(projects.map(p => ({ id: p.id, name: p.name, screenshotCount: p.screenshotCount || 0 }))));
         } catch (e) {}
     } catch (e) {
@@ -3065,7 +3194,7 @@ async function renderLibraryList() {
 
         item.addEventListener('dragstart', (e) => {
             e.dataTransfer.effectAllowed = 'copy';
-            e.dataTransfer.setData('application/x-shotsuno-file', f.path);
+            e.dataTransfer.setData('application/x-deerworks-file', f.path);
             e.dataTransfer.setData('text/plain', f.path);
             window.__libraryDragPath = f.path;
         });
@@ -3413,10 +3542,17 @@ function buildInactiveGroupItem(device, shot, index) {
     if (thumbCanvas2) {
         thumbCanvas2._thumbIndex = index;
         thumbCanvas2._thumbSource = groupShots(device);
-        thumbCanvas2._thumbDims = device === 'custom'
+        const baseDims2 = device === 'custom'
             ? { width: state.customWidth || 1290, height: state.customHeight || 2796 }
             : { ...(deviceDimensions[device] || { width: 1290, height: 2796 }) };
+        const shotOri = (shot.orientation === 'landscape' || shot.orientation === 'portrait')
+            ? shot.orientation
+            : (group.orientation || dimensionsOrientation(baseDims2));
+        thumbCanvas2._thumbDims = orientedCanvasDimensions(baseDims2, shotOri);
         paintCachedThumb(thumbCanvas2, shot);
+        // Fresh launch: no in-memory cache — paint the persisted thumb
+        // immediately, then the live render replaces it once assets load
+        hydrateThumbFromIdb(thumbCanvas2, thumbCacheKey(shot));
     }
     markDuoFoldedThumb(item.querySelector('.screenshot-thumb'));
 
@@ -3658,7 +3794,7 @@ function updateProjectSelector() {
         empty.className = 'projects-empty';
         empty.innerHTML = `
             <p class="projects-empty-title">${t('No project open')}</p>
-            <p class="projects-empty-hint">${t('Create a new project or open an existing .shotsuno file.')}</p>
+            <p class="projects-empty-hint">${t('Create a new project or open an existing .deer file.')}</p>
             <button class="add-btn" id="empty-new-project-btn">${t('New Project')}</button>`;
         empty.querySelector('#empty-new-project-btn').addEventListener('click', () => {
             if (window.__TAURI__) {
@@ -3823,7 +3959,7 @@ async function init() {
             clearTimeout(_libraryRefreshTimer);
             _libraryRefreshTimer = setTimeout(() => renderLibraryList(), 200);
         });
-        // A .shotsuno file was opened from Finder / double-clicked
+        // A .deer file was opened from Finder / double-clicked
         window.__TAURI__?.event.listen('open-project-file', (e) => {
             const p = e.payload?.path;
             if (p) openProjectAtPath(p);
@@ -4376,12 +4512,23 @@ function normalizeCaptureStructures() {
     state.captures.forEach(c => {
         if (!c.image) {
             c.image = new Image();
+            // When the pixels arrive, every row thumb can finally render —
+            // a selected-only pass would leave the other rows blank until
+            // clicked (the startup blank-thumbnail bug)
+            c.image.onload = () => scheduleThumbnailRefresh(false);
             c.image.src = c.src;
         }
     });
 
     Object.entries(state.deviceGroups).forEach(([dev, group]) => {
+        const groupOrientation = group.orientation ||
+            dimensionsOrientation(deviceDimensions[dev] || { width: 1290, height: 2796 });
         (group.screenshots || []).forEach(shot => {
+            // Per-screenshot orientation (new); legacy records inherit the
+            // group's orientation
+            if (shot.orientation !== 'portrait' && shot.orientation !== 'landscape') {
+                shot.orientation = groupOrientation;
+            }
             // Default render mode per placement (legacy records have none)
             (shot.devices || []).forEach(d => {
                 d.renderMode = d.renderMode ||
@@ -4632,7 +4779,7 @@ function openRenameProjectModal(projectId = currentProjectId) {
 }
 
 // Close a project: removes it from the sidebar list immediately (no
-// confirmation). The .shotsuno file stays on disk and can be reopened.
+// confirmation). The .deer file stays on disk and can be reopened.
 async function closeProject(projectId = currentProjectId) {
     const index = projects.findIndex(p => p.id === projectId);
     if (index === -1) return;
@@ -5315,7 +5462,7 @@ function setupElementEventListeners() {
             if (!el.texts) el.texts = {};
             el.texts[state.currentLanguage] = textInput.value;
             el.text = textInput.value; // sync for backwards compat
-            updateCanvas();
+            scheduleCanvasRender();
             updateElementsList();
         });
     }
@@ -5395,8 +5542,11 @@ function setupElementCanvasDrag() {
 
     function getCanvasCoords(e) {
         const rect = previewCanvas.getBoundingClientRect();
-        const scaleX = previewCanvas.width / rect.width;
-        const scaleY = previewCanvas.height / rect.height;
+        // Map to LOGICAL canvas units (dims) — the buffer may be
+        // supersampled (dims x k) but all hit tests/drag math run in dims
+        const __dims = getCanvasDimensions();
+        const scaleX = __dims.width / rect.width;
+        const scaleY = __dims.height / rect.height;
         const clientX = e.touches ? e.touches[0].clientX : e.clientX;
         const clientY = e.touches ? e.touches[0].clientY : e.clientY;
         return {
@@ -5509,7 +5659,18 @@ function setupElementCanvasDrag() {
             activeSnapGuides = { x: null, y: null };
             canvasWrapper.classList.remove('element-dragging');
             previewCanvas.style.cursor = '';
+            // Alignment guides live in the overlay now — hide them as
+            // soon as the drag ends (updateCanvas alone won't: with no
+            // device selected drawSnapGuides returns before hiding)
+            if (typeof setSnapGuideVisibility === 'function') {
+                setSnapGuideVisibility(false, false);
+            }
             updateCanvas(); // redraw without guides
+        }
+        if (draggingTextBlock) {
+            if (typeof setSnapGuideVisibility === 'function') {
+                setSnapGuideVisibility(false, false);
+            }
         }
     }
 
@@ -5545,8 +5706,18 @@ function setupElementCanvasDrag() {
         if (!rect || rect.w <= 0 || rect.h <= 0) return;
         const center = getFrameCenter(rect);
         const rotation = rect.rotation || 0;
-        const signX = handle.includes('w') ? 1 : -1;
-        const signY = handle.includes('n') ? 1 : -1;
+        // Edge-mid handles anchor on the opposite edge's midpoint (the
+        // other axis sign is 0 so that axis stays centred); corner
+        // handles anchor on the opposite corner as before.
+        const isEdge = handle === 'n' || handle === 's' || handle === 'e' || handle === 'w';
+        // The anchor sits on the OPPOSITE edge's midpoint: e -> west edge
+        // centre, w -> east, n -> south, s -> north
+        const signX = isEdge
+            ? (handle === 'w' ? 1 : (handle === 'e' ? -1 : 0))
+            : (handle.includes('w') ? 1 : -1);
+        const signY = isEdge
+            ? (handle === 'n' ? 1 : (handle === 's' ? -1 : 0))
+            : (handle.includes('n') ? 1 : -1);
 
         if (selectedDevice) {
             resizingSelection = {
@@ -5694,8 +5865,19 @@ function setupElementCanvasDrag() {
 
         if (r.kind === 'device') {
             const local = getFrameLocalPoint(coords, center, rotation);
-            const ratioX = Math.abs(local.x - r.signX * r.startW / 2) / Math.max(r.startW, 1);
-            const ratioY = Math.abs(local.y - r.signY * r.startH / 2) / Math.max(r.startH, 1);
+            let ratioX, ratioY;
+            if (r.handle === 'n' || r.handle === 's') {
+                // Edge handles scale UNIFORMLY: the aspect ratio is locked,
+                // the drag distance projects onto the handle's axis only
+                ratioY = Math.abs(local.y - r.signY * r.startH / 2) / Math.max(r.startH, 1);
+                ratioX = ratioY;
+            } else if (r.handle === 'e' || r.handle === 'w') {
+                ratioX = Math.abs(local.x - r.signX * r.startW / 2) / Math.max(r.startW, 1);
+                ratioY = ratioX;
+            } else {
+                ratioX = Math.abs(local.x - r.signX * r.startW / 2) / Math.max(r.startW, 1);
+                ratioY = Math.abs(local.y - r.signY * r.startH / 2) / Math.max(r.startH, 1);
+            }
             const newScale = Math.min(150, Math.max(20, r.startScale * Math.max(ratioX, ratioY)));
             const applied = newScale / r.startScale;
             const imgW = r.startW * applied;
@@ -5860,6 +6042,35 @@ function setupElementCanvasDrag() {
         startTextBlockMove(kind, coords, blocks);
     }
 
+    // Double-click: jump the right sidebar to the matching panel — Text
+    // for text content, Mockups for a device placement
+    previewCanvas.addEventListener('dblclick', (e) => {
+        const coords = getCanvasCoords(e);
+        const dims = getCanvasDimensions();
+
+        // Text elements -> Text tab; emoji/graphic/icon -> Elements tab
+        const el = hitTestElements(coords.x, coords.y);
+        if (el) {
+            const tabName = el.type === 'text' ? 'text' : 'elements';
+            const tab = document.querySelector(`.app-toolbar .tab[data-tab="${tabName}"]`);
+            if (tab && !tab.classList.contains('active')) tab.click();
+            return;
+        }
+
+        // Screenshot-level headline / subheadline -> Text tab
+        const blocks = getTextBlockRects(dims);
+        if ((blocks?.sub && pointInFrame(coords, blocks.sub)) ||
+            (blocks?.headline && pointInFrame(coords, blocks.headline))) {
+            document.querySelector('.app-toolbar .tab[data-tab="text"]')?.click();
+            return;
+        }
+
+        // Device placements -> Mockups tab
+        if (hitTestPlacementAt(coords.x, coords.y)) {
+            document.querySelector('.app-toolbar .tab[data-tab="screenshot"]')?.click();
+        }
+    });
+
     previewCanvas.addEventListener('mousedown', (e) => {
         const coords = getCanvasCoords(e);
         const dims = getCanvasDimensions();
@@ -6008,9 +6219,14 @@ function setupElementCanvasDrag() {
                 const deviceRect = getDeviceRect(dims);
                 const deviceHit = deviceRect && pointInFrame(coords, deviceRect);
                 hover = !!(popoutHit || hit || blockHit || deviceHit);
-                if (hover) cursor = 'grab';
+                // Four-way arrow: anything draggable (device, text block,
+                // element, popout) under the pointer. Inline cursor styles
+                // are dead under the global `cursor: auto !important`
+                // rule, so the wrapper class carries the cursor.
+                if (hover) cursor = 'move';
             }
             previewCanvas.style.cursor = cursor;
+            canvasWrapper.classList.toggle('cursor-move', hover && !handle);
             canvasWrapper.classList.toggle('element-hover', hover);
             return;
         }
@@ -6175,11 +6391,10 @@ function setupElementCanvasDrag() {
     // overlay/canvas listeners above stay as fallbacks; the
     // resizingSelection guard prevents double starts.)
     window.addEventListener('mousedown', (e) => {
-        // A stale 3D-drag flag (lost pointerup) permanently locks handle
-        // resizing behind this guard. A genuine 3D drag cannot coexist
-        // with a fresh press ON A HANDLE — the three.js pointerdown
-        // explicitly excludes handles — so recover instead of bailing.
-        if (window.__threeDeviceDragging) window.__threeDeviceDragging = false;
+        // Note: no __threeDeviceDragging recovery here — a real press ON
+        // A HANDLE cannot coexist with a running 3D drag (the three.js
+        // pointerdown excludes handles), and the drag flag is cleared
+        // reliably by the pointer capture + window release fallbacks.
         if (rotatingSelection || resizingSelection || draggingTextBlock) return;
         if (e.target.closest?.('#placement-type-menu, #placement-picker, .placement-toolbar')) return;
         const coords = getCanvasCoords(e);
@@ -6202,46 +6417,122 @@ function setupElementCanvasDrag() {
 // Draw snap guide lines over the canvas while a dragged object sits on the
 // horizontal/vertical center. Covers element drags, popout drags and the
 // three.js device drag (the latter calls in after its own updateCanvas).
+function setSnapGuideVisibility(showX, showY) {
+    if (!showX && !showY) hideSnapGuides();
+}
+
+function hideSnapGuides() {
+    const overlay = document.getElementById('canvas-selection-overlay');
+    if (!overlay) return;
+    const g = overlay.querySelector('.active-guides');
+    if (g) g.remove();
+}
+
+// Alignment guide targets: canvas edge margins (0 / 16pt), width
+// fractions, and the center lines.
+function computeDeviceGuides(rect, dims) {
+    const tol = 5; // canvas pt
+    const w = dims.width, h = dims.height;
+    const left = rect.x, right = rect.x + rect.w;
+    const top = rect.y, bottom = rect.y + rect.h;
+    const cx = left + rect.w / 2;
+    const cy = top + rect.h / 2;
+    const guides = [];
+    // Device center ↔ canvas center (center-to-center alignment, same
+    // ±1.5% band as the snap)
+    const centerTol = Math.max(5, w * 0.015);
+    const centerTolH = Math.max(5, h * 0.015);
+    if (Math.abs(cx - w / 2) <= centerTol) guides.push({ axis: 'v', pos: w / 2, label: '宽度中心线' });
+    if (Math.abs(cy - h / 2) <= centerTolH) guides.push({ axis: 'h', pos: h / 2, label: '高度中心线' });
+    const vTargets = [
+        [0, '左边界'], [16, '16pt'],
+        [w / 3, '1/3 宽度'], [w * 0.4, '40% 宽度'], [w / 2, '宽度中心线'],
+        [w * 0.6, '60% 宽度'], [w * 2 / 3, '2/3 宽度'],
+        [w - 16, '16pt'], [w, '右边界'],
+    ];
+    for (const [pos, label] of vTargets) {
+        if (Math.abs(left - pos) <= tol || Math.abs(right - pos) <= tol) {
+            guides.push({ axis: 'v', pos, label });
+        }
+    }
+    const hTargets = [
+        [0, '上边界'], [16, '16pt'], [h / 2, '高度中心线'],
+        [h - 16, '16pt'], [h, '下边界'],
+    ];
+    for (const [pos, label] of hTargets) {
+        if (Math.abs(top - pos) <= tol || Math.abs(bottom - pos) <= tol) {
+            guides.push({ axis: 'h', pos, label });
+        }
+    }
+    return guides;
+}
+
+const GUIDE_COLOR = '#ff2d78'; // hot pink — clearly distinct from the blue selection frame
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function renderGuideList(overlay, dims, guides) {
+    const old = overlay.querySelector('.active-guides');
+    if (old) old.remove();
+    if (!guides.length) return;
+    const scale = selectionScreenScale(dims);
+    const sw = Math.max(1, 1 / scale);
+    const fs = 9 / scale;
+    const pad = 6 / scale;
+    const g = document.createElementNS(SVG_NS, 'g');
+    g.setAttribute('class', 'active-guides');
+    for (const gd of guides) {
+        const line = document.createElementNS(SVG_NS, 'line');
+        line.setAttribute('stroke', GUIDE_COLOR);
+        line.setAttribute('stroke-width', sw);
+        const labels = [];
+        if (gd.axis === 'v') {
+            line.setAttribute('x1', gd.pos); line.setAttribute('y1', 0);
+            line.setAttribute('x2', gd.pos); line.setAttribute('y2', dims.height);
+            // Labels OUTSIDE the canvas: above the top edge, below the bottom
+            labels.push([gd.pos, -pad, 'middle', 'alphabetic']);
+            labels.push([gd.pos, dims.height + fs * 1.1, 'middle', 'alphabetic']);
+        } else {
+            line.setAttribute('x1', 0); line.setAttribute('y1', gd.pos);
+            line.setAttribute('x2', dims.width); line.setAttribute('y2', gd.pos);
+            // Labels OUTSIDE the canvas: left of the left edge, right of the right
+            labels.push([-pad, gd.pos, 'end', 'middle']);
+            labels.push([dims.width + pad, gd.pos, 'start', 'middle']);
+        }
+        g.appendChild(line);
+        for (const [tx, ty, anchor, baseline] of labels) {
+            const t = document.createElementNS(SVG_NS, 'text');
+            t.setAttribute('x', tx); t.setAttribute('y', ty);
+            t.setAttribute('fill', GUIDE_COLOR);
+            t.setAttribute('fill-opacity', '0.6');
+            t.setAttribute('font-size', fs);
+            t.setAttribute('text-anchor', anchor);
+            t.setAttribute('dominant-baseline', baseline);
+            t.textContent = gd.label;
+            g.appendChild(t);
+        }
+    }
+    overlay.appendChild(g);
+}
+
 function drawSnapGuides() {
     const dims = getCanvasDimensions();
-    let snapX = false;
-    let snapY = false;
+    const overlay = document.getElementById('canvas-selection-overlay');
+    if (!overlay || overlay.style.display === 'none') return;
 
+    let guides = [];
     if (draggingElement) {
         const el = draggingElement.isPopout ? getSelectedPopout() : getSelectedElement();
         if (!el) return;
-        snapX = Math.abs(el.x - 50) < 0.01;
-        snapY = Math.abs(el.y - 50) < 0.01;
+        if (Math.abs(el.x - 50) < 0.01) guides.push({ axis: 'v', pos: dims.width / 2, label: '宽度中心线' });
+        if (Math.abs(el.y - 50) < 0.01) guides.push({ axis: 'h', pos: dims.height / 2, label: '高度中心线' });
     } else if (selectedDevice && window.__threeDeviceDragging) {
-        const ss = getScreenshotSettings();
-        snapX = Math.abs(ss.x || 0) < 0.01;
-        snapY = Math.abs(ss.y || 0) < 0.01;
+        guides = computeDeviceGuides(getDeviceRect(dims), dims);
     } else {
+        hideSnapGuides();
         return;
     }
-
-    // Guides render into the selection overlay (constant screen width),
-    // positioned in canvas units via the overlay's viewBox.
-    const overlay = document.getElementById('canvas-selection-overlay');
-    if (!overlay || overlay.style.display === 'none') return;
-    const gx = overlay.querySelector('.snap-guide-x');
-    const gy = overlay.querySelector('.snap-guide-y');
-    if (!gx || !gy) return;
-    const scale = selectionScreenScale(dims);
-
-    const setGuide = (el, visible, x1, y1, x2, y2) => {
-        if (!visible) { el.setAttribute('opacity', '0'); return; }
-        el.setAttribute('opacity', '1');
-        el.setAttribute('x1', x1); el.setAttribute('y1', y1);
-        el.setAttribute('x2', x2); el.setAttribute('y2', y2);
-        el.setAttribute('stroke-width', Math.max(1, 1.5 / scale));
-        el.setAttribute('stroke-dasharray', `${12 / scale} ${8 / scale}`);
-    };
-
-    setGuide(gx, snapX, Math.round(dims.width * 0.5), 0, Math.round(dims.width * 0.5), dims.height);
-    setGuide(gy, snapY, 0, Math.round(dims.height * 0.5), dims.width, Math.round(dims.height * 0.5));
-
-    ctx.restore();
+    if (!guides.length) { hideSnapGuides(); return; }
+    renderGuideList(overlay, dims, guides);
 }
 
 // ===== Canvas selection (device / text blocks / elements / popouts) ====
@@ -6434,11 +6725,25 @@ function getDeviceRect(dims, placement) {
             : (asset ? 0.6873 : null);
         if (!aspect) return null;
         const scale = (ss.scale || 70) / 100;
-        let w = dims.width * scale;
-        let h = w / aspect;
-        if (h > dims.height * scale) {
-            h = dims.height * scale;
-            w = h * aspect;
+        // The frame is drawn in its NATURAL orientation, rotated ±90 only
+        // when the requested orientation differs from the frame's natural
+        // one — mirror drawPlacementSurface exactly.
+        const frameNatural = aspect > 1 ? 'landscape' : 'portrait';
+        const requested = ss.orientation ||
+            (dims.width > dims.height ? 'landscape' : 'portrait');
+        const needRotate = frameNatural !== requested;
+        let w, h;
+        if (!needRotate) {
+            w = dims.width * scale;
+            h = w / aspect;
+            if (h > dims.height * scale) {
+                h = dims.height * scale;
+                w = h * aspect;
+            }
+        } else {
+            // Rotated footprint: the frame's long side becomes the width
+            w = dims.height * scale;
+            h = w * aspect;
         }
         const moveX = (dims.width + w) / 2;
         const moveY = (dims.height + h) / 2;
@@ -6624,9 +6929,9 @@ function getSelectionHandles() {
     if (selectedPopoutId) return ['nw', 'ne', 'sw', 'se', 'rotate'];
     const placement = getActivePlacement();
     if (selectedDevice && placementRenderPipeline(getCurrentScreenshot(), placement, placement.screenshot) !== 'model3d') {
-        return ['nw', 'ne', 'sw', 'se', 'rotate'];
+        return ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w', 'rotate'];
     }
-    return ['nw', 'ne', 'sw', 'se'];
+    return ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w'];
 }
 
 function getSelectionHandlePositions(rect, dims) {
@@ -6639,6 +6944,8 @@ function getSelectionHandlePositions(rect, dims) {
         se: getFramePoint(rect, halfW, halfH),
         w: getFramePoint(rect, -halfW, 0),
         e: getFramePoint(rect, halfW, 0),
+        n: getFramePoint(rect, 0, -halfH),
+        s: getFramePoint(rect, 0, halfH),
         rotate: getFramePoint(rect, 0, -halfH - getSelectionRotationOffset(dims))
     };
     return pts;
@@ -6666,6 +6973,9 @@ function getSelectionHandleCursor(handle, rotation = 0) {
     const verticalish = r > 45 && r < 135;
     if (handle === 'w' || handle === 'e') {
         return verticalish ? 'ns-resize' : 'ew-resize';
+    }
+    if (handle === 'n' || handle === 's') {
+        return verticalish ? 'ew-resize' : 'ns-resize';
     }
     const nwseHandle = handle === 'nw' || handle === 'se';
     return (nwseHandle !== verticalish) ? 'nwse-resize' : 'nesw-resize';
@@ -6729,8 +7039,7 @@ function drawSelectionOverlay() {
     // The stub line above the top edge only exists when there is a rotate
     // handle to connect to (3D models have no rotate handle)
     const hasRotateHandle = handleIds.includes('rotate');
-    const guidesPresent = !!overlay.querySelector('.snap-guide-x');
-    const structureMatches = !!frameEl && (!!rotateLineEl === hasRotateHandle) && guidesPresent &&
+    const structureMatches = !!frameEl && (!!rotateLineEl === hasRotateHandle) &&
         overlay.dataset.handleSize === sizeKey &&
         existing.length === handleIds.length &&
         [...existing].every((el, i) => el.getAttribute('data-selection-handle') === handleIds[i]);
@@ -6744,12 +7053,6 @@ function drawSelectionOverlay() {
             svg += `<line class="selection-rotate-line" stroke="rgba(10, 132, 255, 0.65)"
                 stroke-width="${Math.max(1, strokeW * 0.5)}" pointer-events="none"/>`;
         }
-        svg += `<line class="snap-guide-x" stroke="rgba(120, 170, 255, 0.45)"
-            stroke-width="${Math.max(1, 1.5 / scale)}" stroke-dasharray="${12 / scale} ${8 / scale}"
-            opacity="0" pointer-events="none"/>`;
-        svg += `<line class="snap-guide-y" stroke="rgba(120, 170, 255, 0.45)"
-            stroke-width="${Math.max(1, 1.5 / scale)}" stroke-dasharray="${12 / scale} ${8 / scale}"
-            opacity="0" pointer-events="none"/>`;
         for (const id of handleIds) {
             if (id === 'rotate') {
                 const iconScale = (handleSize * 0.62) / 24;
@@ -6852,7 +7155,6 @@ function positionSelectionOverlay() {
         `${-marginX} ${-marginY} ${dims.width + 2 * marginX} ${dims.height + 2 * marginY}`);
 }
 
-let _selectionOverlayRaf = 0;
 function scheduleSelectionOverlaySync() {
     if (_selectionOverlayRaf) return;
     let lastViewKey = '';
@@ -6868,11 +7170,16 @@ function scheduleSelectionOverlaySync() {
         const viewKey = cr.width + 'x' + cr.height + '@' + Math.round(cr.left) + ',' + Math.round(cr.top);
         if (viewKey !== lastViewKey) {
             lastViewKey = viewKey;
-            drawSelectionOverlay();
+            drawSelectionOverlay(); // schedules its own next tick
         } else {
             positionSelectionOverlay();
         }
-        _selectionOverlayRaf = requestAnimationFrame(tick);
+        // Exactly ONE self-rescheduling chain: drawSelectionOverlay may
+        // already have queued the next tick — scheduling again here would
+        // double the pending callbacks every frame (exponential freeze).
+        if (!_selectionOverlayRaf) {
+            _selectionOverlayRaf = requestAnimationFrame(tick);
+        }
     };
     _selectionOverlayRaf = requestAnimationFrame(tick);
 }
@@ -6885,6 +7192,10 @@ function clearCanvasSelection() {
     selectedTextBlock = null;
     selectedElementId = null;
     selectedPopoutId = null;
+    if (window.__centerSnapBand) {
+        window.__centerSnapBand.x = false;
+        window.__centerSnapBand.y = false;
+    }
     updateElementsList();
     updateElementProperties();
     updatePopoutsList();
@@ -6935,16 +7246,18 @@ function hitTestPlacementAt(canvasX, canvasY) {
 window.__hitTestDevice = function (clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return false;
-    const cx = (clientX - rect.left) * canvas.width / rect.width;
-    const cy = (clientY - rect.top) * canvas.height / rect.height;
+    const dims = getCanvasDimensions();
+    const cx = (clientX - rect.left) * dims.width / rect.width;
+    const cy = (clientY - rect.top) * dims.height / rect.height;
     return !!hitTestPlacementAt(cx, cy);
 };
 
 window.__hitTestSelectionHandle = function (clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
-    const cx = (clientX - rect.left) * canvas.width / rect.width;
-    const cy = (clientY - rect.top) * canvas.height / rect.height;
+    const dims = getCanvasDimensions();
+    const cx = (clientX - rect.left) * dims.width / rect.width;
+    const cy = (clientY - rect.top) * dims.height / rect.height;
     return hitTestSelectionHandle(cx, cy);
 };
 
@@ -6952,28 +7265,28 @@ window.__hitTestSelectionHandle = function (clientX, clientY) {
 // within 1.5% of the canvas size — the same proximity the element drag
 // snaps with; called from the three.js drag handler before the slider
 // sync, and mirrored by the guides in drawSnapGuides.
-// Snap once on entering the center band, then STAY snapped (hysteresis
-// 1.6x) until the pointer clearly leaves — re-forcing the snap on every
-// move made the device oscillate between the pointer and the center line.
-window.__snapDeviceToCenter = function (ss, snap) {
+// Center guides + snap-on-release: while dragging, the device follows the
+// mouse freely; entering the center band only SHOWS the guide lines (the
+// band flags below). The actual snap happens once, on mouse-up — see
+// three-renderer endCanvasDrag.
+window.__centerSnapBand = { x: false, y: false };
+window.__snapDeviceToCenter = function (ss) {
     const dims = getCanvasDimensions();
     const deviceRect = getDeviceRect(dims);
-    if (!deviceRect) return;
-    const tol = 0.015;
-    const hyst = tol * 1.6;
-    const offX = Math.abs(deviceRect.cx - dims.width / 2) / dims.width;
-    const offY = Math.abs(deviceRect.cy - dims.height / 2) / dims.height;
-    if (snap) {
-        if (!snap.x && offX <= tol) { ss.x = 0; snap.x = true; }
-        else if (snap.x && offX > hyst) snap.x = false;
-        else if (snap.x) ss.x = 0;
-        if (!snap.y && offY <= tol) { ss.y = 0; snap.y = true; }
-        else if (snap.y && offY > hyst) snap.y = false;
-        else if (snap.y) ss.y = 0;
-    } else {
-        if (offX <= tol) ss.x = 0;
-        if (offY <= tol) ss.y = 0;
+    if (!deviceRect) {
+        window.__centerSnapBand.x = false;
+        window.__centerSnapBand.y = false;
+        return;
     }
+    // ±1.5% of the canvas width — the center-to-center alignment band
+    // (restored; ±5pt proved too tight for centering by hand)
+    const tol = Math.max(5, dims.width * 0.015);
+    window.__centerSnapBand.x =
+        Math.abs(deviceRect.cx - dims.width / 2) <= tol;
+    window.__centerSnapBand.y =
+        Math.abs(deviceRect.cy - dims.height / 2) <= tol;
+    window.__centerSnapBand.placementId =
+        selectedPlacementId || (getActivePlacement()?.id ?? null);
 };
 
 // ===== Popouts Tab UI =====
@@ -7247,8 +7560,9 @@ function setupCropPreviewDrag() {
 
     function getCropCanvasCoords(e) {
         const rect = previewCanvas.getBoundingClientRect();
-        const scaleX = previewCanvas.width / rect.width;
-        const scaleY = previewCanvas.height / rect.height;
+        const __dims = getCanvasDimensions();
+        const scaleX = __dims.width / rect.width;
+        const scaleY = __dims.height / rect.height;
         const clientX = e.touches ? e.touches[0].clientX : e.clientX;
         const clientY = e.touches ? e.touches[0].clientY : e.clientY;
         return {
@@ -7914,12 +8228,63 @@ function setupEventListeners() {
     })();
     let canvasPanX = 0;
     let canvasPanY = 0;
+    let _zoomSettleTimer = null;
+    let _lastAppliedZoom = null;
     function applyCanvasZoom() {
         // The view transform goes on the whole preview strip, so the main
         // canvas AND the side previews zoom/pan together (the strip is the
         // shared positioning context for all five canvases)
         const strip = document.querySelector('.preview-strip');
-        if (strip) strip.style.transform = `translate(${canvasPanX}px, ${canvasPanY}px) scale(${canvasZoom})`;
+        if (strip) {
+            strip.style.transform = `translate(${canvasPanX}px, ${canvasPanY}px) scale(${canvasZoom})`;
+            // The dot grid rides the same transform: the canvas stays
+            // pinned to the grid while panning/zooming (transform-only,
+            // so it never costs a repaint)
+            const dots = document.getElementById('dot-grid');
+            if (dots) {
+                // Grid unit folding: the on-screen spacing (unit x zoom)
+                // is kept inside [8, 32] px — crossing a threshold halves
+                // / doubles the logical unit, which removes / inserts
+                // intermediate dots. The dot SIZE never changes (absolute
+                // px gradient stops), and the whole field rides the pan.
+                let spacing = _gridUnit * canvasZoom;
+                while (spacing >= 32) { _gridUnit /= 2; spacing /= 2; }
+                while (spacing < 8) { _gridUnit *= 2; spacing *= 2; }
+                dots.style.backgroundSize = `${spacing}px ${spacing}px`;
+                dots.style.backgroundPosition = `${canvasPanX}px ${canvasPanY}px`;
+            }
+            // Only a ZOOM change needs the blurry fast path: panning keeps
+            // the same display demand, so the existing raster stays sharp.
+            const scaleChanged = _lastAppliedZoom !== null &&
+                Math.abs(canvasZoom - _lastAppliedZoom) > 1e-6;
+            _lastAppliedZoom = canvasZoom;
+            if (!scaleChanged) return;
+            // Gesture path: GPU-only transform (no per-step re-raster).
+            // ~220ms after the LAST zoom change, drop the hint so the
+            // compositor re-rasters at the final scale — the capture
+            // becomes crisp again while zooming stays smooth.
+            strip.classList.add('view-zooming');
+            clearTimeout(_zoomSettleTimer);
+            _zoomSettleTimer = setTimeout(() => {
+                strip.classList.remove('view-zooming');
+                // Crispness at rest: size the canvas buffer to the zoomed
+                // display demand (capped at 2x) and re-render once.
+                try {
+                    const dims = getCanvasDimensions();
+                    const dpr = window.devicePixelRatio || 1;
+                    const cssW = parseFloat(canvas.style.width) || canvas.getBoundingClientRect().width;
+                    // 1.15 sharpness margin: the buffer must EXCEED the
+                    // display demand, otherwise the GPU upscale softens
+                    // text and thin edges (visible from ~1.5x zoom)
+                    const need = cssW * dpr * canvasZoom * 1.15;
+                    const want = Math.min(2, Math.max(1, Math.ceil(need / dims.width)));
+                    if (want !== _viewSuperSample) {
+                        _viewSuperSample = want;
+                        updateCanvas();
+                    }
+                } catch (e) { /* keep the previous buffer on failure */ }
+            }, 220);
+        }
         const wrapper = document.getElementById('canvas-wrapper');
         if (wrapper && wrapper.style.transform) wrapper.style.transform = '';
         // The empty-group overlay is UI chrome, not canvas content: counter
@@ -7927,16 +8292,36 @@ function setupEventListeners() {
         // centred on the (zoomed) canvas.
         const emptyHost = document.getElementById('no-screenshot');
         if (emptyHost) {
-            emptyHost.style.transform = `scale(${1 / canvasZoom})`;
-            emptyHost.style.transformOrigin = '50% 50%';
+            // Keep the CSS centering translate(-50%,-50%) — replacing the
+            // whole transform dropped it and shifted the empty state
+            // right/down whenever zoom != 1
+            emptyHost.style.transform = `translate(-50%, -50%) scale(${1 / canvasZoom})`;
         }
-        const level = document.getElementById('canvas-zoom-level');
+        const level = document.getElementById('canvas-zoom-level-text');
         if (level) level.textContent = Math.round(canvasZoom * 100) + '%';
         try { localStorage.setItem('canvasZoom', String(canvasZoom)); } catch (e) { /* ignore */ }
+        // keep the sidebar-resize pin in sync with deliberate zoom/pan
+        if (typeof window.__resetCanvasPin === 'function') window.__resetCanvasPin();
     }
     applyCanvasZoom();
-    function setCanvasZoom(z) {
+    function setCanvasZoom(z, anchorX, anchorY) {
+        const prev = canvasZoom;
         canvasZoom = Math.min(4, Math.max(0.25, z));
+        // Zoom anchored at the pointer: the content point under the
+        // cursor stays put while the scale changes. The strip's CSS
+        // transform-origin is its center, so the screen-space center is
+        // invariant and the pan needs (P - C) * (z_prev - z_new) of
+        // compensation, with P the cursor in base (untransformed) px.
+        if (anchorX != null && prev !== canvasZoom) {
+            const strip = document.querySelector('.preview-strip');
+            if (strip) {
+                const r = strip.getBoundingClientRect();
+                const cx = r.left + r.width / 2;
+                const cy = r.top + r.height / 2;
+                canvasPanX += ((anchorX - cx - canvasPanX) / prev) * (prev - canvasZoom);
+                canvasPanY += ((anchorY - cy - canvasPanY) / prev) * (prev - canvasZoom);
+            }
+        }
         applyCanvasZoom();
     }
     // Ctrl+drag panning (called from the canvas pointer handlers while the
@@ -7948,20 +8333,160 @@ function setupEventListeners() {
     };
     window.appZoomIn = () => setCanvasZoom(canvasZoom * 1.15);
     window.appZoomOut = () => setCanvasZoom(canvasZoom / 1.15);
+    // Panel resizes must not move the canvas: the strip is centre-anchored
+    // on the canvas AREA, so track the area's centre and compensate the
+    // pan by the centre delta. (Compensating only by width/2 assumed the
+    // area's LEFT edge never moved — dragging the LEFT sidebar also shifts
+    // the area's x, which made the canvas slide instead of staying put.)
+    // Sidebar-resize pin: keep the canvas where it is on screen when the
+    // canvas-area box changes (sidebar drag). Measures the CANVAS's own
+    // rect — never the column width. The preview scale stays height-only;
+    // this only compensates the flex-centering shift the layout applies.
+    {
+        const areaEl = document.querySelector('.canvas-area');
+        if (areaEl && typeof ResizeObserver !== 'undefined') {
+            const canvasCentre = () => {
+                const r = canvas.getBoundingClientRect();
+                return [r.left + r.width / 2, r.top + r.height / 2];
+            };
+            let pinned = canvasCentre();
+            window.__resetCanvasPin = () => { pinned = canvasCentre(); };
+            new ResizeObserver(() => {
+                const cur = canvasCentre();
+                const dx = pinned[0] - cur[0];
+                const dy = pinned[1] - cur[1];
+                if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+                canvasPanX += dx;
+                canvasPanY += dy;
+                applyCanvasZoom(); // also refreshes the pin
+            }).observe(areaEl);
+        }
+    }
     window.appZoomReset = () => {
         canvasPanX = 0;
         canvasPanY = 0;
         setCanvasZoom(1);
     };
 
-    // Zoom pill (bottom-left of the canvas area): − / percent / +, the
-    // percent doubles as a reset
+    // Zoom pill (bottom-left of the canvas area): − / presets / + / fit.
+    // The percentage opens a preset list (25–200% + fit-to-screen) with a
+    // checkmark on the active zoom.
     const pillOut = document.getElementById('canvas-zoom-out-btn');
     const pillIn = document.getElementById('canvas-zoom-in-btn');
     const pillLevel = document.getElementById('canvas-zoom-level');
     pillOut?.addEventListener('click', () => window.appZoomOut());
     pillIn?.addEventListener('click', () => window.appZoomIn());
-    pillLevel?.addEventListener('click', () => window.appZoomReset());
+
+    const zoomMenu = document.getElementById('zoom-preset-menu');
+    const ZOOM_PRESETS = [0.25, 0.5, 0.75, 1, 1.5, 2];
+
+    function canvasFitZoom() {
+        // updateCanvas already sizes the canvas CSS box to fit the area
+        // (with a height cap) — "fit" is the multiplier that takes THAT
+        // box to exactly fill the visible area again.
+        const areaEl = document.querySelector('.canvas-area');
+        const canvas = document.getElementById('preview-canvas');
+        if (!areaEl || !canvas) return 1;
+        const cs = getComputedStyle(areaEl);
+        const availW = areaEl.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        const availH = areaEl.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+        const cssW = parseFloat(canvas.style.width) || canvas.offsetWidth;
+        const cssH = parseFloat(canvas.style.height) || canvas.offsetHeight;
+        if (!cssW || !cssH) return 1;
+        const fit = Math.min(availW / cssW, availH / cssH);
+        return Math.max(0.25, Math.min(4, fit));
+    }
+
+    function applyZoomPreset(z, fit) {
+        if (fit) {
+            canvasPanX = 0;
+            canvasPanY = 0;
+        }
+        const areaEl = document.querySelector('.canvas-area');
+        const r = areaEl?.getBoundingClientRect();
+        setCanvasZoom(z, r ? r.left + r.width / 2 : null, r ? r.top + r.height / 2 : null);
+        zoomMenu?.classList.remove('open');
+    }
+
+    function openZoomPresetMenu() {
+        if (!zoomMenu) return;
+        zoomMenu.innerHTML = '';
+        const zoomOf = (z) => Math.abs(canvasZoom - z) < 0.005;
+        ZOOM_PRESETS.forEach(z => {
+            const opt = document.createElement('div');
+            opt.className = 'picker-option' + (zoomOf(z) ? ' selected' : '');
+            opt.innerHTML = `<span class="p-name"></span><span class="zoom-check">✓</span>`;
+            opt.querySelector('.p-name').textContent = Math.round(z * 100) + '%';
+            opt.querySelector('.zoom-check').style.visibility = zoomOf(z) ? 'visible' : 'hidden';
+            opt.addEventListener('click', (e) => {
+                e.stopPropagation();
+                applyZoomPreset(z, false);
+            });
+            zoomMenu.appendChild(opt);
+        });
+        const fitOpt = document.createElement('div');
+        fitOpt.className = 'picker-option';
+        fitOpt.innerHTML = `<span class="p-name"></span>`;
+        fitOpt.querySelector('.p-name').textContent = t('Fit Screen');
+        fitOpt.addEventListener('click', (e) => {
+            e.stopPropagation();
+            applyZoomPreset(canvasFitZoom(), true);
+        });
+        zoomMenu.appendChild(fitOpt);
+
+        zoomMenu.classList.add('open');
+        const pill = document.getElementById('canvas-zoom-pill');
+        const r = pill.getBoundingClientRect();
+        const menuH = zoomMenu.offsetHeight;
+        zoomMenu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 220 - 8)) + 'px';
+        // open ABOVE the pill
+        zoomMenu.style.bottom = (window.innerHeight - r.top + 6) + 'px';
+        zoomMenu.style.top = 'auto';
+        zoomMenu.style.width = '220px';
+    }
+
+    pillLevel?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (zoomMenu?.classList.contains('open')) {
+            zoomMenu.classList.remove('open');
+        } else {
+            openZoomPresetMenu();
+        }
+    });
+    document.addEventListener('click', (e) => {
+        if (zoomMenu?.classList.contains('open') &&
+            !e.target.closest('#zoom-preset-menu') && !e.target.closest('#canvas-zoom-level')) {
+            zoomMenu.classList.remove('open');
+        }
+    });
+    document.getElementById('canvas-zoom-fit-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        applyZoomPreset(canvasFitZoom(), true);
+    });
+
+    // Pressing the dot-grid area OUTSIDE the canvas pans too (with a grab
+    // cursor). The canvas itself has its own pointer handlers.
+    const areaEl = document.querySelector('.canvas-area');
+    let _areaPanPos = null;
+    areaEl?.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        if (e.target.closest('#canvas-wrapper, #canvas-zoom-pill, #zoom-preset-menu')) return;
+        _areaPanPos = { x: e.clientX, y: e.clientY };
+        // The global `cursor: auto !important` swallows inline cursor
+        // styles — the body class is the only thing that wins over it
+        document.body.classList.add('canvas-panning');
+    });
+    window.addEventListener('pointermove', (e) => {
+        if (!_areaPanPos) return;
+        window.appCanvasPanBy(e.clientX - _areaPanPos.x, e.clientY - _areaPanPos.y);
+        _areaPanPos = { x: e.clientX, y: e.clientY };
+    });
+    window.addEventListener('pointerup', () => {
+        if (_areaPanPos) {
+            _areaPanPos = null;
+            document.body.classList.remove('canvas-panning');
+        }
+    });
     const canvasWheel = (e) => {
         // Ctrl/⌘ + wheel: zoom the canvas view. Bound on the whole canvas
         // area, so it works with the pointer anywhere in the centre column
@@ -7969,23 +8494,18 @@ function setupEventListeners() {
         if (e.ctrlKey || e.metaKey) {
             e.preventDefault();
             e.stopPropagation();
-            setCanvasZoom(canvasZoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+            setCanvasZoom(canvasZoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX, e.clientY);
             return;
         }
-        // Plain wheel: device scale — only over the canvas itself; other
-        // UI (scrollbars etc.) must not mutate the device.
-        if (!e.target?.closest?.('#canvas-wrapper, #canvas-wrapper *')) return;
+        // Plain wheel / two-finger scroll: pan the canvas view (content
+        // follows the fingers; the dot grid rides along). Scrolling can no
+        // longer change a mockup's scale — that lives in the inspector.
         e.preventDefault();
         e.stopPropagation();
-        const ss = getScreenshotSettings();
-        const step = Math.max(-5, Math.min(5, -e.deltaY / 25));
-        if (!step) return;
-        const next = Math.min(150, Math.max(20, (ss.scale || 70) + step));
-        if (next === ss.scale) return;
-        setScreenshotSetting('scale', next);
-        document.getElementById('screenshot-scale').value = next;
-        document.getElementById('screenshot-scale-value').textContent = formatValue(next) + '%';
-        updateCanvas();
+        const unit = e.deltaMode === 1 ? 16 : 1; // line-mode deltas -> px
+        canvasPanX -= e.deltaX * unit;
+        canvasPanY -= e.deltaY * unit;
+        applyCanvasZoom();
     };
     // One listener on the wrapper covers the three.js container via bubbling
     // One listener on the canvas area covers both the canvas and the rest
@@ -8032,7 +8552,7 @@ function setupEventListeners() {
         // An external image (e.g. from Finder) dropped here does the same.
         const wrapper = document.getElementById('canvas-wrapper');
         if (wrapper) {
-            const hasFile = (e) => Array.from(e.dataTransfer?.types || []).includes('application/x-shotsuno-file');
+            const hasFile = (e) => Array.from(e.dataTransfer?.types || []).includes('application/x-deerworks-file');
             const hasExternalFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
             const setDropHighlight = (on) => {
                 const empty = state.screenshots.length === 0;
@@ -8052,7 +8572,7 @@ function setupEventListeners() {
             });
             wrapper.addEventListener('drop', async (e) => {
                 setDropHighlight(false);
-                const libraryPath = e.dataTransfer.getData('application/x-shotsuno-file') || window.__libraryDragPath;
+                const libraryPath = e.dataTransfer.getData('application/x-deerworks-file') || window.__libraryDragPath;
                 window.__libraryDragPath = null;
                 // Files carries real File objects only for external drags;
                 // internal library drags arrive via the custom type above.
@@ -8100,8 +8620,9 @@ function setupEventListeners() {
                     // current-language slot; anywhere else → replace the
                     // focused placement's capture
                     const rect = canvas.getBoundingClientRect();
-                    const dropX = (e.clientX - rect.left) * canvas.width / rect.width;
-                    const dropY = (e.clientY - rect.top) * canvas.height / rect.height;
+                    const dims = getCanvasDimensions();
+                    const dropX = (e.clientX - rect.left) * dims.width / rect.width;
+                    const dropY = (e.clientY - rect.top) * dims.height / rect.height;
                     const shot = getCurrentScreenshot();
                     const targetPlacement = hitTestPlacementAt(dropX, dropY) || getActivePlacement(shot);
                     if (!targetPlacement) return;
@@ -8599,7 +9120,7 @@ function setupEventListeners() {
         const text = getTextSettings();
         if (!text.headlines) text.headlines = { en: '' };
         text.headlines[text.currentHeadlineLang || 'en'] = e.target.value;
-        updateCanvas();
+        scheduleCanvasRender();
     });
 
     // Font picker is initialized separately via initFontPicker()
@@ -8659,7 +9180,7 @@ function setupEventListeners() {
         const text = getTextSettings();
         if (!text.subheadlines) text.subheadlines = { en: '' };
         text.subheadlines[text.currentSubheadlineLang || 'en'] = e.target.value;
-        updateCanvas();
+        scheduleCanvasRender();
     });
 
     document.getElementById('subheadline-size').addEventListener('input', (e) => {
@@ -10311,6 +10832,7 @@ async function processImageFile(file) {
 
 function createNewScreenshot(img, src, name, lang, deviceType) {
     const placement = createPlacement(state.outputDevice);
+    const shotOrientation = getGroupOrientation();
     const localizedImages = {};
     if (img && src) {
         const cap = ensureCapture(lang || 'en', src, name, img);
@@ -10335,6 +10857,7 @@ function createNewScreenshot(img, src, name, lang, deviceType) {
         image: img || null, // Keep for legacy compatibility
         name: name || t('Blank Screen'),
         deviceType: deviceType,
+        orientation: shotOrientation, // Per-screenshot canvas orientation
         devices: [placement],
         localizedImages: localizedImages,
         background: JSON.parse(JSON.stringify(state.defaults.background)),
@@ -10360,7 +10883,6 @@ let draggedScreenshotIndex = null;
 // canvas composites (background, device placements, 3D models, text) via
 // renderScreenshotToCanvas. Refreshes are debounced so canvas drags don't
 // re-render thumbnails every frame.
-let _thumbRefreshTimer = null;
 function scheduleThumbnailRefresh(selectedOnly = false) {
     if (_thumbRefreshTimer) {
         // Widen an already-pending refresh to full if a full pass is wanted
@@ -10383,11 +10905,65 @@ function scheduleThumbnailRefresh(selectedOnly = false) {
         refreshScreenshotThumbnails(full);
     }, 350);
 }
-let _thumbRefreshFull = false;
 
 // Per-shot cached thumbnail canvas: rebuilt rows blit from it instantly,
 // so selecting another card never flashes the thumbnails.
 const _thumbCanvasCache = new WeakMap();
+
+// --- Persisted thumbnails (IndexedDB 'thumbs' store) -------------------
+// The full-pipeline render needs capture images + frame PNGs, which load
+// ASYNC after a fresh launch — the first render pass ran too early and
+// the rows stayed blank until clicked. Persisting the last good thumb
+// per shot lets the next launch paint instantly.
+function thumbCacheKey(shot) {
+    if (!shot) return null;
+    const parts = (shot.devices || []).map(d => {
+        const caps = d.captures ? Object.values(d.captures).join('+') : '-';
+        const s = d.screenshot || {};
+        return `${caps}|${d.renderMode || 'model'}|${d.deviceClass || ''}|${s.orientation || ''}|${Math.round(s.scale || 0)}|${Math.round(s.rotation || 0)}`;
+    });
+    return `v1|${shot.id || shot.name || 'shot'}|${parts.join(';')}`;
+}
+
+function idbSaveThumb(key, dataUrl) {
+    if (!db || !key || !dataUrl) return;
+    try {
+        const tx = db.transaction(THUMBS_STORE, 'readwrite');
+        // The store uses out-of-line keys: the key is the second argument
+        tx.objectStore(THUMBS_STORE).put({ key, data: dataUrl }, key);
+    } catch (e) { /* best-effort */ }
+}
+
+function idbLoadThumb(key) {
+    return new Promise((resolve) => {
+        if (!db || !key) return resolve(null);
+        try {
+            const tx = db.transaction(THUMBS_STORE, 'readonly');
+            const req = tx.objectStore(THUMBS_STORE).get(key);
+            req.onsuccess = () => resolve((req.result && req.result.data) || null);
+            req.onerror = () => resolve(null);
+        } catch (e) { resolve(null); }
+    });
+}
+
+// Paint a persisted thumb into a row canvas once it arrives (guarded by
+// key + liveness so a rebuilt row can't be overwritten by stale data)
+function hydrateThumbFromIdb(cv, key) {
+    if (!cv || !key) return;
+    cv._thumbKey = key;
+    idbLoadThumb(key).then(data => {
+        if (!data || !cv.isConnected || cv._thumbKey !== key) return;
+        const im = new Image();
+        im.onload = () => {
+            if (!cv.isConnected || cv._thumbKey !== key) return;
+            cv.width = im.width;
+            cv.height = im.height;
+            const c2 = cv.getContext('2d');
+            c2.drawImage(im, 0, 0);
+        };
+        im.src = data;
+    });
+}
 
 function cachedThumbCanvas(shot, dims) {
     let cv = _thumbCanvasCache.get(shot);
@@ -10413,6 +10989,8 @@ function refreshScreenshotThumbnails(selectedOnly = false) {
             const dims = cv._thumbDims;
             const shot = src[idx];
             if (idx == null || !shot || !dims) return;
+            const key = thumbCacheKey(shot);
+            cv._thumbKey = key;
             const isActive = !cv._thumbSource && idx === state.selectedIndex;
             // Live path for the SELECTED row: copy straight from the main
             // canvas — it already holds the exact composition, so this is
@@ -10425,6 +11003,7 @@ function refreshScreenshotThumbnails(selectedOnly = false) {
                 c2.imageSmoothingEnabled = true;
                 if ('imageSmoothingQuality' in c2) c2.imageSmoothingQuality = 'high';
                 c2.drawImage(main, 0, 0, w, h);
+                idbSaveThumb(key, cv.toDataURL('image/png'));
                 return;
             }
             if (selectedOnly === true && !isActive) return; // not this row
@@ -10442,6 +11021,7 @@ function refreshScreenshotThumbnails(selectedOnly = false) {
             c2.imageSmoothingEnabled = true;
             if ('imageSmoothingQuality' in c2) c2.imageSmoothingQuality = 'high';
             c2.drawImage(cached, 0, 0);
+            idbSaveThumb(key, cv.toDataURL('image/png'));
         } catch (e) { /* keep the previous frame on transient failures */ }
     });
 }
@@ -10587,8 +11167,15 @@ function updateScreenshotList() {
         const thumbCanvas = item.querySelector('.screenshot-thumb-canvas');
         if (thumbCanvas) {
             thumbCanvas._thumbIndex = index;
-            thumbCanvas._thumbDims = { ...getCanvasDimensions() };
-            paintCachedThumb(thumbCanvas, screenshot);
+            // Per-screenshot oriented dims (not the selected shot's!)
+            const __baseDims = deviceDimensions[state.outputDevice] ||
+                { width: 1290, height: 2796 };
+            const __ori = (screenshot.orientation === 'landscape' || screenshot.orientation === 'portrait')
+                ? screenshot.orientation
+                : dimensionsOrientation(__baseDims);
+            thumbCanvas._thumbDims = orientedCanvasDimensions(__baseDims, __ori);
+            paintCachedThumb(thumbCanvas, screenshot);  // already per-shot oriented
+            hydrateThumbFromIdb(thumbCanvas, thumbCacheKey(screenshot));
         }
         markDuoFoldedThumb(item.querySelector('.screenshot-thumb'));
 
@@ -11115,6 +11702,12 @@ function getGroupOrientation(device = state.outputDevice) {
 }
 
 function getCanvasOrientation() {
+    // Per-screenshot orientation: each screenshot carries its own; the
+    // group orientation is the fallback/default
+    const shot = getCurrentScreenshot();
+    if (shot && (shot.orientation === 'portrait' || shot.orientation === 'landscape')) {
+        return shot.orientation;
+    }
     return getGroupOrientation();
 }
 
@@ -11132,11 +11725,25 @@ function getCanvasDimensions() {
 
 function setCanvasOrientation(orientation) {
     if (orientation !== 'portrait' && orientation !== 'landscape') return;
+    const shot = getCurrentScreenshot();
+    if (shot) {
+        // Per-screenshot: only THIS screenshot flips
+        if ((shot.orientation || getGroupOrientation()) === orientation) return;
+        shot.orientation = orientation;
+        updateCanvas();
+        renderDevicePlacementList();
+        // Sidebar rows: rebuild so each row's thumb dims reflect its own
+        // shot orientation
+        updateScreenshotList();
+        scheduleThumbnailRefresh(false);
+        saveState();
+        return;
+    }
+    // No screenshots yet: remember as the group default for new ones
     const group = state.deviceGroups[state.outputDevice];
     if (!group) return;
-    if (getGroupOrientation() === orientation && group.orientation === orientation) return;
+    if (group.orientation === orientation) return;
     group.orientation = orientation;
-    updateCanvas();
     saveState();
 }
 
@@ -11151,19 +11758,50 @@ function updateCanvasOrientationUI() {
     });
 }
 
-let _stateSaveTimer = null;
 function scheduleStateSave() {
     clearTimeout(_stateSaveTimer);
     _stateSaveTimer = setTimeout(() => saveState(), 250);
 }
 
+// Canvas buffer supersample for view zoom: at zoom > 1 the display needs
+// more device px than the 1x buffer holds; rendering the buffer k-times
+// larger keeps the zoomed view at native resolution (the two scales —
+// placement scale inside the canvas and view zoom — are NOT two image
+// resamples; only the buffer ceiling matters for sharpness).
+let _viewSuperSample = 1;
+// Snapshot of the last-drawn background (keyed by background config +
+// buffer size): device drags reuse it instead of re-filling the gradient
+// and re-running the per-pixel noise pass every frame.
+let _bgCache = null;
+
+// Typing fires an input event per keystroke; a full-canvas render per
+// keystroke makes typing lag. State updates immediately — only the canvas
+// draw is debounced until the keystrokes settle.
+let _typingRenderTimer = null;
+function scheduleCanvasRender(delay = 200) {
+    clearTimeout(_typingRenderTimer);
+    _typingRenderTimer = setTimeout(() => {
+        _typingRenderTimer = null;
+        updateCanvas();
+    }, delay);
+}
+
+
 function updateCanvas() {
     scheduleStateSave(); // Persist shortly after the interaction settles
     const dims = getCanvasDimensions();
-    if (canvas.width !== dims.width || canvas.height !== dims.height) {
-        canvas.width = dims.width;
-        canvas.height = dims.height;
+    // Draft mode: while a UI drag owns the pointer, render at 1x even if
+    // the view is supersampled — every drag frame repainted the whole
+    // supersampled buffer. The settle render after the drag restores it.
+    const k = (typeof window.__isUiDragActive === 'function' && window.__isUiDragActive())
+        ? 1 : _viewSuperSample;
+    if (canvas.width !== dims.width * k || canvas.height !== dims.height * k) {
+        canvas.width = dims.width * k;
+        canvas.height = dims.height * k;
     }
+    // All draw calls below use dims-unit coordinates; scale the context so
+    // they land on the supersampled buffer at native quality.
+    ctx.setTransform(k, 0, 0, k, 0, 0);
 
     // Keep the canvas status bar device name in sync (derived from state —
     // the size dropdown moved into the export window)
@@ -11177,7 +11815,11 @@ function updateCanvas() {
     // Scale for preview — fit the actually available canvas-area height
     // (the old fixed 400×700 cap overflowed the area and left a blank
     // band above the canvas, since the strip is vertically centered)
-    let maxPreviewWidth = 400;
+    // Scale derives from the HEIGHT cap only: dragging the left/right
+    // sidebar borders changes the centre column's width, and a width cap
+    // would rescale (and shift) the canvas on every panel drag. The user
+    // controls size through zoom; if the canvas is wider than the column,
+    // it is simply clipped by the sidebars.
     let maxPreviewHeight = 700;
     const areaEl = document.querySelector('.canvas-area');
     if (areaEl) {
@@ -11185,23 +11827,59 @@ function updateCanvas() {
         const availH = areaEl.clientHeight -
             parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
         maxPreviewHeight = Math.max(320, Math.min(700, availH - 4));
-        // One uniform scale derived from the real available space — no
-        // width cap. The canvas then always fits without being squeezed
-        // by its container, so the aspect ratio can never drift.
-        const availW = areaEl.clientWidth -
-            parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 24;
-        maxPreviewWidth = Math.max(240, availW);
     }
-    const scale = Math.min(maxPreviewWidth / dims.width, maxPreviewHeight / dims.height);
+    // Fit ONCE per canvas size (dims change with orientation / device /
+    // size), then FREEZE it: dragging the left/right sidebar borders
+    // changes the column width, and re-fitting every time made the canvas
+    // grow/shrink during the drag. With a frozen fit the canvas simply gets
+    // covered by the sidebar. (A plain height-only scale broke the LANDSCAPE
+    // canvas: 2868×1320 at 700px tall → 1520px wide.)
+    // The preview scale depends ONLY on the available HEIGHT — never on
+    // the centre column's width. The width changes when the sidebars are
+    // dragged; touching the canvas then is forbidden (it may simply get
+    // covered by a sidebar). The only place allowed to look at the column
+    // width is the explicit "Fit Window" zoom preset (canvasFitZoom).
+    const scale = maxPreviewHeight / dims.height;
     canvas.style.width = (dims.width * scale) + 'px';
     canvas.style.height = (dims.height * scale) + 'px';
+    // A dims change (orientation / device / size) re-anchors the pin to
+    // the new layout; sidebar drags don't change dims so the pin holds.
+    const dimsPinKey = dims.width + 'x' + dims.height;
+    if (window.__canvasPinKey !== dimsPinKey) {
+        window.__canvasPinKey = dimsPinKey;
+        if (typeof window.__resetCanvasPin === 'function') window.__resetCanvasPin();
+    }
 
-    // Draw background
-    drawBackground();
+    // Keep the center snap guides in sync with the band state on every
+    // render — guides drawn mid-drag must hide once the device leaves the
+    // band (or after the drag ends away from it).
+    if (typeof drawSnapGuides === 'function' && selectedDevice) {
+        drawSnapGuides();
+    }
 
-    // Draw noise overlay on background if enabled
-    if (getBackground().noise) {
-        drawNoise();
+    // Draw background (cached: the gradient/noise rarely changes, and
+    // redrawing them per frame — a full-buffer gradient fill plus a
+    // per-pixel noise pass — dominated drag frames)
+    const bgKey = JSON.stringify(getBackground()) + '|' +
+        dims.width + 'x' + dims.height + '|' + k;
+    if (!_bgCache || _bgCache.key !== bgKey || _bgCache.canvas.width !== canvas.width) {
+        drawBackground();
+
+        // Draw noise overlay on background if enabled
+        if (getBackground().noise) {
+            drawNoise();
+        }
+        if (!_bgCache) _bgCache = { key: '', canvas: document.createElement('canvas') };
+        _bgCache.canvas.width = canvas.width;
+        _bgCache.canvas.height = canvas.height;
+        const bcc = _bgCache.canvas.getContext('2d');
+        bcc.drawImage(canvas, 0, 0);
+        _bgCache.key = bgKey;
+    } else {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(_bgCache.canvas, 0, 0);
+        ctx.restore();
     }
 
     // Elements behind screenshot
@@ -11223,11 +11901,15 @@ function updateCanvas() {
             // for its capture before a model exists
             const pipeline = placementRenderPipeline(canvasShot, placement, pss);
             if (pipeline === 'model3d') {
-                // Drop shadow at composite time: the three.js render has an
-                // alpha background, so drawing it with canvas shadow settings
-                // produces the same silhouette shadow the 2D screenshot gets
+                // Drag draft: while a UI drag owns the pointer, render the
+                // 3D placement at HALF resolution into a reused offscreen
+                // (no shadow blur) and blit it scaled — a full-canvas
+                // three.js render + shadow filter per pointer event is what
+                // made 3D device drags feel sluggish. The settle render
+                // after the drag restores full quality + shadow.
+                const dragging = typeof window.__isUiDragActive === 'function' && window.__isUiDragActive();
                 const shadow = pss.shadow;
-                if (shadow && shadow.enabled && shadow.opacity > 0) {
+                if (!dragging && shadow && shadow.enabled && shadow.opacity > 0) {
                     const tmp = document.createElement('canvas');
                     tmp.width = dims.width;
                     tmp.height = dims.height;
@@ -11239,6 +11921,13 @@ function updateCanvas() {
                     ctx.shadowOffsetY = shadow.y;
                     ctx.drawImage(tmp, 0, 0);
                     ctx.restore();
+                } else if (dragging) {
+                    if (!window.__draft3DCanvas) window.__draft3DCanvas = document.createElement('canvas');
+                    const off = window.__draft3DCanvas;
+                    off.width = Math.round(dims.width * 0.5);
+                    off.height = Math.round(dims.height * 0.5);
+                    renderThreeJSForScreenshot(off, off.width, off.height, state.selectedIndex, placement, 1);
+                    ctx.drawImage(off, 0, 0, dims.width, dims.height);
                 } else {
                     renderThreeJSForScreenshot(canvas, dims.width, dims.height, state.selectedIndex, placement, 1);
                 }
@@ -11272,22 +11961,11 @@ function updateCanvas() {
     // Selection frame + handles (preview only, never exported)
     drawSelectionOverlay();
 
-    // Update side previews once per frame (skip while models cross-fade:
-    // both pivots are in the scene and would leak into the previews)
-    const crossFading = typeof isModelCrossFading === 'function' && isModelCrossFading();
-    if (!crossFading && !updateCanvas._previewScheduled) {
-        updateCanvas._previewScheduled = true;
-        requestAnimationFrame(() => {
-            updateCanvas._previewScheduled = false;
-            updateSidePreviews();
-        });
-    }
-
     // Sidebar thumbnails mirror the centre composition (debounced). View
     // zooms never re-render anything; content changes refresh only the
     // SELECTED row (a cheap copy of the drawn canvas) — other rows keep
     // their cached thumbs until their own content actually changes.
-    if (!crossFading) scheduleThumbnailRefresh(true);
+    scheduleThumbnailRefresh(true);
 }
 
 // Dashed placeholder showing where the screenshot would sit when the
@@ -11319,197 +11997,6 @@ function currentGroupTypeLabel() {
     const primary = PRIMARY_DEVICE_GROUPS.find(g => g.size === dev);
     if (primary) return primary.name;
     return DEVICE_NAMES[dev] || dev;
-}
-
-function updateSidePreviews() {
-    // Single-canvas workspace: neighbor previews are hidden
-    [sidePreviewFarLeft, sidePreviewLeft, sidePreviewRight, sidePreviewFarRight]
-        .forEach(el => el.classList.add('hidden'));
-    return;
-    const dims = getCanvasDimensions();
-    // Same scale as main preview
-    const maxPreviewWidth = 400;
-    const maxPreviewHeight = 700;
-    const previewScale = Math.min(maxPreviewWidth / dims.width, maxPreviewHeight / dims.height);
-
-    // Initialize Three.js if any screenshot uses 3D mode (needed for side previews)
-    const any3D = state.screenshots.some(s => s.screenshot?.use3D);
-    if (any3D && typeof showThreeJS === 'function') {
-        showThreeJS(true);
-
-        // Preload phone models for adjacent screenshots to prevent flicker
-        if (typeof loadCachedPhoneModel === 'function') {
-            const adjacentIndices = [state.selectedIndex - 1, state.selectedIndex + 1]
-                .filter(i => i >= 0 && i < state.screenshots.length);
-            adjacentIndices.forEach(i => {
-                const ss = state.screenshots[i]?.screenshot;
-                if (ss?.use3D && ss?.device3D) {
-                    loadCachedPhoneModel(ss.device3D);
-                }
-            });
-        }
-    }
-
-    // Calculate main canvas display width and position side previews with 10px gap
-    const mainCanvasWidth = dims.width * previewScale;
-    const gap = 10;
-    const sideOffset = mainCanvasWidth / 2 + gap;
-    const farSideOffset = sideOffset + mainCanvasWidth + gap;
-
-    // Previous screenshot (left, index - 1)
-    const prevIndex = state.selectedIndex - 1;
-    if (prevIndex >= 0 && state.screenshots.length > 1) {
-        sidePreviewLeft.classList.remove('hidden');
-        sidePreviewLeft.style.right = `calc(50% + ${sideOffset}px)`;
-        // Skip render if already pre-rendered during slide transition
-        if (!skipSidePreviewRender) {
-            renderScreenshotToCanvas(prevIndex, canvasLeft, ctxLeft, dims, previewScale);
-        }
-        // Click to select previous with animation
-        sidePreviewLeft.onclick = () => {
-            if (isSliding) return;
-            slideToScreenshot(prevIndex, 'left');
-        };
-    } else {
-        sidePreviewLeft.classList.add('hidden');
-    }
-
-    // Far previous screenshot (far left, index - 2)
-    const farPrevIndex = state.selectedIndex - 2;
-    if (farPrevIndex >= 0 && state.screenshots.length > 2) {
-        sidePreviewFarLeft.classList.remove('hidden');
-        sidePreviewFarLeft.style.right = `calc(50% + ${farSideOffset}px)`;
-        renderScreenshotToCanvas(farPrevIndex, canvasFarLeft, ctxFarLeft, dims, previewScale);
-    } else {
-        sidePreviewFarLeft.classList.add('hidden');
-    }
-
-    // Next screenshot (right, index + 1)
-    const nextIndex = state.selectedIndex + 1;
-    if (nextIndex < state.screenshots.length && state.screenshots.length > 1) {
-        sidePreviewRight.classList.remove('hidden');
-        sidePreviewRight.style.left = `calc(50% + ${sideOffset}px)`;
-        // Skip render if already pre-rendered during slide transition
-        if (!skipSidePreviewRender) {
-            renderScreenshotToCanvas(nextIndex, canvasRight, ctxRight, dims, previewScale);
-        }
-        // Click to select next with animation
-        sidePreviewRight.onclick = () => {
-            if (isSliding) return;
-            slideToScreenshot(nextIndex, 'right');
-        };
-    } else {
-        sidePreviewRight.classList.add('hidden');
-    }
-
-    // Far next screenshot (far right, index + 2)
-    const farNextIndex = state.selectedIndex + 2;
-    if (farNextIndex < state.screenshots.length && state.screenshots.length > 2) {
-        sidePreviewFarRight.classList.remove('hidden');
-        sidePreviewFarRight.style.left = `calc(50% + ${farSideOffset}px)`;
-        renderScreenshotToCanvas(farNextIndex, canvasFarRight, ctxFarRight, dims, previewScale);
-    } else {
-        sidePreviewFarRight.classList.add('hidden');
-    }
-}
-
-function slideToScreenshot(newIndex, direction) {
-    isSliding = true;
-    previewStrip.classList.add('sliding');
-
-    const dims = getCanvasDimensions();
-    const maxPreviewWidth = 400;
-    const maxPreviewHeight = 700;
-    const previewScale = Math.min(maxPreviewWidth / dims.width, maxPreviewHeight / dims.height);
-    const slideDistance = dims.width * previewScale + 10; // canvas width + gap
-
-    const newPrevIndex = newIndex - 1;
-    const newNextIndex = newIndex + 1;
-
-    // Collect model loading promises for new active AND adjacent screenshots
-    const modelPromises = [];
-    [newIndex, newPrevIndex, newNextIndex].forEach(index => {
-        if (index >= 0 && index < state.screenshots.length) {
-            const ss = state.screenshots[index]?.screenshot;
-            if (ss?.use3D && ss?.device3D && typeof loadCachedPhoneModel === 'function') {
-                modelPromises.push(loadCachedPhoneModel(ss.device3D).catch(() => null));
-            }
-        }
-    });
-
-    // Start loading models immediately (in parallel with animation)
-    const modelsReady = modelPromises.length > 0 ? Promise.all(modelPromises) : Promise.resolve();
-
-    // Slide the strip in the opposite direction of the click
-    if (direction === 'right') {
-        previewStrip.style.transform = `translateX(-${slideDistance}px)`;
-    } else {
-        previewStrip.style.transform = `translateX(${slideDistance}px)`;
-    }
-
-    // Wait for BOTH animation AND models to be ready
-    const animationDone = new Promise(resolve => setTimeout(resolve, 300));
-    Promise.all([animationDone, modelsReady]).then(() => {
-        // Pre-render new side previews to temporary canvases NOW (models are loaded)
-        const tempCanvases = [];
-
-        const prerenderToTemp = (index, targetCanvas) => {
-            if (index < 0 || index >= state.screenshots.length) return null;
-            const tempCanvas = document.createElement('canvas');
-            const tempCtx = tempCanvas.getContext('2d');
-            renderScreenshotToCanvas(index, tempCanvas, tempCtx, dims, previewScale);
-            return { tempCanvas, targetCanvas };
-        };
-
-        const leftPrerender = prerenderToTemp(newPrevIndex, canvasLeft);
-        const rightPrerender = prerenderToTemp(newNextIndex, canvasRight);
-        if (leftPrerender) tempCanvases.push(leftPrerender);
-        if (rightPrerender) tempCanvases.push(rightPrerender);
-
-        // Disable transition temporarily for instant reset
-        previewStrip.style.transition = 'none';
-        previewStrip.style.transform = 'translateX(0)';
-
-        // Suppress updateCanvas calls from switchPhoneModel during sync
-        window.suppressSwitchModelUpdate = true;
-
-        // Update state
-        state.selectedIndex = newIndex;
-        updateScreenshotList();
-        syncUIWithState();
-        updateGradientStopsUI();
-
-        // Copy pre-rendered canvases to actual canvases BEFORE updateCanvas
-        // This prevents flicker by having content ready before the swap
-        tempCanvases.forEach(({ tempCanvas, targetCanvas }) => {
-            targetCanvas.width = tempCanvas.width;
-            targetCanvas.height = tempCanvas.height;
-            targetCanvas.style.width = tempCanvas.style.width;
-            targetCanvas.style.height = tempCanvas.style.height;
-            const targetCtx = targetCanvas.getContext('2d');
-            targetCtx.drawImage(tempCanvas, 0, 0);
-        });
-
-        // Skip side preview re-render since we already pre-rendered them
-        skipSidePreviewRender = true;
-
-        // Now do a full updateCanvas for main preview, far sides, etc.
-        // Side previews won't flicker because we already drew to them
-        updateCanvas();
-
-        // Reset flags
-        skipSidePreviewRender = false;
-        window.suppressSwitchModelUpdate = false;
-
-        // Re-enable transition after a frame
-        requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-                previewStrip.style.transition = '';
-                previewStrip.classList.remove('sliding');
-                isSliding = false;
-            });
-        });
-    });
 }
 
 function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewScale, source) {
@@ -11657,7 +12144,8 @@ function drawBackgroundToContext(context, dims, bg) {
 }
 
 function drawNoiseToContext(context, dims, intensity) {
-    const imageData = context.getImageData(0, 0, dims.width, dims.height);
+    // Device-pixel space (putImageData ignores transforms)
+    const imageData = context.getImageData(0, 0, context.canvas.width, context.canvas.height);
     const data = imageData.data;
     const noiseAmount = intensity / 100;
 
@@ -11668,7 +12156,10 @@ function drawNoiseToContext(context, dims, intensity) {
         data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + noise));
     }
 
+    const prevT = context.getTransform();
+    context.setTransform(1, 0, 0, 1, 0, 0);
     context.putImageData(imageData, 0, 0);
+    context.setTransform(prevT);
 }
 
 // ===== Trapezoid perspective (Canvas 2D) ==========================
@@ -12342,7 +12833,7 @@ function drawText() {
 
 function drawNoise() {
     const dims = getCanvasDimensions();
-    const imageData = ctx.getImageData(0, 0, dims.width, dims.height);
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const data = imageData.data;
     const intensity = getBackground().noiseIntensity / 100 * 50;
 
@@ -12353,7 +12844,10 @@ function drawNoise() {
         data[i + 2] = Math.min(255, Math.max(0, data[i + 2] + noise));
     }
 
+    const prevT = ctx.getTransform();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.putImageData(imageData, 0, 0);
+    ctx.setTransform(prevT);
 }
 
 function roundRect(ctx, x, y, width, height, radius) {
@@ -12445,14 +12939,20 @@ function rebuildScreenshotImages() {
                 const d = s.localizedImages[lang];
                 if (d?.src) {
                     const img = new Image();
-                    img.onload = () => { if (lang === state.currentLanguage) updateCanvas(); };
+                    img.onload = () => {
+                        if (lang === state.currentLanguage) updateCanvas();
+                        scheduleThumbnailRefresh(false);
+                    };
                     img.src = d.src;
                     d.image = img;
                 }
             });
         } else if (s.src) {
             const img = new Image();
-            img.onload = () => { if (idx === state.selectedIndex) updateCanvas(); };
+            img.onload = () => {
+                if (idx === state.selectedIndex) updateCanvas();
+                scheduleThumbnailRefresh(false);
+            };
             img.src = s.src;
             s.image = img;
         } else {
@@ -12471,7 +12971,7 @@ function rebuildScreenshotImages() {
 }
 
 // ===== Per-project export/import ==================================
-// Export writes only the current project in a shotsuno-project format
+// Export writes only the current project in a deerworks-project format
 // envelope; import creates a new project from it and opens it.
 // Save a blob to disk. In the desktop app (Tauri) this opens the native save
 // dialog and writes the file directly — the WKWebView used on macOS does not

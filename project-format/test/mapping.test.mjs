@@ -40,7 +40,7 @@ function loadSandbox() {
 
 test('serialize -> engine validation: the package is contract-clean', async () => {
     const w = loadSandbox();
-    const engine = w.ShotsUnoEngine;
+    const engine = w.DeerWorksEngine;
     const mapping = w.ContractMapping;
     const { docs, binaries, contractMap } = await mapping.serializeProject(buildSampleRecord(), { name: 'Demo', fileCreatedAt: '2026-12-13T00:00:00Z' });
     assert.ok(docs['manifest.json']);
@@ -55,7 +55,7 @@ test('serialize -> engine validation: the package is contract-clean', async () =
 
 test('deserialize restores the app record (round trip)', async () => {
     const w = loadSandbox();
-    const engine = w.ShotsUnoEngine;
+    const engine = w.DeerWorksEngine;
     const mapping = w.ContractMapping;
     const original = buildSampleRecord();
     const { docs, binaries } = await mapping.serializeProject(original, { name: 'Demo', fileCreatedAt: '2026-12-13T00:00:00Z' });
@@ -98,7 +98,7 @@ test('deserialize restores the app record (round trip)', async () => {
 
 test('ULID stability: reserializing the restored record keeps the same ids', async () => {
     const w = loadSandbox();
-    const engine = w.ShotsUnoEngine;
+    const engine = w.DeerWorksEngine;
     const mapping = w.ContractMapping;
     const { docs, binaries, contractMap } = await mapping.serializeProject(buildSampleRecord(), { name: 'Demo' });
     const adapter = engine.createMemoryAdapter('mem', { ...docs, ...binaries });
@@ -122,7 +122,7 @@ test('ULID stability: reserializing the restored record keeps the same ids', asy
 
 test('immutability: changed image content gets a new capture ULID', async () => {
     const w = loadSandbox();
-    const engine = w.ShotsUnoEngine;
+    const engine = w.DeerWorksEngine;
     const mapping = w.ContractMapping;
     const record = buildSampleRecord();
     const first = await mapping.serializeProject(record, { name: 'Demo' });

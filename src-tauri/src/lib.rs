@@ -83,7 +83,7 @@ fn l10n_opt<'a>(locale: &str, zh: &'a str) -> Option<&'a str> {
 fn window_title(locale: &str, window: &str) -> String {
     match window {
         "settings" => l10n(locale, "Settings", "设置").to_string(),
-        "about" => l10n(locale, "About ShotsUno", "关于 ShotsUno").to_string(),
+        "about" => l10n(locale, "About DeerWorks", "关于第二工场").to_string(),
         "new-project" => l10n(locale, "New Project", "新建项目").to_string(),
         "languages" => l10n(locale, "Project Languages", "项目语言").to_string(),
         "export" => l10n(locale, "Export", "导出").to_string(),
@@ -146,6 +146,8 @@ fn set_app_locale(
     {
         let menu = build_app_menu(&app, &norm).map_err(|e| e.to_string())?;
         app.set_menu(menu).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        apply_app_menu_name(&norm);
     }
 
     persist_locale(&app, &norm);
@@ -256,11 +258,11 @@ fn set_watch_dir(
     Ok(())
 }
 
-/// Write a .shotsuno project file atomically (temp file + rename).
+/// Write a .deer project file atomically (temp file + rename).
 #[tauri::command]
 fn save_project_file(path: String, contents: String) -> Result<(), String> {
     let p = std::path::Path::new(&path);
-    let tmp = p.with_extension("shotsuno.tmp");
+    let tmp = p.with_extension("deerworks.tmp");
     std::fs::write(&tmp, contents.as_bytes()).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, p).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
@@ -320,14 +322,14 @@ fn read_binary_file(path: String) -> Result<Vec<u8>, String> {
     std::fs::read(&path).map_err(|e| e.to_string())
 }
 
-/// Read a .shotsuno project file.
+/// Read a .deer project file.
 #[tauri::command]
 fn read_project_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------
-// .shotsuno directory package I/O (Data Contract v1).
+// .deer directory package I/O (Data Contract v1).
 //
 // A package is a directory tree (manifest.json, Designs/, Captures/, ...).
 // All operations below verify that the target stays inside the given root
@@ -448,7 +450,7 @@ fn find_largest_icns_png(icns_path: &std::path::Path) -> Option<Vec<u8>> {
 
 fn find_app_icon_near(path: &std::path::Path) -> Option<(Vec<u8>, String)> {
     // Roots to search: the package/package dir itself and its parent
-    // (a .shotsuno package usually sits next to the app project folder).
+    // (a .deer package usually sits next to the app project folder).
     let mut roots: Vec<std::path::PathBuf> = Vec::new();
     if path.is_dir() {
         roots.push(path.to_path_buf());
@@ -677,7 +679,7 @@ fn write_package_tree(root: String, files: Vec<PackageFileIn>) -> Result<(), Str
         let bytes = engine
             .decode(f.contents_base64.as_bytes())
             .map_err(|e| e.to_string())?;
-        let tmp = target.with_extension("shotsuno.tmp");
+        let tmp = target.with_extension("deerworks.tmp");
         std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &target).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
@@ -947,12 +949,66 @@ fn get_system_accent_color() -> Result<std::collections::HashMap<&'static str, S
     Ok(map)
 }
 
+/// The macOS app-menu title (bold text next to ) follows the app UI
+/// language rather than the system language: the bundle info dictionary is
+/// mutated (CFBundleName / CFBundleDisplayName) and the first menu item is
+/// retitled directly on NSApp.mainMenu.
+#[cfg(target_os = "macos")]
+fn apply_app_menu_name(locale: &str) {
+    use objc2::msg_send;
+    use objc2::rc::autoreleasepool;
+    use objc2::runtime::{AnyClass, AnyObject};
+    let name = l10n(locale, "DeerWorks", "第二工场");
+    autoreleasepool(|_| unsafe {
+        let to_ns_string = |s: &str| -> *mut AnyObject {
+            let cls = AnyClass::get(c"NSString").unwrap();
+            let c = std::ffi::CString::new(s).unwrap();
+            msg_send![cls, stringWithUTF8String: c.as_ptr()]
+        };
+        let bundle_cls = AnyClass::get(c"NSBundle").unwrap();
+        let bundle: *mut AnyObject = msg_send![bundle_cls, mainBundle];
+        if bundle.is_null() {
+            return;
+        }
+        let info: *mut AnyObject = msg_send![bundle, infoDictionary];
+        if !info.is_null() {
+            let key_name = to_ns_string("CFBundleName");
+            let key_display = to_ns_string("CFBundleDisplayName");
+            let value = to_ns_string(name);
+            let _: () = msg_send![info, setObject: value, forKey: key_name];
+            let _: () = msg_send![info, setObject: value, forKey: key_display];
+        }
+        // Retitle the first menu item (the app menu) of any installed menu
+        let app_cls = AnyClass::get(c"NSApplication").unwrap();
+        let ns_app: *mut AnyObject = msg_send![app_cls, sharedApplication];
+        if ns_app.is_null() {
+            return;
+        }
+        let main_menu: *mut AnyObject = msg_send![ns_app, mainMenu];
+        if main_menu.is_null() {
+            return;
+        }
+        let items: *mut AnyObject = msg_send![main_menu, itemArray];
+        if items.is_null() {
+            return;
+        }
+        let first: *mut AnyObject = msg_send![items, objectAtIndex: 0usize];
+        if first.is_null() {
+            return;
+        }
+        let title = to_ns_string(name);
+        let _: () = msg_send![first, setTitle: title];
+    });
+}
+
 /// Build the full macOS menu bar with labels for the given UI locale.
 /// Called at startup and again whenever set_app_locale switches language.
 fn build_app_menu(
     handle: &tauri::AppHandle,
     locale: &str,
 ) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    #[cfg(target_os = "macos")]
+    apply_app_menu_name(locale);
     // App menu (macOS)
     #[cfg(target_os = "macos")]
     let settings_item = MenuItemBuilder::with_id("settings", l10n(locale, "Settings...", "设置…"))
@@ -962,7 +1018,7 @@ fn build_app_menu(
     #[cfg(target_os = "macos")]
     // Custom About item so the menu opens the in-app About sheet instead of
     // the empty native panel
-    let about_item = MenuItemBuilder::with_id("about", l10n(locale, "About ShotsUno", "关于 ShotsUno"))
+    let about_item = MenuItemBuilder::with_id("about", l10n(locale, "About DeerWorks", "关于第二工场"))
         .build(handle)?;
 
     #[cfg(target_os = "macos")]
@@ -970,14 +1026,14 @@ fn build_app_menu(
         let services_item =
             tauri::menu::PredefinedMenuItem::services(handle, l10n_opt(locale, "服务"))?;
         let hide_item =
-            tauri::menu::PredefinedMenuItem::hide(handle, l10n_opt(locale, "隐藏 ShotsUno"))?;
+            tauri::menu::PredefinedMenuItem::hide(handle, l10n_opt(locale, "隐藏第二工场"))?;
         let hide_others_item =
             tauri::menu::PredefinedMenuItem::hide_others(handle, l10n_opt(locale, "隐藏其他"))?;
         let show_all_item =
             tauri::menu::PredefinedMenuItem::show_all(handle, l10n_opt(locale, "全部显示"))?;
         let quit_item =
-            tauri::menu::PredefinedMenuItem::quit(handle, l10n_opt(locale, "退出 ShotsUno"))?;
-        SubmenuBuilder::new(handle, "ShotsUno")
+            tauri::menu::PredefinedMenuItem::quit(handle, l10n_opt(locale, "退出第二工场"))?;
+        SubmenuBuilder::new(handle, "DeerWorks")
             .item(&about_item)
             .separator()
             .item(&settings_item)
@@ -1195,6 +1251,7 @@ pub fn run() {
 
             let menu = build_app_menu(handle, &initial_locale)?;
             app.set_menu(menu)?;
+            apply_app_menu_name(&initial_locale);
 
             // Handle menu events
             app.on_menu_event(move |app_handle, event| {
@@ -1268,7 +1325,7 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| {
-        // macOS: a .shotsuno file was double-clicked or dropped on the app
+        // macOS: a .deer file was double-clicked or dropped on the app
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Opened { urls } = &event {
             use tauri::Manager;
@@ -1305,7 +1362,7 @@ mod save_location_tests {
     use std::path::PathBuf;
 
     fn tmp_dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("shotsuno_probe_test_{}", name));
+        let d = std::env::temp_dir().join(format!("deerworks_probe_test_{}", name));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
@@ -1337,7 +1394,7 @@ mod save_location_tests {
     fn appicon_package_and_flutter_layouts() {
         // AppIcon.icon package under the parent dir
         let dir = tmp_dir("appicon");
-        let pkg = dir.join("My App.shotsuno");
+        let pkg = dir.join("My App.deer");
         fs::create_dir_all(&pkg).unwrap();
         let icon_dir = dir.join("AppIcon.icon");
         fs::create_dir_all(&icon_dir).unwrap();
@@ -1349,7 +1406,7 @@ mod save_location_tests {
     #[test]
     fn flutter_ios_appiconset() {
         let dir = tmp_dir("flutter");
-        let pkg = dir.join("app.shotsuno");
+        let pkg = dir.join("app.deer");
         fs::create_dir_all(&pkg).unwrap();
         let set = dir.join("ios/Runner/Assets.xcassets/AppIcon.appiconset");
         fs::create_dir_all(&set).unwrap();
@@ -1362,7 +1419,7 @@ mod save_location_tests {
     #[test]
     fn nothing_found_returns_none() {
         let dir = tmp_dir("empty");
-        let pkg = dir.join("x.shotsuno");
+        let pkg = dir.join("x.deer");
         fs::create_dir_all(&pkg).unwrap();
         assert!(find_app_icon_near(&pkg).is_none());
     }

@@ -44,7 +44,7 @@ function loadSandbox() {
 
 test('package save/open round trip through real disk files', async () => {
     const w = loadSandbox();
-    const engine = w.ShotsUnoEngine;
+    const engine = w.DeerWorksEngine;
     const mapping = w.ContractMapping;
     const record = buildSampleRecord();
 
@@ -54,7 +54,7 @@ test('package save/open round trip through real disk files', async () => {
     record.contractMap = contractMap;
 
     // Write like write_package_tree: JSON docs pretty-printed, binaries raw.
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shotsuno-pkg-'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deerworks-pkg-'));
     const all = { ...docs, ...binaries };
     for (const [rel, content] of Object.entries(all)) {
         const abs = path.join(root, rel);
@@ -97,7 +97,7 @@ test('package save/open round trip through real disk files', async () => {
 
 test('open-gate regression: the memory adapter must include image bytes (openPackageAtPath flow)', async () => {
     const w = loadSandbox();
-    const engine = w.ShotsUnoEngine;
+    const engine = w.DeerWorksEngine;
     const mapping = w.ContractMapping;
     const { docs, binaries } = await mapping.serializeProject(buildSampleRecord(), { name: 'Open Gate' });
 

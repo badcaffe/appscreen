@@ -16,7 +16,7 @@ import { writeProject, rmProject } from './helpers/make-project.mjs';
 import { makePng } from './helpers/png.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const EXAMPLE = path.resolve(SCHEMA_DIR, '../examples/MyApp.shotsuno');
+const EXAMPLE = path.resolve(SCHEMA_DIR, '../examples/MyApp.deer');
 const INVALID_DIR = path.resolve(SCHEMA_DIR, '../fixtures/invalid');
 const ENGINE_FIXTURES = path.join(HERE, 'fixtures', 'engine-invalid');
 
@@ -126,7 +126,7 @@ function applyMutations(base, mutations) {
                 binaries[m.rel] = makePng(m.width, m.height);
                 break;
             case 'symlinkOutside': {
-                const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shotsuno-escape-'));
+                const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deerworks-escape-'));
                 outsideDirs.push(outsideDir);
                 const target = path.join(outsideDir, m.name);
                 fs.writeFileSync(target, binaries[m.rel]);

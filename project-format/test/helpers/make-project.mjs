@@ -1,4 +1,4 @@
-// Test helper: builds a minimal but semantically valid .shotsuno project in
+// Test helper: builds a minimal but semantically valid .deer project in
 // a temp directory. Individual tests mutate one aspect to trigger a rule.
 
 import fs from 'node:fs';
@@ -41,7 +41,7 @@ const textElement = {
 export function baseProject() {
     return {
         'manifest.json': {
-            format: 'com.shotsuno.project',
+            format: 'com.deerworks.project',
             formatVersion: 1,
             projectId: ULID.project,
             createdAt: '2026-12-13T00:00:00Z',
@@ -125,7 +125,7 @@ export function patchProject(files, key, mutate) {
 }
 
 export function writeProject(files, root = null) {
-    const dir = root || fs.mkdtempSync(path.join(os.tmpdir(), 'shotsuno-test-'));
+    const dir = root || fs.mkdtempSync(path.join(os.tmpdir(), 'deerworks-test-'));
     for (const [rel, doc] of Object.entries(files)) {
         const abs = path.join(dir, rel);
         fs.mkdirSync(path.dirname(abs), { recursive: true });

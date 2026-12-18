@@ -1,4 +1,4 @@
-// Simplified Chinese UI pack for ShotsUno.
+// Simplified Chinese UI pack for DeerWorks (第二工场).
 // gettext-style: keys are the English source strings; {name} slots are
 // interpolated by I18n.t(). Entries missing here fall back to English,
 // which is also how brand names, device names, preset names and font-weight
@@ -77,6 +77,14 @@
         'Add Mockup': '添加样机',
         'Clear capture': '清除截屏',
         'Mockup options': '样机选项',
+        'Switch 2D / 3D': '切换二维 / 三维',
+        'Switch to Surface (2D)': '切换为 Surface（二维）',
+        'Switch to Model (3D)': '切换为 Model（三维）',
+        'Toggle portrait / landscape': '切换竖屏 / 横屏',
+        'Fit Screen': '适应屏幕',
+        'Captured at': '拍摄于',
+        'Created at': '创建于',
+        'From': '来自',
         'Render': '渲染',
         'Surface': '平面呈现',
         'Model': '三维模型',
@@ -250,7 +258,7 @@
         'Please enter a project name': '请输入项目名称',
         'Please enter a project name.': '请输入项目名称。',
         'No project open': '未打开项目',
-        'Create a new project or open an existing .shotsuno file.': '新建项目或打开现有的 .shotsuno 文件。',
+        'Create a new project or open an existing .deer file.': '新建项目或打开现有的 .deer 文件。',
         'Project actions': '项目操作',
         'Could not read project data': '无法读取项目数据',
         'Could not create the project: {msg}': '无法创建项目：{msg}',
@@ -394,9 +402,9 @@
         "Don't upload this file": '不上传此文件',
 
         // ===== File open/save =====
-        'This file is not a valid ShotsUno project.': '此文件不是有效的 ShotsUno 项目。',
-        'This file is not a ShotsUno project.': '此文件不是 ShotsUno 项目。',
-        'This project was created by a newer version of ShotsUno.': '此项目由更高版本的 ShotsUno 创建。',
+        'This file is not a valid DeerWorks project.': '此文件不是有效的第二工场项目。',
+        'This file is not a DeerWorks project.': '此文件不是第二工场项目。',
+        'This project was created by a newer version of DeerWorks.': '此项目由更高版本的第二工场创建。',
         'Failed to open project: {msg}': '打开项目失败：{msg}',
         'Could not decode image': '无法解码图片',
         'Old Project Format Detected': '检测到旧版项目格式',
@@ -433,7 +441,7 @@
         'Base URL, e.g. https://api.example.com/v1': '基础 URL，例如 https://api.example.com/v1',
 
         // ===== About window =====
-        'About ShotsUno': '关于 ShotsUno',
+        'About DeerWorks': '关于第二工场',
         'Version 1.0.0': '版本 1.0.0',
         'Open Source': '开源组件',
         'A free vibe coded tool for creating beautiful App Store screenshots with customizable backgrounds, text overlays, and device frames.': '一款免费的工具，用于制作精美的 App Store 截图，支持自定义背景、文本叠加和设备外框。',
@@ -451,7 +459,7 @@
         'Save Location': '保存位置',
         'Where the project file is saved': '项目文件的保存位置',
         'Choose…': '选择…',
-        '.shotsuno project file, auto-saved.': '.shotsuno 项目文件，自动保存。',
+        '.deer project file, auto-saved.': '.deer 项目文件，自动保存。',
         'Screenshots Folder': '截图文件夹',
         'Screenshots in this folder appear in the library': '此文件夹中的截图会显示在图库中',
         'Screenshots here appear in the library.': '此处的截图会显示在图库中。',
@@ -502,19 +510,19 @@
         // ===== Main window title =====
         'App Store Screenshot Generator': 'App Store 截图生成器',
 
-        // ===== Contract package (.shotsuno directory) =====
+        // ===== Contract package (.deer directory) =====
         'Contract validation failed — the project was not saved': '契约校验未通过——项目未保存',
         'Contract validation failed': '契约校验未通过',
         '{n} errors, {m} warnings': '{n} 个错误,{m} 个警告',
         'Project package saved': '项目包已保存',
-        'Converted the legacy project file to a .shotsuno package.': '已将旧版单文件项目转换为 .shotsuno 目录包。',
+        'Converted the legacy project file to a .deer package.': '已将旧版单文件项目转换为 .deer 目录包。',
         'Auto-save failed: {msg}': '自动保存失败:{msg}',
         'Save failed: {msg}': '保存失败:{msg}',
-        'Open ShotsUno Project Package': '打开 ShotsUno 项目包',
-        'This folder is not a ShotsUno project package.': '此文件夹不是 ShotsUno 项目包。',
+        'Open DeerWorks Project Package': '打开第二工场项目包',
+        'This folder is not a DeerWorks project package.': '此文件夹不是第二工场项目包。',
         'This path does not exist.': '该路径不存在。',
         'The contract engine is not loaded; cannot open packages.': '契约引擎未加载,无法打开项目包。',
-        'This package is not a valid .shotsuno project': '此包不是有效的 .shotsuno 项目',
+        'This package is not a valid .deer project': '此包不是有效的 .deer 项目',
         'Opened with {n} contract warnings': '已打开,但有 {n} 条契约警告',
         'Close': '关闭',
     };

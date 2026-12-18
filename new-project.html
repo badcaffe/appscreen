@@ -122,7 +122,7 @@
             <div class="location-path" id="path-display" title="Where the project file is saved"></div>
             <button class="choose-btn" id="choose-btn">Choose…</button>
         </div>
-        <div class="hint">.shotsuno project file, auto-saved.</div>
+        <div class="hint">.deer project file, auto-saved.</div>
         <div class="error" id="error-msg"></div>
     </div>
     <div class="field">
@@ -139,9 +139,9 @@
         <button class="btn btn-create" id="create-btn" disabled>Create</button>
     </div>
 
-    <script src="i18n.js"></script>
-    <script src="locales/zh-CN.js"></script>
-    <script src="context-menu.js"></script>
+    <script src="i18n.js?v=deer2"></script>
+    <script src="locales/zh-CN.js?v=deer2"></script>
+    <script src="context-menu.js?v=deer2"></script>
     <script>
         I18n.init(); // translates this window's static HTML
 
@@ -178,7 +178,7 @@
 
         // Existing projects (mirrored by the main window) for duplication
         try {
-            const list = JSON.parse(localStorage.getItem('shotsunoProjectsMeta') || '[]');
+            const list = JSON.parse(localStorage.getItem('deerworksProjectsMeta') || '[]');
             const sel = document.getElementById('duplicate-from');
             list.forEach(p => {
                 const opt = document.createElement('option');
@@ -203,7 +203,7 @@
 
         function updateDefaultSavePath() {
             if (userChosenLocation || !defaultDir) return;
-            chosenPath = defaultDir + '/' + safeName() + '.shotsuno';
+            chosenPath = defaultDir + '/' + safeName() + '.deer';
             pathDisplay.textContent = chosenPath;
             pathDisplay.title = chosenPath;
             pathDisplay.classList.add('chosen');
@@ -262,7 +262,7 @@
                 });
                 if (!dir) return;
                 const picked = Array.isArray(dir) ? dir[0] : dir;
-                chosenPath = picked.replace(/\/$/, '') + '/' + safeName() + '.shotsuno';
+                chosenPath = picked.replace(/\/$/, '') + '/' + safeName() + '.deer';
                 userChosenLocation = true;
                 pathDisplay.textContent = chosenPath;
                 pathDisplay.title = chosenPath;
@@ -284,12 +284,12 @@
                 .replace(/[\\/:*?"<>|]/g, '-');
             try {
                 const path = await window.__TAURI__.dialog.save({
-                    defaultPath: name + '.shotsuno',
-                    filters: [{ name: 'ShotsUno Project', extensions: ['shotsuno'] }]
+                    defaultPath: name + '.deer',
+                    filters: [{ name: 'DeerWorks Project', extensions: ['deer', 'shotsuno'] }]
                 });
                 if (!path) return;
                 userChosenLocation = true;
-                chosenPath = path.endsWith('.shotsuno') ? path : path + '.shotsuno';
+                chosenPath = path.endsWith('.deer') ? path : path + '.deer';
                 pathDisplay.textContent = chosenPath;
                 pathDisplay.classList.add('chosen');
                 pathDisplay.title = chosenPath;
@@ -322,7 +322,7 @@
                 } catch (e) { /* best-effort probe */ }
             }
             // Hand the request to the main window via localStorage; it owns
-            // the IndexedDB project store and creates the .shotsuno file.
+            // the IndexedDB project store and creates the .deer file.
             localStorage.setItem('pendingNewProject', JSON.stringify({
                 name: name,
                 duplicateFrom: document.getElementById('duplicate-from').value || null,

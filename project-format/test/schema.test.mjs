@@ -9,7 +9,7 @@ import { getValidator, listSchemaFiles, SCHEMA_DIR, validateAgainstSchemaFile } 
 import { validCases, invalidCases } from './helpers/schema-cases.mjs';
 
 const V1_ROOT = path.resolve(SCHEMA_DIR, '..');
-const EXAMPLE_DIR = path.join(V1_ROOT, 'examples', 'MyApp.shotsuno');
+const EXAMPLE_DIR = path.join(V1_ROOT, 'examples', 'MyApp.deer');
 const INVALID_FIXTURES = path.join(V1_ROOT, 'fixtures', 'invalid');
 
 // Authoritative example documents and the schema each must satisfy.

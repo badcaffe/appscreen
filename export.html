@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Export</title>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --text-primary: #1d1d1f;
+            --text-secondary: #6e6e73;
+            --separator: rgba(0, 0, 0, 0.1);
+            --accent: #007aff;
+            --field-bg: rgba(0, 0, 0, 0.045);
+            --card-bg: rgba(0, 0, 0, 0.045);
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --text-primary: #fff;
+                --text-secondary: #a1a1a6;
+                --separator: rgba(255, 255, 255, 0.12);
+                --accent: #0a84ff;
+                --field-bg: rgba(255, 255, 255, 0.08);
+                --card-bg: rgba(255, 255, 255, 0.07);
+            }
+        }
+        html[data-theme="dark"] { --text-primary:#fff; --text-secondary:#a1a1a6;
+            --separator:rgba(255,255,255,0.12); --accent:#0a84ff; --field-bg:rgba(255,255,255,0.08);
+            --card-bg: rgba(255,255,255,0.07); }
+        html[data-theme="light"] { --text-primary:#1d1d1f; --text-secondary:#6e6e73;
+            --separator:rgba(0,0,0,0.1); --accent:#007aff; --field-bg:rgba(0,0,0,0.045);
+            --card-bg: rgba(0,0,0,0.045); }
+        html[data-theme="dark"] body { background: #1e1e20; }
+        html[data-theme="light"] body { background: #f6f6f8; }
+        @media (prefers-color-scheme: dark) {
+            html:not([data-theme="light"]) body { background: #1e1e20; }
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+            color: var(--text-primary); height: calc(100vh / var(--ui-zoom, 1));
+            display: flex; flex-direction: column;
+            user-select: none; cursor: default; overflow: hidden;
+            padding: 22px 24px 20px;
+        }
+        h1 { font-size: 17px; font-weight: 700; margin-bottom: 4px; flex-shrink: 0; }
+        .desc {
+            font-size: 12px; color: var(--text-secondary); line-height: 1.45;
+            margin-bottom: 16px; flex-shrink: 0;
+        }
+
+        /* Output size selector: one rounded field row with a disclosure
+           menu, mirroring the old sidebar footer control */
+        .size-field-wrap { position: relative; flex-shrink: 0; }
+        .size-row {
+            display: flex; align-items: stretch; gap: 10px;
+            margin-bottom: 12px;
+        }
+        .size-trigger {
+            flex: 1; min-width: 0;
+            display: flex; align-items: center; gap: 10px;
+            padding: 8px 12px;
+            background: var(--field-bg);
+            border: 1px solid var(--separator);
+            border-radius: 10px;
+            cursor: pointer; text-align: left;
+            color: var(--text-primary);
+            font-family: inherit;
+        }
+        .size-trigger:hover { border-color: var(--accent); }
+        .size-trigger .size-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .size-trigger .size-name {
+            font-size: 13px; font-weight: 600; color: var(--text-primary);
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .size-trigger .size-dims {
+            font-size: 11px; color: var(--text-secondary);
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .size-trigger svg { flex-shrink: 0; color: var(--text-secondary); transition: transform 0.15s; }
+        .size-field-wrap.open .size-trigger svg { transform: rotate(180deg); }
+
+        .size-menu {
+            display: none;
+            position: absolute;
+            left: 0; right: 0; top: calc(100% - 14px);
+            z-index: 10;
+            max-height: 240px; overflow-y: auto;
+            background: var(--card-bg);
+            backdrop-filter: none;
+            border: 1px solid var(--separator);
+            border-radius: 10px;
+            padding: 4px;
+        }
+        .size-field-wrap.open .size-menu { display: block; }
+        .size-option {
+            padding: 7px 10px;
+            border-radius: 7px;
+            cursor: pointer;
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        }
+        .size-option:hover { background: var(--field-bg); }
+        .size-option .opt-name { font-size: 12.5px; color: var(--text-primary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .size-option .opt-dims { font-size: 11px; color: var(--text-secondary); flex-shrink: 0; }
+        .size-option.selected .opt-name { color: var(--accent); font-weight: 600; }
+        .size-divider { height: 1px; background: var(--separator); margin: 4px 6px; }
+        .size-group {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 7px 10px; cursor: pointer;
+            font-size: 12.5px; color: var(--text-secondary);
+            border-radius: 7px;
+        }
+        .size-group:hover { background: var(--field-bg); }
+        .size-group .group-chev { transition: transform 0.15s; }
+        .size-group.open .group-chev { transform: rotate(90deg); }
+        .size-submenu { display: none; }
+        .size-submenu.open { display: block; }
+
+        .custom-inputs {
+            display: none;
+            align-items: center; gap: 8px;
+            margin-bottom: 12px;
+            font-size: 12px; color: var(--text-secondary);
+        }
+        .custom-inputs.visible { display: flex; }
+        .custom-inputs input {
+            width: 90px; height: 30px;
+            padding: 0 8px;
+            font-size: 13px; color: var(--text-primary);
+            background: var(--field-bg);
+            border: 1px solid var(--separator);
+            border-radius: 7px;
+            outline: none;
+            font-family: inherit;
+        }
+        .custom-inputs input:focus { border-color: var(--accent); }
+        .custom-inputs .x { color: var(--text-secondary); }
+
+        .hint {
+            font-size: 11.5px; color: var(--text-secondary); line-height: 1.5;
+            margin-bottom: 14px; flex-shrink: 0;
+        }
+
+        .footer { margin-top: auto; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; }
+        .btn {
+            width: 100%; height: 36px;
+            border-radius: 9px; font-size: 13px; font-weight: 600;
+            cursor: pointer; border: none;
+            display: flex; align-items: center; justify-content: center; gap: 8px;
+            font-family: inherit;
+        }
+        .btn:disabled { opacity: 0.4; cursor: default; }
+        .btn-export-current {
+            background: var(--field-bg);
+            color: var(--text-primary);
+            border: 1px solid var(--separator);
+        }
+        .btn-export-current:hover:not(:disabled) { border-color: var(--accent); }
+        .btn-export-all { background: var(--accent); color: #fff; }
+        .btn-export-all:hover:not(:disabled) { filter: brightness(1.05); }
+    </style>
+</head>
+<body>
+    <h1>Export</h1>
+    <p class="desc">Choose the output resolution. The canvas layout is converted to the target size.</p>
+
+    <div class="size-field-wrap" id="size-field-wrap">
+        <div class="size-row">
+            <button class="size-trigger" id="size-trigger">
+                <div class="size-info">
+                    <span class="size-name" id="size-name">iPhone with Dynamic Island (large display)</span>
+                    <span class="size-dims" id="size-dims">1320 × 2868</span>
+                </div>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="6 9 12 15 18 9"/>
+                </svg>
+            </button>
+        </div>
+        <div class="size-menu" id="size-menu">
+            <div class="size-option selected" data-device="iphone-di-large" data-full-name="iPhone with Dynamic Island (large display)">
+                <span class="opt-name">iPhone with Dynamic Island</span>
+                <span class="opt-dims">1320 × 2868</span>
+            </div>
+            <div class="size-option" data-device="iphone-di-medium" data-full-name="iPhone with Dynamic Island (medium display)">
+                <span class="opt-name">iPhone with Dynamic Island</span>
+                <span class="opt-dims">1206 × 2622</span>
+            </div>
+            <div class="size-option" data-device="iphone-fid-large" data-full-name="iPhone with Face ID (large display)">
+                <span class="opt-name">iPhone with Face ID</span>
+                <span class="opt-dims">1284 × 2778</span>
+            </div>
+            <div class="size-option" data-device="iphone-fid-medium" data-full-name="iPhone with Face ID (medium display)">
+                <span class="opt-name">iPhone with Face ID</span>
+                <span class="opt-dims">1170 × 2532</span>
+            </div>
+            <div class="size-option" data-device="iphone-duo" data-full-name="iPhone Duo">
+                <span class="opt-name">iPhone Duo</span>
+                <span class="opt-dims">2007 × 2853</span>
+            </div>
+            <div class="size-divider"></div>
+            <div class="size-option" data-device="ipad-13" data-full-name="iPad (13&quot; display)">
+                <span class="opt-name">iPad 13&quot;</span>
+                <span class="opt-dims">2064 × 2752</span>
+            </div>
+            <div class="size-option" data-device="ipad-12.9" data-full-name="iPad Pro (2nd Gen) (12.9&quot; display)">
+                <span class="opt-name">iPad Pro (2nd Gen)</span>
+                <span class="opt-dims">2048 × 2732</span>
+            </div>
+            <div class="size-option" data-device="ipad-11" data-full-name="iPad (11&quot; display)">
+                <span class="opt-name">iPad 11&quot;</span>
+                <span class="opt-dims">1668 × 2388</span>
+            </div>
+            <div class="size-divider"></div>
+            <div class="size-option" data-device="macos-2880x1800" data-full-name="macOS (2880 × 1800)">
+                <span class="opt-name">macOS</span>
+                <span class="opt-dims">2880 × 1800</span>
+            </div>
+            <div class="size-option" data-device="macos-2560x1600" data-full-name="macOS (2560 × 1600)">
+                <span class="opt-name">macOS</span>
+                <span class="opt-dims">2560 × 1600</span>
+            </div>
+            <div class="size-option" data-device="macos-1440x900" data-full-name="macOS (1440 × 900)">
+                <span class="opt-name">macOS</span>
+                <span class="opt-dims">1440 × 900</span>
+            </div>
+            <div class="size-option" data-device="macos-1280x800" data-full-name="macOS (1280 × 800)">
+                <span class="opt-name">macOS</span>
+                <span class="opt-dims">1280 × 800</span>
+            </div>
+            <div class="size-divider"></div>
+            <div class="size-group" id="other-devices-group">
+                <span>Other Devices</span>
+                <svg class="group-chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <polyline points="9 6 15 12 9 18"/>
+                </svg>
+            </div>
+            <div class="size-submenu" id="other-devices-submenu">
+                <div class="size-option" data-device="android-phone" data-full-name="Android Phone">
+                    <span class="opt-name">Android Phone</span>
+                    <span class="opt-dims">1080 × 1920</span>
+                </div>
+                <div class="size-option" data-device="android-phone-hd" data-full-name="Android Phone HD">
+                    <span class="opt-name">Android Phone HD</span>
+                    <span class="opt-dims">1440 × 2560</span>
+                </div>
+                <div class="size-option" data-device="android-tablet-7" data-full-name="Android Tablet 7&quot;">
+                    <span class="opt-name">Android Tablet 7&quot;</span>
+                    <span class="opt-dims">1200 × 1920</span>
+                </div>
+                <div class="size-option" data-device="android-tablet-10" data-full-name="Android Tablet 10&quot;">
+                    <span class="opt-name">Android Tablet 10&quot;</span>
+                    <span class="opt-dims">1600 × 2560</span>
+                </div>
+                <div class="size-option" data-device="web-og" data-full-name="Open Graph">
+                    <span class="opt-name">Open Graph</span>
+                    <span class="opt-dims">1200 × 630</span>
+                </div>
+                <div class="size-option" data-device="web-twitter" data-full-name="Twitter/X Card">
+                    <span class="opt-name">Twitter/X Card</span>
+                    <span class="opt-dims">1200 × 675</span>
+                </div>
+                <div class="size-option" data-device="web-hero" data-full-name="Website Hero">
+                    <span class="opt-name">Website Hero</span>
+                    <span class="opt-dims">1920 × 1080</span>
+                </div>
+                <div class="size-option" data-device="web-feature" data-full-name="Feature Graphic">
+                    <span class="opt-name">Feature Graphic</span>
+                    <span class="opt-dims">1024 × 500</span>
+                </div>
+            </div>
+            <div class="size-divider"></div>
+            <div class="size-option" data-device="custom" data-full-name="Custom Size">
+                <span class="opt-name">Custom Size</span>
+                <span class="opt-dims">Set dimensions</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="custom-inputs" id="custom-inputs">
+        <input type="number" id="custom-width" value="1290" min="100" max="4000" placeholder="Width">
+        <span class="x">×</span>
+        <input type="number" id="custom-height" value="2796" min="100" max="4000" placeholder="Height">
+    </div>
+
+    <p class="hint">Export Current saves the selected screenshot; Export All saves every screenshot in the active group.</p>
+
+    <div class="footer">
+        <button class="btn btn-export-current" id="export-current-btn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" x2="12" y1="3" y2="15"/>
+            </svg>
+            Export Current
+        </button>
+        <button class="btn btn-export-all" id="export-all-btn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" x2="12" y1="3" y2="15"/>
+            </svg>
+            Export All
+        </button>
+    </div>
+
+    <script src="i18n.js?v=deer2"></script>
+    <script src="locales/zh-CN.js?v=deer2"></script>
+    <script src="context-menu.js?v=deer2"></script>
+    <script>
+        I18n.init(); // translates this window's static HTML
+
+        // After a dev-server hot reload the window can lose key status and
+        // render dimmed/unresponsive until clicked — grab focus back
+        try {
+            if (window.__TAURI__) { window.__TAURI__.window.getCurrentWindow().setFocus(); }
+        } catch (e) {}
+
+        (function () {
+            const UI_FONT_SCALES = { small: 1, medium: 1.1, large: 1.25 };
+            const level = localStorage.getItem('uiFontScale') || 'small';
+            const scale = UI_FONT_SCALES[level] || 1;
+            document.documentElement.style.zoom = scale;
+            document.documentElement.style.setProperty('--ui-zoom', scale);
+
+            const stored = localStorage.getItem('effectiveTheme');
+            const pref = localStorage.getItem('themePreference') || 'auto';
+            let theme = stored || pref;
+            if (theme !== 'light' && theme !== 'dark') {
+                theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            document.documentElement.dataset.theme = theme;
+            document.documentElement.style.colorScheme = theme;
+        })();
+
+        function closeWindow() {
+            try {
+                if (window.__TAURI__) { window.__TAURI__.window.getCurrentWindow().close(); return; }
+            } catch (e) {}
+            window.close();
+        }
+
+        // --- State handed over by the main window -------------------------
+        let device = 'iphone-di-large';
+        let customWidth = 1290;
+        let customHeight = 2796;
+        let orientation = 'portrait';
+        let hasScreenshots = true;
+        try {
+            const init = JSON.parse(localStorage.getItem('__exportWindowInit') || 'null');
+            if (init) {
+                if (init.device) device = init.device;
+                if (Number.isFinite(init.customWidth)) customWidth = init.customWidth;
+                if (Number.isFinite(init.customHeight)) customHeight = init.customHeight;
+                if (init.orientation === 'landscape' || init.orientation === 'portrait') orientation = init.orientation;
+                hasScreenshots = !!init.hasScreenshots;
+            }
+        } catch (e) { /* fall back to defaults */ }
+
+        const wrap = document.getElementById('size-field-wrap');
+        const trigger = document.getElementById('size-trigger');
+        const menu = document.getElementById('size-menu');
+        const nameEl = document.getElementById('size-name');
+        const dimsEl = document.getElementById('size-dims');
+        const customInputs = document.getElementById('custom-inputs');
+        const widthInput = document.getElementById('custom-width');
+        const heightInput = document.getElementById('custom-height');
+
+        function selectedOption() {
+            return menu.querySelector(`.size-option[data-device="${device}"]`);
+        }
+
+        // Fixed device targets are shown in the active canvas orientation;
+        // the main window applies the same swap when exporting.
+        function applyOrientationLabels() {
+            menu.querySelectorAll('.size-option').forEach(opt => {
+                const dims = opt.querySelector('.opt-dims');
+                if (!dims) return;
+                if (!dims.dataset.baseDims) {
+                    const m = dims.textContent.trim().match(/^(\d+)\s*×\s*(\d+)$/);
+                    if (m) dims.dataset.baseDims = `${m[1]}x${m[2]}`;
+                }
+                if (!dims.dataset.baseDims || opt.dataset.device === 'custom') return;
+                const [w, h] = dims.dataset.baseDims.split('x').map(Number);
+                const wantLandscape = orientation === 'landscape';
+                const isLandscape = w > h;
+                dims.textContent = (wantLandscape === isLandscape) ? `${w} × ${h}` : `${h} × ${w}`;
+            });
+        }
+
+        function syncTrigger() {
+            const opt = selectedOption();
+            if (device === 'custom') {
+                nameEl.textContent = t('Custom Size');
+                dimsEl.textContent = `${customWidth} × ${customHeight}`;
+            } else if (opt) {
+                nameEl.textContent = t(opt.dataset.fullName || device);
+                dimsEl.textContent = opt.querySelector('.opt-dims').textContent;
+            } else {
+                nameEl.textContent = device;
+                dimsEl.textContent = '';
+            }
+            menu.querySelectorAll('.size-option').forEach(o =>
+                o.classList.toggle('selected', o.dataset.device === device));
+            customInputs.classList.toggle('visible', device === 'custom');
+            // Reveal the row when it lives under Other Devices
+            const inSubmenu = !!opt?.closest('.size-submenu');
+            document.getElementById('other-devices-group').classList.toggle('open', inSubmenu);
+            document.getElementById('other-devices-submenu').classList.toggle('open', inSubmenu);
+        }
+
+        trigger.addEventListener('click', (e) => {
+            e.stopPropagation();
+            wrap.classList.toggle('open');
+        });
+        document.addEventListener('click', (e) => {
+            if (!wrap.contains(e.target)) wrap.classList.remove('open');
+        });
+
+        menu.querySelectorAll('.size-option').forEach(opt => {
+            opt.addEventListener('click', (e) => {
+                e.stopPropagation();
+                device = opt.dataset.device;
+                if (device === 'custom') {
+                    widthInput.value = customWidth;
+                    heightInput.value = customHeight;
+                }
+                syncTrigger();
+                wrap.classList.remove('open');
+            });
+        });
+
+        document.getElementById('other-devices-group').addEventListener('click', (e) => {
+            e.stopPropagation();
+            const group = e.currentTarget;
+            const submenu = document.getElementById('other-devices-submenu');
+            group.classList.toggle('open');
+            submenu.classList.toggle('open');
+        });
+
+        widthInput.addEventListener('input', () => {
+            customWidth = parseInt(widthInput.value) || 1290;
+            syncTrigger();
+        });
+        heightInput.addEventListener('input', () => {
+            customHeight = parseInt(heightInput.value) || 2796;
+            syncTrigger();
+        });
+
+        function sendRequest(mode) {
+            // Hand the request to the main window, which owns the project
+            // data and the render pipeline
+            localStorage.setItem('__exportRequest', JSON.stringify({
+                mode,
+                device,
+                customWidth,
+                customHeight
+            }));
+            closeWindow();
+        }
+
+        const currentBtn = document.getElementById('export-current-btn');
+        const allBtn = document.getElementById('export-all-btn');
+        if (!hasScreenshots) {
+            currentBtn.disabled = true;
+            allBtn.disabled = true;
+        }
+        currentBtn.addEventListener('click', () => sendRequest('current'));
+        allBtn.addEventListener('click', () => sendRequest('all'));
+
+        // Sheets have no title-bar controls; Esc dismisses without exporting
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                closeWindow();
+            }
+        });
+
+        widthInput.value = customWidth;
+        heightInput.value = customHeight;
+        applyOrientationLabels();
+        syncTrigger();
+
+        // The sheet window is reused across opens (show() does not reload
+        // the page), so re-read the init payload when it is rewritten
+        function reReadInit() {
+            try {
+                const init = JSON.parse(localStorage.getItem('__exportWindowInit') || 'null');
+                if (!init) return;
+                if (init.device) device = init.device;
+                if (Number.isFinite(init.customWidth)) customWidth = init.customWidth;
+                if (Number.isFinite(init.customHeight)) customHeight = init.customHeight;
+                if (init.orientation === 'landscape' || init.orientation === 'portrait') orientation = init.orientation;
+                hasScreenshots = !!init.hasScreenshots;
+                currentBtn.disabled = !hasScreenshots;
+                allBtn.disabled = !hasScreenshots;
+                widthInput.value = customWidth;
+                heightInput.value = customHeight;
+                applyOrientationLabels();
+                syncTrigger();
+            } catch (e) { /* keep current state */ }
+        }
+        window.addEventListener('storage', (e) => {
+            if (e.key === '__exportWindowInit') reReadInit();
+        });
+        window.addEventListener('focus', reReadInit);
+    </script>
+</body>
+</html>

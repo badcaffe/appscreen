@@ -165,7 +165,7 @@ const ELEMENT_VALIDATORS = new Map();
 function elementValidator(type) {
     if (!ELEMENT_VALIDATORS.has(type)) {
         const ajv = getAjv();
-        const v = ajv.getSchema(`https://schemas.shotsuno.com/v1/common.schema.json#/$defs/${type}Element`);
+        const v = ajv.getSchema(`https://schemas.deerworks.com/v1/common.schema.json#/$defs/${type}Element`);
         if (!v) throw new Error(`no element schema for type ${type}`);
         ELEMENT_VALIDATORS.set(type, v);
     }

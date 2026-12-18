@@ -513,9 +513,6 @@ function loadPhoneModel() {
     );
 }
 
-// Center-snap hysteresis for the active device drag (see pointermove)
-const centerSnap = { x: false, y: false };
-
 // ----- Device switching with a cross-fade -----------------------------
 // The outgoing model stays on screen while the incoming one loads, then the
 // two are blended over CROSS_FADE_MS so nothing disappears in between.
@@ -1613,25 +1610,27 @@ function setup3DCanvasInteraction() {
     canvas.addEventListener('pointerdown', (e) => {
         if (typeof state === 'undefined') return;
         if (e.pointerType === 'mouse' && e.button !== 0) return;
-        // Ctrl/⌘+drag pans the whole canvas view instead of the device
-        isPanningCanvas = !!(e.ctrlKey || e.metaKey);
-        // app.js owns canvas selection: plain and Alt drags only start ON
-        // the device (resize handles count as app.js territory). Clicks
-        // elsewhere select/deselect there and must not move the device.
-        if (!isPanningCanvas) {
-            const onHandle = typeof window.__hitTestSelectionHandle === 'function' &&
-                window.__hitTestSelectionHandle(e.clientX, e.clientY);
-            const onDevice = !onHandle &&
-                typeof window.__hitTestDevice === 'function' &&
-                window.__hitTestDevice(e.clientX, e.clientY);
-            if (!onDevice) return;
-        }
+        // Resize handles belong to app.js — never start a canvas drag on
+        // one (the press above a handle is a resize start)
+        const onHandle = typeof window.__hitTestSelectionHandle === 'function' &&
+            window.__hitTestSelectionHandle(e.clientX, e.clientY);
+        if (onHandle) return;
+        // Ctrl/⌘+drag always pans; a press on empty canvas (no device
+        // under the pointer) pans too — the device only moves when the
+        // press lands on it
+        const onDevice = typeof window.__hitTestDevice === 'function' &&
+            window.__hitTestDevice(e.clientX, e.clientY);
+        isPanningCanvas = !!(e.ctrlKey || e.metaKey) || !onDevice;
         isDragging3D = true;
         // Rotation only applies to the 3D device; 2D drag is always move
         isAltDragging = e.altKey && getUse3D() && !isPanningCanvas;
-        // Fresh drag: clear center-snap hysteresis state
-        centerSnap.x = false;
-        centerSnap.y = false;
+        // Fresh drag: the device follows the mouse freely; the center
+        // band (and its guides) re-evaluates per move, and the actual
+        // snap happens once on release (see endCanvasDrag).
+        if (window.__centerSnapBand) {
+            window.__centerSnapBand.x = false;
+            window.__centerSnapBand.y = false;
+        }
         window.__threeDeviceDragging = true;
         lastMouseX = e.clientX;
         lastMouseY = e.clientY;
@@ -1639,7 +1638,16 @@ function setup3DCanvasInteraction() {
         // leaves the canvas (even outside the window) until the button
         // is released
         try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events */ }
-        canvas.style.cursor = 'grabbing';
+        // body class beats the global `cursor: auto !important` rule:
+        // panning -> grabbing hand; dragging a device -> four-way move
+        if (isPanningCanvas) {
+            document.body.classList.add('canvas-panning');
+        } else {
+            // NOT 'element-dragging': that class means an app.js element
+            // drag is in progress (the move handler aborts the device drag
+            // on it). The device drag uses its own cursor class.
+            document.getElementById('canvas-wrapper')?.classList.add('device-dragging');
+        }
     });
 
     canvas.addEventListener('pointermove', (e) => {
@@ -1661,6 +1669,8 @@ function setup3DCanvasInteraction() {
             // clicks inside the device area and blocks all hover feedback
             // and handle interactions for the rest of the session
             window.__threeDeviceDragging = false;
+            document.body.classList.remove('canvas-panning');
+            document.getElementById('canvas-wrapper')?.classList.remove('device-dragging');
             canvas.style.cursor = '';
             return;
         }
@@ -1715,7 +1725,7 @@ function setup3DCanvasInteraction() {
 
             // Snap the device center onto the canvas center within 3 pt
             if (typeof window.__snapDeviceToCenter === 'function') {
-                window.__snapDeviceToCenter(ss, centerSnap);
+                window.__snapDeviceToCenter(ss);
             }
 
             // Update sliders
@@ -1746,9 +1756,29 @@ function setup3DCanvasInteraction() {
             isAltDragging = false;
             isPanningCanvas = false;
             window.__threeDeviceDragging = false;
+            document.body.classList.remove('canvas-panning');
+            document.getElementById('canvas-wrapper')?.classList.remove('device-dragging');
+            canvas.style.cursor = '';
+            // Snap-on-release: during the drag the device followed the
+            // mouse freely; if it settled inside a center band, snap that
+            // axis to the center line now (guides then stay visible).
+            try {
+                const band = window.__centerSnapBand;
+                if (band && (band.x || band.y) &&
+                    typeof getScreenshotSettings === 'function') {
+                    const ss = getScreenshotSettings();
+                    if (band.x) ss.x = 0;
+                    if (band.y) ss.y = 0;
+                }
+                // Alignment done — the guides hide right after the snap
+                if (band) {
+                    band.x = false;
+                    band.y = false;
+                }
+            } catch (e) { /* snapping is best-effort */ }
             // app.js restores the hover cursor on the next mousemove
             canvas.style.cursor = '';
-            // Redraw so the snap guides don't stay painted after the drag
+            // Redraw so the snapped position and guides take effect
             if (typeof updateCanvas === 'function') updateCanvas();
         }
     };

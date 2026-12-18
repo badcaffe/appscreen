@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.shotsuno.com/v1/common.schema.json",
+  "$id": "https://schemas.deerworks.com/v1/common.schema.json",
   "$defs": {
     "ulid": {
       "type": "string",

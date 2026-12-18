@@ -7,10 +7,10 @@
       "hidden" : false,
       "layers" : [
         {
-          "image-name" : "ShotsUnoInternal.png",
-          "name" : "ShotsUnoInternal",
+          "image-name" : "DeerWorks.png",
+          "name" : "DeerWorks",
           "position" : {
-            "scale" : 0.6,
+            "scale" : 0.85,
             "translation-in-points" : [
               0,
               0

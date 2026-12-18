@@ -1,5 +1,5 @@
 // Generates the authoritative complete example project (S10 / instruction G)
-// at docs/design/DataContract/v1/examples/MyApp.shotsuno/ with real PNG
+// at docs/design/DataContract/v1/examples/MyApp.deer/ with real PNG
 // images and real SHA-256 hashes. Deterministic: reruns produce identical
 // output. Run: node project-format/scripts/build-example-project.mjs
 
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { makePng } from '../test/helpers/png.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(HERE, '../../docs/design/DataContract/v1/examples/MyApp.shotsuno');
+const ROOT = path.resolve(HERE, '../../docs/design/DataContract/v1/examples/MyApp.deer');
 
 const ULID = {
     project: '01ARZ3NDEKTSV4RRFFQ69G5FAA',
@@ -38,7 +38,7 @@ const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 const JSON_DOCS = {
     'manifest.json': {
-        format: 'com.shotsuno.project',
+        format: 'com.deerworks.project',
         formatVersion: 1,
         projectId: ULID.project,
         createdAt: '2026-12-13T00:00:00Z',

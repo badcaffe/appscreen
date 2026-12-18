@@ -2,12 +2,12 @@
 
 状态：供 Coding Agent 执行的修订基线  
 日期：2026-12-13  
-适用范围：Shots Uno `.shotsuno` 项目格式及其 Schema、TypeScript 类型、Validator、Resolver、示例和测试。
+适用范围：Shots Uno `.deer` 项目格式及其 Schema、TypeScript 类型、Validator、Resolver、示例和测试。
 
 ## 1. 基本原则
 
 1. Schema 表达已经确定的数据模型，不反向决定产品模型。
-2. 一个 `.shotsuno` 项目对应一个 App；项目根目录就是 App 边界。
+2. 一个 `.deer` 项目对应一个 App；项目根目录就是 App 边界。
 3. 本地项目是数据源；Git 是可选但原生友好的版本管理方式。
 4. 持久化对象使用稳定 ID；派生 Export 与实际 Submitted 文件必须区分。
 5. Schema、语义校验、Resolver、文件完整性检查职责分离。

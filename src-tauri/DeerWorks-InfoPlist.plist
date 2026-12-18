@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>DeerWorks</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.deerworks.project</string>
+			<key>UTTypeDescription</key>
+			<string>DeerWorks Project</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.apple.package</string>
+				<string>com.apple.bundle</string>
+				<string>public.directory</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>deer</string>
+				</array>
+			</dict>
+			<key>UTTypeIconFile</key>
+			<string>DeerWorksDoc.icns</string>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.shotsuno.project</string>
+			<key>UTTypeDescription</key>
+			<string>DeerWorks Project (legacy)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.apple.package</string>
+				<string>com.apple.bundle</string>
+				<string>public.directory</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>shotsuno</string>
+				</array>
+			</dict>
+			<key>UTTypeIconFile</key>
+			<string>DeerWorksDoc.icns</string>
+		</dict>
+	</array>
+</dict>
+</plist>

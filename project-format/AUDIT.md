@@ -9,13 +9,13 @@
 - JSON Schema（无任何 `*.schema.json`）
 - 项目格式 TypeScript 类型（无 `.d.ts`）
 - Project Validator / Resolver / 语义校验
-- `.shotsuno` 文件包 loader 或文件系统抽象
+- `.deer` 文件包 loader 或文件系统抽象
 - 测试 fixtures / 测试运行器（`package.json` 无 test script，无测试框架）
 
 现有持久化是 **IndexedDB 内部格式**（app.js `saveState()`，`formatVersion: 4`，
 内容为 deviceGroups/appMetadata/projectLanguages 等内存态序列化），与 Data
 Contract v1 的文件包格式（manifest/design/variants/sets/strings/captures/assets）
-完全不同。另有一个 `pendingNewProject` → `.shotsuno` 路径的 `save_project_file`
+完全不同。另有一个 `pendingNewProject` → `.deer` 路径的 `save_project_file`
 Tauri 命令，但写入的内容仍是 IndexedDB 格式的 JSON（见 app.js `writeProjectFileToDisk`）。
 
 ## D1–D15 / S1–S11 → 现状映射

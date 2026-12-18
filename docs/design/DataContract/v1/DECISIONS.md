@@ -1,6 +1,6 @@
 # Decision baseline carried into v1
 
-- One `.shotsuno` project represents one App.
+- One `.deer` project represents one App.
 - `manifest.formatVersion` is the sole project-format version; v1 is `1`.
 - Persistent object IDs are global ULIDs; element and slot IDs are logical IDs.
 - Design declares `baseDeviceClass`, `supportedDeviceClasses`, reference canvas dimensions, and `background.source`.

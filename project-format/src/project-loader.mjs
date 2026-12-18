@@ -1,4 +1,4 @@
-// Loads a .shotsuno project package into a plain, deterministic structure.
+// Loads a .deer project package into a plain, deterministic structure.
 // The loader only parses; all contract checks live in the validation
 // layers (schema, semantic, resolver, filesystem). All I/O goes through
 // an injected fs adapter (node-fs in tests, Tauri/memory in the browser).

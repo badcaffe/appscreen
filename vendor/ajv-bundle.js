@@ -8988,7 +8988,7 @@ module.exports = {
 var __entry0 = __req("/Volumes/Development/whitehole/appscreen/node_modules/ajv/dist/2020.js");
 var __entry1 = __req("/Volumes/Development/whitehole/appscreen/node_modules/ajv-formats/dist/index.js");
 
-window.ShotsUnoAjv2020 = __entry0;
-window.ShotsUnoAjvFormats = __entry1;
+window.DeerWorksAjv2020 = __entry0;
+window.DeerWorksAjvFormats = __entry1;
 
 })();

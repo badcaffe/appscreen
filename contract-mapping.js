@@ -8,20 +8,27 @@
 //
 //   ContractMapping.deserializePackage(project, binaries, adapter)
 //     -> { record, contractMap }
-//        project  : loaded contract project (ShotsUnoEngine.loadProject)
+//        project  : loaded contract project (DeerWorksEngine.loadProject)
 //        binaries : { relPath: Uint8Array } read from the package
 //
 // Fidelity strategy: contract fields carry the normalized v1 model; the
-// full app-side objects ride in `extensions.shotsuno` (the D12 extension
+// full app-side objects ride in `extensions.deerworks` (the D12 extension
 // namespace) so a saved package restores the editing state exactly.
 // Captures/Assets are immutable (§3): changed image content hashes get a
 // new ULID; unchanged content keeps its stable id across saves.
 (function(global) {
 'use strict';
 
-function shotsUnoEngine() {
-    const e = global.ShotsUnoEngine || (typeof window !== 'undefined' && window.ShotsUnoEngine);
-    if (!e) throw new Error('ShotsUnoEngine not loaded');
+// App extension reader: packages saved before the DeerWorks rebrand
+// carry their app-side objects under `extensions.shotsuno`.
+function docExt(doc) {
+    const e = doc && doc.extensions;
+    return (e && (e.deerworks || e.shotsuno)) || {};
+}
+
+function deerWorksEngine() {
+    const e = global.DeerWorksEngine || (typeof window !== 'undefined' && window.DeerWorksEngine);
+    if (!e) throw new Error('DeerWorksEngine not loaded');
     return e;
 }
 
@@ -103,7 +110,7 @@ function languagesOf(record) {
 }
 
 function baseReferenceDims(record, dev) {
-    const engine = shotsUnoEngine();
+    const engine = deerWorksEngine();
     if (dev === 'custom') {
         return { width: record.customWidth || 1290, height: record.customHeight || 2796 };
     }
@@ -113,7 +120,7 @@ function baseReferenceDims(record, dev) {
 }
 
 // Canvas orientation is stored per device group on the app record. Packages
-// keep it in manifest.extensions.shotsuno.canvasOrientations and also write
+// keep it in manifest.extensions.deerworks.canvasOrientations and also write
 // the oriented dimensions into each Design's referenceWidth/referenceHeight.
 function groupOrientation(record, dev) {
     const stored = record.deviceGroups && record.deviceGroups[dev]
@@ -129,6 +136,37 @@ function referenceDims(record, dev) {
     const natural = base.width > base.height ? 'landscape' : 'portrait';
     if (orientation !== natural) return { width: base.height, height: base.width };
     return base;
+}
+
+// Per-screenshot orientation (new): each screenshot may carry its own;
+// falls back to the group orientation
+function shotOrientation(record, dev, shot) {
+    if (shot && (shot.orientation === 'portrait' || shot.orientation === 'landscape')) {
+        return shot.orientation;
+    }
+    return groupOrientation(record, dev);
+}
+
+function referenceDimsForShot(record, dev, shot) {
+    const base = baseReferenceDims(record, dev);
+    const orientation = shotOrientation(record, dev, shot);
+    const natural = base.width > base.height ? 'landscape' : 'portrait';
+    if (orientation !== natural) return { width: base.height, height: base.width };
+    return base;
+}
+
+// Per-screenshot orientation map keyed 'dev/index' (survives reorders
+// within a session; the order is stable across saves)
+function shotOrientations(record) {
+    const out = {};
+    for (const dev of Object.keys(record.deviceGroups || {})) {
+        (record.deviceGroups[dev].screenshots || []).forEach((shot, i) => {
+            if (shot.orientation === 'portrait' || shot.orientation === 'landscape') {
+                out[`${dev}/${i}`] = shot.orientation;
+            }
+        });
+    }
+    return out;
 }
 
 function groupOrientations(record) {
@@ -161,7 +199,7 @@ function normalizeMap(raw) {
 // serializeProject(record, meta)
 
 async function serializeProject(record, meta) {
-    const engine = shotsUnoEngine();
+    const engine = deerWorksEngine();
     const digest = async (bytes) => {
         const adapter = engine.createMemoryAdapter('mem', {});
         return adapter.digestHex(bytes);
@@ -176,13 +214,13 @@ async function serializeProject(record, meta) {
 
     // ---- manifest ----
     docs['manifest.json'] = {
-        format: 'com.shotsuno.project',
+        format: 'com.deerworks.project',
         formatVersion: 1,
         projectId: map.projectId,
         createdAt: (meta && meta.fileCreatedAt) || map.createdAt || isoNow(),
         defaultLocale: (record.projectLanguages && record.projectLanguages[0]) || 'en',
         extensions: {
-            shotsuno: {
+            deerworks: {
                 legacyId: record.id || null,
                 name: (meta && meta.name) || record.name || 'Project',
                 appMetadata: record.appMetadata || {},
@@ -192,7 +230,8 @@ async function serializeProject(record, meta) {
                 selectedIndex: typeof record.selectedIndex === 'number' ? record.selectedIndex : 0,
                 customWidth: record.customWidth || null,
                 customHeight: record.customHeight || null,
-                canvasOrientations: groupOrientations(record)
+                canvasOrientations: groupOrientations(record),
+                shotOrientations: shotOrientations(record)
             }
         }
     };
@@ -252,7 +291,7 @@ async function serializeProject(record, meta) {
                         id,
                         kind: 'image',
                         image: { path: `image.${ext}`, sha256: sha },
-                        extensions: { shotsuno: { key: sha } }
+                        extensions: { deerworks: { key: sha } }
                     };
                     binaries[`${relDir}/image.${ext}`] = parsed.bytes;
                 }
@@ -269,9 +308,9 @@ async function serializeProject(record, meta) {
         const screenshots = (record.deviceGroups[dev] || {}).screenshots || [];
         if (!screenshots.length) continue;
         shotsByDev[dev] = screenshots;
-        const dims = referenceDims(record, dev);
 
         screenshots.forEach((shot, i) => {
+            const dims = referenceDimsForShot(record, dev, shot);
             const shotKey = `${dev}/${i}`;
             if (!map.designIds[shotKey]) map.designIds[shotKey] = ulid();
             const designId = map.designIds[shotKey];
@@ -293,7 +332,7 @@ async function serializeProject(record, meta) {
                 background: { source: 'own', color: bgPrimary },
                 elements: [],
                 extensions: {
-                    shotsuno: {
+                    deerworks: {
                         key: shotKey,
                         background: bgExt,
                         screenshot: clone(shot.screenshot) || null,
@@ -330,7 +369,7 @@ async function serializeProject(record, meta) {
                     },
                     content: { kind: 'textBinding', key: `s${i}_headline` },
                     style: { fontRole: 'headline', textAlign: 'center' },
-                    extensions: { shotsuno: { field: 'headline', text: appTextSettings(text, ['headlines', 'subheadlines']) } }
+                    extensions: { deerworks: { field: 'headline', text: appTextSettings(text, ['headlines', 'subheadlines']) } }
                 });
             }
             if (subheadPresent) {
@@ -347,7 +386,7 @@ async function serializeProject(record, meta) {
                     },
                     content: { kind: 'textBinding', key: `s${i}_subheadline` },
                     style: { fontRole: 'subheadline', textAlign: 'center' },
-                    extensions: { shotsuno: { field: 'subheadline' } }
+                    extensions: { deerworks: { field: 'subheadline' } }
                 });
             }
 
@@ -368,7 +407,7 @@ async function serializeProject(record, meta) {
                 },
                 slotId: 'main_screen',
                 fit: 'contain',
-                extensions: { shotsuno: { field: 'shot' } }
+                extensions: { deerworks: { field: 'shot' } }
             });
 
             // App elements in their layer order.
@@ -390,7 +429,7 @@ async function serializeProject(record, meta) {
                         },
                         assetRef: assetByHash[sha].id,
                         fit: 'contain',
-                        extensions: { shotsuno: { field: 'element', element: appElementSettings(el) } }
+                        extensions: { deerworks: { field: 'element', element: appElementSettings(el) } }
                     });
                 } else {
                     design.elements.push({
@@ -404,7 +443,7 @@ async function serializeProject(record, meta) {
                         },
                         content: { kind: 'textBinding', key: `s${i}_elem_${j}` },
                         style: { opacity: clamp((typeof el.opacity === 'number' ? el.opacity : 100) / 100, 0, 1) },
-                        extensions: { shotsuno: { field: 'element', element: appElementSettings(el) } }
+                        extensions: { deerworks: { field: 'element', element: appElementSettings(el) } }
                     });
                 }
             });
@@ -469,7 +508,7 @@ async function serializeProject(record, meta) {
                         capturedAt: map.captureCapturedAt[key]
                     },
                     image: { path: `img/screen.${ext}`, sha256: sha },
-                    extensions: { shotsuno: { key, contentSha: sha, name: li.name || shot.name } }
+                    extensions: { deerworks: { key, contentSha: sha, name: li.name || shot.name } }
                 };
                 binaries[`${dir}/img/screen.${ext}`] = parsed.bytes;
             }
@@ -493,14 +532,14 @@ async function serializeProject(record, meta) {
             id: map.stringsIds[lang],
             locale: lang,
             strings,
-            extensions: { shotsuno: { key: lang } }
+            extensions: { deerworks: { key: lang } }
         };
         docs[`Localizations/${lang}/strings.json`] = doc;
         stringsDocs[lang] = doc;
     }
 
     // ---- pass 5: Screenshot Sets per (device, language with images) ----
-    const projectExt = docs['manifest.json'].extensions.shotsuno;
+    const projectExt = docExt(docs['manifest.json']);
     for (const dev of Object.keys(imageLangs)) {
         for (const lang of [...imageLangs[dev]].sort()) {
             // The Strings resource the Set references must exist.
@@ -512,7 +551,7 @@ async function serializeProject(record, meta) {
                     id: map.stringsIds[lang],
                     locale: lang,
                     strings: { headline: '' },
-                    extensions: { shotsuno: { key: lang } }
+                    extensions: { deerworks: { key: lang } }
                 };
                 docs[`Localizations/${lang}/strings.json`] = stringsDocs[lang];
             }
@@ -526,8 +565,8 @@ async function serializeProject(record, meta) {
                 if (!designInfo) return;
                 // The capture for (shot, lang) was created in pass 3.
                 const captureEntry = Object.entries(docs).find(([rel, d]) =>
-                    rel.startsWith('Captures/') && d.extensions && d.extensions.shotsuno &&
-                    d.extensions.shotsuno.key === `${dev}/${i}/${lang}`);
+                    rel.startsWith('Captures/') && d.extensions &&
+                    docExt(d).key === `${dev}/${i}/${lang}`);
                 if (!captureEntry) return;
                 const itemKey = `${dev}/${lang}/${i}`;
                 if (!map.itemIds[itemKey]) map.itemIds[itemKey] = ulid();
@@ -536,7 +575,7 @@ async function serializeProject(record, meta) {
                     designRef: designInfo.design.id,
                     order: i,
                     slotBindings: { main_screen: captureEntry[1].id },
-                    extensions: { shotsuno: { key: itemKey } }
+                    extensions: { deerworks: { key: itemKey } }
                 });
             });
             if (!items.length) continue;
@@ -549,7 +588,7 @@ async function serializeProject(record, meta) {
                 purpose: 'default',
                 stringsRef: stringsDocs[lang].id,
                 items,
-                extensions: { shotsuno: { key: setKey } }
+                extensions: { deerworks: { key: setKey } }
             };
         }
     }
@@ -582,10 +621,10 @@ function deepMerge(base, patch) {
 }
 
 function deserializePackage(project, binaries) {
-    const engine = shotsUnoEngine();
+    const engine = deerWorksEngine();
     if (!project.manifest) throw new Error('package has no manifest');
     const manifest = project.manifest.doc;
-    const mx = (manifest.extensions && manifest.extensions.shotsuno) || {};
+    const mx = docExt(manifest);
 
     const index = {
         design: new Map(), capture: new Map(), asset: new Map(), strings: new Map(), set: []
@@ -660,7 +699,7 @@ function deserializePackage(project, binaries) {
         const captureEntry = captureRef ? index.capture.get(captureRef) : null;
         if (!captureEntry) return null;
         const cdoc = captureEntry.doc;
-        const cext = (cdoc.extensions && cdoc.extensions.shotsuno) || {};
+        const cext = docExt(cdoc);
         if (cext.key) {
             map.captureIds[cext.key] = cdoc.id;
             map.captureHashes[cext.key] = cext.contentSha || cdoc.image.sha256;
@@ -674,8 +713,9 @@ function deserializePackage(project, binaries) {
         const lang = set.locale;
         if (!record.projectLanguages.includes(lang)) record.projectLanguages.push(lang);
         const group = record.deviceGroups[dev] || (record.deviceGroups[dev] = { screenshots: [] });
-        if (set.extensions && set.extensions.shotsuno && set.extensions.shotsuno.key) {
-            map.setIds[set.extensions.shotsuno.key] = set.id;
+        const setExt = docExt(set);
+        if (setExt && setExt.key) {
+            map.setIds[setExt.key] = set.id;
         }
         if (set.stringsRef) {
             for (const s of project.strings) {
@@ -685,13 +725,14 @@ function deserializePackage(project, binaries) {
 
         const sortedItems = [...set.items].sort((a, b) => a.order - b.order);
         for (const item of sortedItems) {
-            if (item.extensions && item.extensions.shotsuno && item.extensions.shotsuno.key) {
-                map.itemIds[item.extensions.shotsuno.key] = item.id;
+            const itemExt = docExt(item);
+            if (itemExt && itemExt.key) {
+                map.itemIds[itemExt.key] = item.id;
             }
             const entry = index.design.get(item.designRef);
             if (!entry) continue;
             const design = entry.doc;
-            const dext = (design.extensions && design.extensions.shotsuno) || {};
+            const dext = docExt(design);
             if (dext.key) map.designIds[dext.key] = design.id;
 
             let existing = shotByDesignId.get(design.id);
@@ -732,7 +773,7 @@ function deserializePackage(project, binaries) {
             const textPatch = {};
             let headlines = null, subheadlines = null;
             for (const el of design.elements) {
-                const elExt = (el.extensions && el.extensions.shotsuno) || {};
+                const elExt = docExt(el);
                 if (el.type === 'text' && elExt.field === 'headline') {
                     headlines = headlines || {};
                     headlines[lang] = stringsOf(el.content.key);
@@ -752,7 +793,7 @@ function deserializePackage(project, binaries) {
                     if (!appEl.src && el.assetRef) {
                         const asset = index.asset.get(el.assetRef);
                         if (asset) {
-                            const aext = (asset.doc.extensions && asset.doc.extensions.shotsuno) || {};
+                            const aext = docExt(asset.doc);
                             if (aext.key) map.assetIds[aext.key] = asset.doc.id;
                             const dir = assetDirOf(project, asset.doc.id);
                             if (dir) {
@@ -785,9 +826,17 @@ function deserializePackage(project, binaries) {
         for (const shot of group.screenshots) delete shot.__order;
     }
 
-    // Restore canvas orientation. An active canvas with no screenshots has
+    // Restore canvas orientations. An active canvas with no screenshots has
     // no ScreenshotSet in the package, so recreate its empty group here.
     const orientations = mx.canvasOrientations || {};
+    // Per-screenshot orientations (keyed dev/index)
+    const shotOri = mx.shotOrientations || {};
+    for (const [dev, group] of Object.entries(record.deviceGroups || {})) {
+        (group.screenshots || []).forEach((shot, i) => {
+            const ori = shotOri[`${dev}/${i}`];
+            if (ori === 'portrait' || ori === 'landscape') shot.orientation = ori;
+        });
+    }
     for (const [dev, ori] of Object.entries(orientations)) {
         if (ori !== 'portrait' && ori !== 'landscape') continue;
         if (record.deviceGroups[dev]) {
@@ -802,11 +851,11 @@ function deserializePackage(project, binaries) {
 
 // Merge one locale's SetItem into an existing shot (second+ languages).
 function mergeLocaleIntoShot(shot, design, lang, langStrings) {
-    const dext = (design.extensions && design.extensions.shotsuno) || {};
+    const dext = docExt(design);
     const stringsOf = (key) => (langStrings && langStrings.strings[key]) || '';
 
     for (const el of design.elements) {
-        const elExt = (el.extensions && el.extensions.shotsuno) || {};
+        const elExt = (el.extensions && el.extensions.deerworks) || {};
         if (el.type === 'text' && elExt.field === 'headline') {
             shot.text.headlines = shot.text.headlines || {};
             shot.text.headlines[lang] = stringsOf(el.content.key);

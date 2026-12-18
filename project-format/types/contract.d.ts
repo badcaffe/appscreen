@@ -166,7 +166,7 @@ export interface Background {
 // ---------------------------------------------------------------- documents
 
 export interface Manifest {
-    format: 'com.shotsuno.project';
+    format: 'com.deerworks.project';
     /** The only project-format version field (D11); v1 is 1. */
     formatVersion: 1;
     projectId: Ulid;

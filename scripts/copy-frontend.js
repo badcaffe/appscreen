@@ -61,8 +61,8 @@ const cargoCandidates = [
 const cargo = cargoCandidates.find(c => c && fs.existsSync(c));
 if (cargo) {
     try {
-        execSync(`"${cargo}" clean -p shotsuno --manifest-path "${path.join(src, 'src-tauri', 'Cargo.toml')}"`, { stdio: 'ignore' });
-        console.log('Cleaned shotsuno crate to force asset re-embedding');
+        execSync(`"${cargo}" clean -p deerworks --manifest-path "${path.join(src, 'src-tauri', 'Cargo.toml')}"`, { stdio: 'ignore' });
+        console.log('Cleaned deerworks crate to force asset re-embedding');
     } catch (e) {
         console.warn('cargo clean -p failed, falling back to touching build.rs:', e.message);
         fs.utimesSync(path.join(src, 'src-tauri', 'build.rs'), new Date(), new Date());

@@ -31,11 +31,11 @@ function loadBundles() {
     return sandbox.window;
 }
 
-test('bundles expose Ajv globals and the ShotsUnoEngine API', () => {
+test('bundles expose Ajv globals and the DeerWorksEngine API', () => {
     const w = loadBundles();
-    assert.ok(w.ShotsUnoAjv2020, 'Ajv global present');
-    assert.ok(w.ShotsUnoAjvFormats, 'ajv-formats global present');
-    const engine = w.ShotsUnoEngine;
+    assert.ok(w.DeerWorksAjv2020, 'Ajv global present');
+    assert.ok(w.DeerWorksAjvFormats, 'ajv-formats global present');
+    const engine = w.DeerWorksEngine;
     assert.ok(engine, 'engine global present');
     for (const key of ['generateUlid', 'validateAgainstSchemaFile', 'loadProject', 'validateProjectSemantics',
         'resolveSetItem', 'resolveSet', 'validateProject', 'createMemoryAdapter', 'createTauriAdapter',
@@ -46,9 +46,9 @@ test('bundles expose Ajv globals and the ShotsUnoEngine API', () => {
 });
 
 test('bundle: schema validation works end to end', () => {
-    const engine = loadBundles().ShotsUnoEngine;
+    const engine = loadBundles().DeerWorksEngine;
     const valid = engine.validateAgainstSchemaFile('manifest.schema.json', {
-        format: 'com.shotsuno.project',
+        format: 'com.deerworks.project',
         formatVersion: 1,
         projectId: '01ARZ3NDEKTSV4RRFFQ69G5FAA',
         createdAt: '2026-12-13T00:00:00Z',
@@ -57,7 +57,7 @@ test('bundle: schema validation works end to end', () => {
     assert.equal(valid.valid, true, JSON.stringify(valid.errors));
 
     const invalid = engine.validateAgainstSchemaFile('manifest.schema.json', {
-        format: 'com.shotsuno.project',
+        format: 'com.deerworks.project',
         formatVersion: 2,
         projectId: 'nope',
         createdAt: 'not-a-date',
@@ -67,7 +67,7 @@ test('bundle: schema validation works end to end', () => {
 });
 
 test('bundle: validates a full project through the memory adapter', async () => {
-    const engine = loadBundles().ShotsUnoEngine;
+    const engine = loadBundles().DeerWorksEngine;
     const png1x1 = Buffer.from([
         0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
         0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
@@ -79,7 +79,7 @@ test('bundle: validates a full project through the memory adapter', async () => 
     const sha = await engine.createMemoryAdapter('mem', {}).digestHex(png1x1);
     const files = {
         'manifest.json': JSON.stringify({
-            format: 'com.shotsuno.project', formatVersion: 1,
+            format: 'com.deerworks.project', formatVersion: 1,
             projectId: '01ARZ3NDEKTSV4RRFFQ69G5FAA',
             createdAt: '2026-12-13T00:00:00Z', defaultLocale: 'en-US'
         }),
@@ -126,7 +126,7 @@ test('bundle: validates a full project through the memory adapter', async () => 
 });
 
 test('bundle: ULID generator matches the D3 pattern', () => {
-    const engine = loadBundles().ShotsUnoEngine;
+    const engine = loadBundles().DeerWorksEngine;
     for (let i = 0; i < 50; i++) {
         assert.match(engine.generateUlid(), /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
     }

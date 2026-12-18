@@ -922,11 +922,34 @@ input[type="range"]::-webkit-slider-thumb {
     justify-content: center;
     padding: 40px;
     background: var(--bg-primary);
-    overflow: hidden;
+    /* overflow stays visible: the canvas box must NOT be hard-clipped at
+       the column edge when the sidebars are dragged wider — it slides
+       UNDER them instead (the sidebars paint above, z-index 5 vs 1), so
+       its rounded shape stays intact and simply gets covered */
+    overflow: visible;
     position: relative;
     background-color: var(--bg-primary);
-    background-image: radial-gradient(var(--workspace-dot) 1.2px, transparent 1.2px);
+    /* Empty canvas / grid area pans the view */
+    cursor: grab;
+}
+
+/* Dot grid underlay: a dedicated oversized layer transformed together
+   with the canvas strip, so panning/zooming moves the dots with the
+   canvas (the canvas looks pinned to the grid). Transform-only updates
+   keep panning smooth — no per-frame background repaints. */
+.canvas-area .dot-grid {
+    position: absolute;
+    inset: 0;
+    /* Absolute px stops: the dot keeps its size whatever the tile
+       (background-size) spacing is */
+    background-image: radial-gradient(var(--workspace-dot) 1.2px, transparent 1.3px);
     background-size: 16px 16px;
+    pointer-events: none;
+    z-index: 0;
+}
+
+.preview-strip {
+    z-index: 1;
 }
 
 .preview-strip {
@@ -935,48 +958,30 @@ input[type="range"]::-webkit-slider-thumb {
     justify-content: center;
     position: relative;
     width: 100%;
-    /* Promote to its own composited layer: canvas zoom/pan become
-       GPU-only transforms. Without this, every zoom step re-rasterizes
-       the whole strip (huge canvas bitmaps) on the main thread, which
-       compounds until the view barely responds. */
-    will-change: transform;
     /* No transform transition here: the strip carries the canvas view
        zoom/pan, which must track the wheel instantly */
 }
 
-.preview-strip.sliding {
-    pointer-events: none;
+/* While the user is actively zooming/panning, promote the strip to its
+   own composited layer: the transform becomes GPU-only (no re-raster of
+   the huge canvas bitmaps per step — that was the zoom freeze). When the
+   gesture settles, the class is dropped so the compositor re-rasters at
+   the final scale and the capture is crisp again. */
+.preview-strip.view-zooming {
+    will-change: transform;
 }
 
 /* Single-canvas workspace: neighbor previews are hidden */
-.side-preview {
-    display: none !important;
-}
-
 .side-preview-left,
-.side-preview-far-left {
-    direction: rtl;
-}
-
 .side-preview-left canvas,
-.side-preview-far-left canvas {
-    direction: ltr;
-}
-
-.side-preview:hover {
-    opacity: 0.85;
-}
-
-.side-preview.hidden {
-    display: none;
-}
-
-.side-preview canvas {
-    display: block;
-}
-
 .canvas-wrapper {
     position: relative;
+    /* Never let the flex column shrink the wrapper: when the canvas is
+       wider than the centre column (landscape), flex-shrink:1 squeezed the
+       wrapper to the column width and its overflow:hidden clipped the
+       canvas — dragging a sidebar edge then visibly narrowed the canvas.
+       The canvas may be covered by the sidebars, but never clipped. */
+    flex-shrink: 0;
     box-shadow:
         0 0 0 1px rgba(0, 0, 0, 0.08),
         0 2px 6px rgba(0, 0, 0, 0.18),
@@ -993,17 +998,9 @@ input[type="range"]::-webkit-slider-thumb {
 .canvas-wrapper.canvas-empty {
     box-shadow: none;
     background: transparent;
-    border: 2px dashed var(--accent);
-}
-
-.canvas-wrapper.sliding-out-left {
-    transform: translateX(-100%);
-    opacity: 0;
-}
-
-.canvas-wrapper.sliding-out-right {
-    transform: translateX(100%);
-    opacity: 0;
+    /* Thin SOLID line: dashed borders over the dot grid create a strong
+       "tilted" optical illusion even when the frame is perfectly level */
+    border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 #preview-canvas {
@@ -3217,11 +3214,11 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* Canvas drag cursor for elements */
 .canvas-wrapper.element-hover {
-    cursor: grab;
+    cursor: move;
 }
 
 .canvas-wrapper.element-dragging {
-    cursor: grabbing;
+    cursor: move;
 }
 
 /* ===== Inline Emoji & Icon Pickers ===== */
@@ -3831,6 +3828,29 @@ input[type="range"] {
    and drag handles keep their grab cursors. */
 * {
     cursor: auto !important;
+}
+
+/* Canvas / dot-grid pan: the grabbing hand must beat the global
+   `cursor: auto !important` above, so it re-declares with a class. */
+body.canvas-panning,
+body.canvas-panning * {
+    cursor: grabbing !important;
+}
+
+/* Four-way arrow while hovering (or dragging) a canvas element/device */
+.canvas-wrapper.cursor-move,
+.canvas-wrapper.cursor-move * {
+    cursor: move !important;
+}
+
+.canvas-wrapper.element-dragging,
+.canvas-wrapper.element-dragging * {
+    cursor: move !important;
+}
+
+.canvas-wrapper.device-dragging,
+.canvas-wrapper.device-dragging * {
+    cursor: move !important;
 }
 
 input[type="text"],
@@ -4866,6 +4886,9 @@ body.lang-menu-open .resize-handle.active {
 /* The project toolbar is absolutely positioned inside the sidebar */
 .sidebar {
     position: relative;
+    /* Above the selection overlay (z 4): a device extending past the
+       canvas has its selection chrome clipped under the panels */
+    z-index: 5;
 }
 
 /* --- Toolbar band: drag everywhere except the pill ---------------- */
@@ -5823,9 +5846,10 @@ html.tauri-app .app-container > .sidebar:not(.sidebar-right) .sidebar-content {
     overflow: visible;
     pointer-events: none;
     display: none;
-    /* Keep resize/rotation handles grabbable even when a rotated object
-       extends over the toolbar or side panels. */
-    z-index: 30;
+    /* Above the canvas (so handles stay grabbable) but BELOW the side
+       panels and the title toolbar: an oversized/rotated device extending
+       past the canvas must have its selection chrome clipped by them. */
+    z-index: 4;
 }
 #canvas-selection-overlay .selection-handle {
     pointer-events: all;
@@ -5907,7 +5931,9 @@ html.tauri-app .app-container > .sidebar:not(.sidebar-right) .sidebar-content {
 }
 
 
-.device-placement-row .mc-menu {
+.device-placement-row .mc-menu,
+.device-placement-row .mc-mode,
+.device-placement-row .mc-orient {
     flex-shrink: 0;
     width: 22px;
     height: 22px;
@@ -5922,9 +5948,36 @@ html.tauri-app .app-container > .sidebar:not(.sidebar-right) .sidebar-content {
     padding: 0;
 }
 
-.device-placement-row .mc-menu:hover {
+.device-placement-row .mc-menu:hover,
+.device-placement-row .mc-mode:hover,
+.device-placement-row .mc-orient:hover {
     background: rgba(0, 0, 0, 0.08);
     color: var(--text-primary);
+}
+
+/* Mode / orientation buttons show the CURRENT state's icon */
+.device-placement-row .mc-mode .ico-surface {
+    display: none;
+}
+
+.device-placement-row .mc-mode.is-model .ico-model {
+    display: none;
+}
+
+.device-placement-row .mc-mode.is-model .ico-surface {
+    display: block;
+}
+
+.device-placement-row .mc-orient .ico-landscape {
+    display: none;
+}
+
+.device-placement-row .mc-orient.is-landscape .ico-portrait {
+    display: none;
+}
+
+.device-placement-row .mc-orient.is-landscape .ico-landscape {
+    display: block;
 }
 
 /* Capture row: mini device preview + capture info */
@@ -5953,17 +6006,10 @@ html.tauri-app .app-container > .sidebar:not(.sidebar-right) .sidebar-content {
     gap: 3px;
 }
 
-.device-placement-row .mc-file {
-    font-size: calc(11.5px * var(--ui-font-scale, 1));
-    font-weight: 500;
-    color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.device-placement-row .mc-meta {
-    font-size: calc(10px * var(--ui-font-scale, 1));
+.device-placement-row .mc-line {
+    font-size: calc(10.5px * var(--ui-font-scale, 1));
+    font-weight: 400;
+    /* Unified medium-dark gray for Captured/From/resolution */
     color: var(--text-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -6084,7 +6130,7 @@ html.tauri-app .app-container > .sidebar:not(.sidebar-right) .sidebar-content {
 }
 
 .zoom-pill-level {
-    min-width: 46px;
+    min-width: 56px;
     height: 24px;
     border: none;
     border-radius: 12px;
@@ -6096,10 +6142,59 @@ html.tauri-app .app-container > .sidebar:not(.sidebar-right) .sidebar-content {
     text-align: center;
     font-family: inherit;
     padding: 0 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
 }
 
 .zoom-pill-level:hover {
     background: var(--bg-tertiary);
+}
+
+.zoom-pill-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--separator);
+    margin: 0 3px;
+}
+
+/* Zoom preset dropdown (opens above the pill) */
+.zoom-menu {
+    position: fixed;
+    display: none;
+    flex-direction: column;
+    background: var(--bg-secondary);
+    border: 1px solid var(--separator);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px var(--shadow-color);
+    padding: 4px;
+    z-index: 10000;
+}
+
+.zoom-menu.open {
+    display: flex;
+}
+
+.zoom-menu .picker-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: calc(12px * var(--ui-font-scale, 1));
+    color: var(--text-primary);
+}
+
+.zoom-menu .picker-option:hover {
+    background: var(--bg-tertiary);
+}
+
+.zoom-menu .zoom-check {
+    color: var(--accent);
+    font-weight: 600;
 }
 
 

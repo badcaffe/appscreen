@@ -2,6 +2,6 @@
   "fixture": "manifest-wrong-format.json",
   "layer": "schema",
   "schemaFile": "manifest.schema.json",
-  "keyword": "const",
+  "keyword": "enum",
   "instancePath": "/format"
 }
