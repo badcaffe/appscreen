@@ -8258,7 +8258,13 @@ function setupEventListeners() {
             const scaleChanged = _lastAppliedZoom !== null &&
                 Math.abs(canvasZoom - _lastAppliedZoom) > 1e-6;
             _lastAppliedZoom = canvasZoom;
-            if (!scaleChanged) return;
+            if (!scaleChanged) {
+                // A pure PAN also lands here (early return): the sidebar-resize
+                // pin must follow the new position, otherwise the next sidebar
+                // drag snaps the canvas back to the pre-pan spot.
+                if (typeof window.__resetCanvasPin === 'function') window.__resetCanvasPin();
+                return;
+            }
             // Gesture path: GPU-only transform (no per-step re-raster).
             // ~220ms after the LAST zoom change, drop the hint so the
             // compositor re-rasters at the final scale — the capture
