@@ -107,6 +107,11 @@ const deviceConfigs = {
         aspectRatio: 3456 / 2234,
         screenHeightFactor: 2.1305 / 4.3,
         screenOffset: { x: 0, y: 1.2407, z: -1.255 },
+        // Only the MacBook's capture plane sits a hair IN FRONT of the
+        // glass; the other devices' planes are exactly ON their baked
+        // display mesh (coplanar), so depth-testing them would let the
+        // baked screen win the z-fight and hide the capture (Duo).
+        screenDepthTest: true,
         cornerRadiusFactor: 0.01,
         modelRotation: { x: 0, y: 0, z: 0 },
         hiddenMaterials: []
@@ -398,7 +403,7 @@ function assemblePhoneModel(scene, deviceType) {
     const material = new THREE.MeshBasicMaterial({
         color: 0x111111,
         side: THREE.DoubleSide,
-        depthTest: true,
+        depthTest: !!cfg.screenDepthTest,
         depthWrite: false
     });
     const screenPlane = new THREE.Mesh(geometry, material);
@@ -589,7 +594,7 @@ function adoptModel(built, deviceType) {
     }
 }
 
-function renderModelCrossFade(targetCanvas, width, height) {
+function renderModelCrossFade(targetCanvas, width, height, superFactor) {
     const st = crossFadeState;
     if (!st) return;
     const ctx = targetCanvas.getContext('2d');
@@ -600,14 +605,14 @@ function renderModelCrossFade(targetCanvas, width, height) {
     st.newPivot.visible = false;
     phonePivot = st.oldPivot;
     ctx.globalAlpha = 1 - st.alpha;
-    renderThreeJSToCanvas(targetCanvas, width, height, st.previousDeviceType);
+    renderThreeJSToCanvas(targetCanvas, width, height, st.previousDeviceType, null, superFactor);
 
     // Incoming model
     st.oldPivot.visible = false;
     st.newPivot.visible = true;
     phonePivot = st.newPivot;
     ctx.globalAlpha = st.alpha;
-    renderThreeJSToCanvas(targetCanvas, width, height, st.deviceType);
+    renderThreeJSToCanvas(targetCanvas, width, height, st.deviceType, null, superFactor);
 
     ctx.globalAlpha = 1;
     phonePivot = savedPivot;
@@ -915,7 +920,8 @@ function updateScreenTexture(placement) {
             customScreenPlane.material.dispose();
             customScreenPlane.material = new THREE.MeshBasicMaterial({
                 color: 0x111111,
-                side: THREE.DoubleSide
+                side: THREE.DoubleSide,
+                depthTest: !!deviceConfigs[currentDeviceModel]?.screenDepthTest
             });
             if (screenTexture) {
                 screenTexture.dispose();
@@ -945,7 +951,9 @@ function updateScreenTexture(placement) {
     const screenMaterial = new THREE.MeshBasicMaterial({
         map: screenTexture,
         side: THREE.FrontSide,
-        transparent: true
+        transparent: true,
+        depthTest: !!config.screenDepthTest,
+        depthWrite: false
     });
 
     // Apply to custom screen plane (preferred)
@@ -1061,7 +1069,7 @@ function endProjectionRotation(saved) {
 // Render 3D phone only (with transparent background) to be composited.
 // `deviceType` overrides the config used for base rotation (cross-fades
 // render the outgoing and incoming models in the same frame).
-function renderThreeJSToCanvas(targetCanvas, width, height, deviceType, placement) {
+function renderThreeJSToCanvas(targetCanvas, width, height, deviceType, placement, superFactor) {
     if (!threeRenderer || !threeScene || !threeCamera) return;
 
     const device = (placement && placement.screenshot.device3D) || deviceType || currentDeviceModel;
@@ -1111,7 +1119,10 @@ function renderThreeJSToCanvas(targetCanvas, width, height, deviceType, placemen
     // Temporarily resize renderer. Exports raise the supersample factor so
     // shallow edges get extra coverage beyond 4x MSAA; the live preview
     // stays at 1x to keep dragging responsive.
-    const factor = threeRenderSupersample > 1 ? threeRenderSupersample : 1;
+    // Caller can pass the main canvas's view-supersample factor so a
+    // zoomed 3D layer is rendered at the same pixel density as the buffer
+    // it is composited into (not a 1x layer stretched by ctx.scale(k)).
+    const factor = Math.max(1, superFactor > 1 ? superFactor : threeRenderSupersample);
     const oldSize = { width: 400, height: 700 };
     threeRenderer.setSize(Math.round(dims.width * factor), Math.round(dims.height * factor));
     threeCamera.aspect = dims.width / dims.height;
@@ -1254,12 +1265,12 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
             map: newTexture,
             side: THREE.FrontSide,
             transparent: true,
-            // Depth-test the capture plane like a real surface: the lid,
-            // hinge and base can then occlude it when the model is tilted
-            // (an always-on-top overlay floated outside the laptop body).
-            // The plane sits a hair in front of the glass, so it still
-            // wins over the baked display mesh without z-fighting.
-            depthTest: true,
+            // Only devices whose plane is genuinely in front of the baked
+            // display mesh (MacBook) depth-test: the lid, hinge and base
+            // can then occlude the capture when the model is tilted.
+            // Other devices' planes are coplanar with their baked screen
+            // mesh, so depth-testing would hide the capture (Duo).
+            depthTest: !!config.screenDepthTest,
             depthWrite: false
         });
         screenPlaneToUse.renderOrder = 10;
@@ -1280,7 +1291,7 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
             map: newTexture,
             side: THREE.FrontSide,
             transparent: true,
-            depthTest: true,
+            depthTest: !!config.screenDepthTest,
             depthWrite: false
         });
         screenPlaneToUse.renderOrder = 10;

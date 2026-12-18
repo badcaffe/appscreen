@@ -3954,6 +3954,9 @@ async function init() {
         migrateLegacyDefaultGradients();
         syncUIWithState();
         updateCanvas();
+        // A persisted zoom is applied before the loaded canvas dimensions
+        // exist — re-apply the supersampled buffer now that they do.
+        if (typeof window.__refreshCanvasZoomQuality === 'function') window.__refreshCanvasZoomQuality();
         // Watched folder changes only refresh the library list; the left
         // sidebar is never modified automatically
         let _libraryRefreshTimer = null;
@@ -4752,6 +4755,7 @@ async function switchProject(projectId) {
     updateGradientStopsUI();
     updateProjectSelector();
     updateCanvas();
+    if (typeof window.__refreshCanvasZoomQuality === 'function') window.__refreshCanvasZoomQuality();
     startProjectWatching();
 }
 
@@ -8471,20 +8475,7 @@ function setupEventListeners() {
                 strip.classList.remove('view-zooming');
                 // Crispness at rest: size the canvas buffer to the zoomed
                 // display demand (capped at 2x) and re-render once.
-                try {
-                    const dims = getCanvasDimensions();
-                    const dpr = window.devicePixelRatio || 1;
-                    const cssW = parseFloat(canvas.style.width) || canvas.getBoundingClientRect().width;
-                    // 1.15 sharpness margin: the buffer must EXCEED the
-                    // display demand, otherwise the GPU upscale softens
-                    // text and thin edges (visible from ~1.5x zoom)
-                    const need = cssW * dpr * canvasZoom * 1.15;
-                    const want = Math.min(2, Math.max(1, Math.ceil(need / dims.width)));
-                    if (want !== _viewSuperSample) {
-                        _viewSuperSample = want;
-                        updateCanvas();
-                    }
-                } catch (e) { /* keep the previous buffer on failure */ }
+                syncCanvasZoomSuperSample();
             }, 220);
         }
         const wrapper = document.getElementById('canvas-wrapper');
@@ -8505,6 +8496,27 @@ function setupEventListeners() {
         // keep the sidebar-resize pin in sync with deliberate zoom/pan
         if (typeof window.__resetCanvasPin === 'function') window.__resetCanvasPin();
     }
+    // Buffer supersample needed at rest for the current zoom. Also called
+    // after a persisted zoom / project is restored: applyCanvasZoom runs
+    // before the canvas dimensions load, so its "zoom changed" branch never
+    // fires at startup (a remembered 200% zoom came back with the 1x buffer).
+    function syncCanvasZoomSuperSample() {
+        try {
+            const dims = getCanvasDimensions();
+            const dpr = window.devicePixelRatio || 1;
+            const cssW = parseFloat(canvas.style.width) || canvas.getBoundingClientRect().width;
+            // 1.15 sharpness margin: the buffer must EXCEED the display
+            // demand, otherwise the GPU upscale softens text and thin edges
+            // (visible from ~1.5x zoom).
+            const need = cssW * dpr * canvasZoom * 1.15;
+            const want = Math.min(2, Math.max(1, Math.ceil(need / dims.width)));
+            if (want !== _viewSuperSample) {
+                _viewSuperSample = want;
+                updateCanvas();
+            }
+        } catch (e) { /* keep the previous buffer on failure */ }
+    }
+    window.__refreshCanvasZoomQuality = syncCanvasZoomSuperSample;
     applyCanvasZoom();
     function setCanvasZoom(z, anchorX, anchorY) {
         const prev = canvasZoom;
@@ -12140,6 +12152,10 @@ function updateCanvas() {
     // All draw calls below use dims-unit coordinates; scale the context so
     // they land on the supersampled buffer at native quality.
     ctx.setTransform(k, 0, 0, k, 0, 0);
+    // High-quality image resampling: the capture is a bitmap and zoomed
+    // previews scale it up (the default 'low' filter leaves text soft).
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
 
     // Keep the canvas status bar device name in sync (derived from state —
     // the size dropdown moved into the export window)
@@ -12170,14 +12186,15 @@ function updateCanvas() {
     // size), then FREEZE it: dragging the left/right sidebar borders
     // changes the column width, and re-fitting every time made the canvas
     // grow/shrink during the drag. With a frozen fit the canvas simply gets
-    // covered by the sidebar. (A plain height-only scale broke the LANDSCAPE
-    // canvas: 2868×1320 at 700px tall → 1520px wide.)
-    // The preview scale depends ONLY on the available HEIGHT — never on
-    // the centre column's width. The width changes when the sidebars are
-    // dragged; touching the canvas then is forbidden (it may simply get
-    // covered by a sidebar). The only place allowed to look at the column
+    // The base fit is normalized to the LONGEST side, not the height:
+    // portrait iPhone (1320×2868) and landscape iPhone (2868×1320) then
+    // both get a 700px long edge at 100% (322×700 / 700×322) — the same
+    // overall size. Dividing by dims.height alone made a landscape canvas
+    // 4.7x the area of a portrait one at the same "100%" zoom.
+    // Still independent of the centre column width (sidebar drags must not
+    // rescale the canvas). The only place allowed to look at the column
     // width is the explicit "Fit Window" zoom preset (canvasFitZoom).
-    const scale = maxPreviewHeight / dims.height;
+    const scale = maxPreviewHeight / Math.max(dims.width, dims.height);
     canvas.style.width = (dims.width * scale) + 'px';
     canvas.style.height = (dims.height * scale) + 'px';
     // A dims change (orientation / device / size) re-anchors the pin to
@@ -12230,7 +12247,7 @@ function updateCanvas() {
     const placements = canvasShot?.devices || [];
     if (typeof isModelCrossFading === 'function' && isModelCrossFading()
         && typeof renderModelCrossFade === 'function' && phoneModelLoaded) {
-        renderModelCrossFade(canvas, dims.width, dims.height);
+        renderModelCrossFade(canvas, dims.width, dims.height, k);
     } else {
         placements.forEach(placement => {
             const pss = placement.screenshot;
@@ -12248,16 +12265,21 @@ function updateCanvas() {
                 const dragging = typeof window.__isUiDragActive === 'function' && window.__isUiDragActive();
                 const shadow = pss.shadow;
                 if (!dragging && shadow && shadow.enabled && shadow.opacity > 0) {
+                    // Render the 3D layer at the SAME k supersample as the
+                    // main canvas buffer: drawing a dims-resolution 3D
+                    // image into the k-scaled context upscaled it and made
+                    // the device blurry whenever the view was zoomed.
                     const tmp = document.createElement('canvas');
-                    tmp.width = dims.width;
-                    tmp.height = dims.height;
-                    renderThreeJSForScreenshot(tmp, dims.width, dims.height, state.selectedIndex, placement, 1);
+                    tmp.width = dims.width * k;
+                    tmp.height = dims.height * k;
+                    tmp.getContext('2d').setTransform(k, 0, 0, k, 0, 0);
+                    renderThreeJSForScreenshot(tmp, dims.width, dims.height, state.selectedIndex, placement, k);
                     ctx.save();
                     ctx.shadowColor = shadow.color + Math.round((shadow.opacity / 100) * 255).toString(16).padStart(2, '0');
                     ctx.shadowBlur = shadow.blur;
                     ctx.shadowOffsetX = shadow.x;
                     ctx.shadowOffsetY = shadow.y;
-                    ctx.drawImage(tmp, 0, 0);
+                    ctx.drawImage(tmp, 0, 0, dims.width, dims.height);
                     ctx.restore();
                 } else if (dragging) {
                     if (!window.__draft3DCanvas) window.__draft3DCanvas = document.createElement('canvas');
@@ -12267,7 +12289,7 @@ function updateCanvas() {
                     renderThreeJSForScreenshot(off, off.width, off.height, state.selectedIndex, placement, 1);
                     ctx.drawImage(off, 0, 0, dims.width, dims.height);
                 } else {
-                    renderThreeJSForScreenshot(canvas, dims.width, dims.height, state.selectedIndex, placement, 1);
+                    renderThreeJSForScreenshot(canvas, dims.width, dims.height, state.selectedIndex, placement, k);
                 }
             } else if (pipeline === 'surface' && cap?.image?.complete) {
                 // Surface: capture stretched into the 2D frame PNG (also
