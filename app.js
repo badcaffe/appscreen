@@ -8203,10 +8203,14 @@ function setupEventListeners() {
         const stripW = previewStrip.clientWidth;
         const firstW = tiles[0].getBoundingClientRect().width;
         const lastW = tiles[tiles.length - 1].getBoundingClientRect().width;
+        // Round to whole CSS pixels: a .5px edge offset puts every tile on
+        // a half-pixel boundary, where WebKit's rounded clip drops the
+        // outer device-pixel row/column (same white seam as the odd tile
+        // height above).
         previewStrip.style.setProperty('--preview-edge-left',
-            Math.max(0, (stripW - firstW) / 2) + 'px');
+            Math.round(Math.max(0, (stripW - firstW) / 2)) + 'px');
         previewStrip.style.setProperty('--preview-edge-right',
-            Math.max(0, (stripW - lastW) / 2) + 'px');
+            Math.round(Math.max(0, (stripW - lastW) / 2)) + 'px');
     }
 
     previewBtn.addEventListener('click', (e) => {
@@ -8226,11 +8230,84 @@ function setupEventListeners() {
         });
     }
 
+    // Gestures INSIDE the open popover belong to the thumbnail strip.
+    // The canvas-area wheel/pointer pan handlers sit on an ancestor, so
+    // without this the popup's wheel or drag would pan the canvas + dot
+    // grid behind it instead of the preview row.
+    previewPopover.addEventListener('wheel', (e) => {
+        if (!previewOpen) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const unit = e.deltaMode === 1 ? 16 : 1; // line-mode deltas -> px
+        // Trackpads report the horizontal swipe in deltaX; a mouse wheel
+        // only reports deltaY. Take the dominant axis and feed it to the
+        // horizontal strip.
+        const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        previewStrip.scrollLeft += delta * unit;
+    }, { passive: false });
+
+    // Drag the row with the mouse (same idea as the canvas-pointer pan):
+    // pointerdown on the popover, move scrolls the strip horizontally, and
+    // a drag that moved never also selects a tile on pointerup/click.
+    let previewDrag = null;
+    let previewDragSwallowClick = false;
+    previewPopover.addEventListener('pointerdown', (e) => {
+        if (!previewOpen || e.button !== 0) return;
+        if (e.target.closest('#preview-popover-close')) return;
+        previewDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false };
+    });
+    window.addEventListener('pointermove', (e) => {
+        if (!previewDrag || e.pointerId !== previewDrag.id) return;
+        if (!previewOpen) { previewDrag = null; return; }
+        let dx = e.clientX - previewDrag.lastX;
+        let dy = e.clientY - previewDrag.lastY;
+        if (!previewDrag.moved) {
+            if (Math.hypot(e.clientX - previewDrag.x, e.clientY - previewDrag.y) < 3) return;
+            dx = e.clientX - previewDrag.x;
+            dy = e.clientY - previewDrag.y;
+            previewDrag.moved = true;
+            previewPopover.classList.add('strip-dragging');
+            document.body.classList.add('preview-strip-panning');
+        }
+        previewDrag.lastX = e.clientX;
+        previewDrag.lastY = e.clientY;
+        // The strip is one-dimensional: use whichever axis the drag is on.
+        previewStrip.scrollLeft -= Math.abs(dx) >= Math.abs(dy) ? dx : dy;
+    });
+    const endPreviewDrag = (e) => {
+        if (!previewDrag || e.pointerId !== previewDrag.id) return;
+        const moved = previewDrag.moved;
+        previewDrag = null;
+        previewPopover.classList.remove('strip-dragging');
+        document.body.classList.remove('preview-strip-panning');
+        if (moved) {
+            previewDragSwallowClick = true;
+            setTimeout(() => { previewDragSwallowClick = false; }, 0);
+        }
+    };
+    window.addEventListener('pointerup', endPreviewDrag);
+    window.addEventListener('pointercancel', endPreviewDrag);
+    previewPopover.addEventListener('click', (e) => {
+        if (!previewDragSwallowClick) return;
+        e.preventDefault();
+        e.stopPropagation();
+    }, true);
+
     document.addEventListener('click', (e) => {
         if (previewOpen && !e.target.closest('#preview-popover') && !e.target.closest('#preview-strip-btn')) {
             closePreviewPopover();
         }
     });
+    // Close on pointerDOWN outside too: a click isn't dispatched when the
+    // press turns into a drag (e.g. dragging screenshot cards to reorder in
+    // the left sidebar), so the popover used to stay open for that gesture.
+    // The toggle button is excluded so its own click handler can do the
+    // open/close toggle (otherwise this would close and the click reopen).
+    document.addEventListener('pointerdown', (e) => {
+        if (!previewOpen) return;
+        if (e.target.closest('#preview-popover') || e.target.closest('#preview-strip-btn')) return;
+        closePreviewPopover();
+    }, true);
 
     // Keep the center-mode padding in sync with the canvas-column width
     // (sidebar resize / window resize).
@@ -8684,7 +8761,7 @@ function setupEventListeners() {
     let _areaPanPos = null;
     areaEl?.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return;
-        if (e.target.closest('#canvas-wrapper, #canvas-zoom-pill, #zoom-preset-menu')) return;
+        if (e.target.closest('#canvas-wrapper, #canvas-zoom-pill, #zoom-preset-menu, #preview-popover')) return;
         _areaPanPos = { x: e.clientX, y: e.clientY };
         // The global `cursor: auto !important` swallows inline cursor
         // styles — the body class is the only thing that wins over it
@@ -8702,6 +8779,8 @@ function setupEventListeners() {
         }
     });
     const canvasWheel = (e) => {
+        // The popover's own wheel handler scrolls its thumbnail row.
+        if (e.target.closest('#preview-popover')) return;
         // Ctrl/⌘ + wheel: zoom the canvas view. Bound on the whole canvas
         // area, so it works with the pointer anywhere in the centre column
         // (not just over the canvas itself).
@@ -11162,10 +11241,13 @@ function popoverTileCssSize(dims) {
         return { width: portraitShort, height: POPOVER_THUMB_H };
     }
     const width = 3 * portraitShort + 2 * POPOVER_THUMB_GAP;
-    return {
-        width,
-        height: Math.max(1, Math.round(width * dims.height / dims.width))
-    };
+    let height = Math.max(1, Math.round(width * dims.height / dims.width));
+    // Keep the height even: the strip centers tiles in a 240px row, so an
+    // odd height puts the top edge on a half CSS pixel. WebKit snaps its
+    // rounded clip to whole CSS pixels and then clips the top device-pixel
+    // row, leaving a white seam just inside the ring.
+    if (height > 1) height += height % 2;
+    return { width, height };
 }
 
 function downscaleCanvas(src, tw, th) {
@@ -12186,11 +12268,10 @@ function updateCanvas() {
     // size), then FREEZE it: dragging the left/right sidebar borders
     // changes the column width, and re-fitting every time made the canvas
     // grow/shrink during the drag. With a frozen fit the canvas simply gets
-    // The base fit is normalized to the LONGEST side, not the height:
-    // portrait iPhone (1320×2868) and landscape iPhone (2868×1320) then
-    // both get a 700px long edge at 100% (322×700 / 700×322) — the same
-    // overall size. Dividing by dims.height alone made a landscape canvas
-    // 4.7x the area of a portrait one at the same "100%" zoom.
+    // The base fit is normalized to the LONGEST side: portrait iPhone
+    // (1320×2868) and landscape iPhone (2868×1320) both get a 700px long
+    // edge at 100% (322×700 / 700×322). So a landscape canvas's 100% WIDTH
+    // equals a portrait canvas's 100% HEIGHT.
     // Still independent of the centre column width (sidebar drags must not
     // rescale the canvas). The only place allowed to look at the column
     // width is the explicit "Fit Window" zoom preset (canvasFitZoom).

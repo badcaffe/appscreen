@@ -1005,10 +1005,6 @@ input[type="range"]::-webkit-slider-thumb {
 
 #preview-canvas {
     display: block;
-    /* WebKit can leave a 1px background-coloured seam along a canvas edge
-       that falls on a fractional pixel boundary (odd column width etc.).
-       Keeping the canvas on its own compositing layer avoids the seam. */
-    transform: translateZ(0);
 }
 
 #preview-canvas-left,
@@ -3841,6 +3837,12 @@ body.canvas-panning * {
     cursor: grabbing !important;
 }
 
+/* Dragging inside the preview popover scrolls its thumbnail row. */
+body.preview-strip-panning,
+body.preview-strip-panning * {
+    cursor: grabbing !important;
+}
+
 /* Four-way arrow while hovering (or dragging) a canvas element/device */
 .canvas-wrapper.cursor-move,
 .canvas-wrapper.cursor-move * {
@@ -6327,6 +6329,17 @@ html.tauri-app .app-container > .sidebar:not(.sidebar-right) .sidebar-content {
     position: relative;
     flex: 0 0 auto;
     cursor: pointer;
+    /* The rounded clip and the 1px ring live on this wrapper (same
+       structure as #canvas-wrapper) so the clip edge and the ring are the
+       same box edge. Putting border-radius directly on the canvas let
+       WebKit's antialiased replaced-element clip inset the bitmap ~1px,
+       leaving a white gap between the bitmap and the box-shadow ring. */
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--text-secondary) 32%, transparent),
+        0 1px 2px rgba(0, 0, 0, 0.16),
+        0 3px 8px rgba(0, 0, 0, 0.22);
 }
 .preview-tile:hover .preview-tile-canvas {
     filter: brightness(1.08);
@@ -6341,19 +6354,12 @@ html.tauri-app .app-container > .sidebar:not(.sidebar-right) .sidebar-content {
     pointer-events: none;
 }
 .preview-tile.active::after {
-    box-shadow: inset 0 0 0 3px rgba(10, 132, 255, 0.55);
+    /* Thin but solid: the old 3px 55%-alpha blue looked washed out on
+       light/blue thumbnails and too heavy at the same time. */
+    box-shadow: inset 0 0 0 1px var(--accent);
 }
 .preview-tile-canvas {
     display: block;
     height: 240px;
     width: auto;
-    border-radius: 12px;
-    /* 1px light-gray hairline + the soft drop shadow. */
-    box-shadow:
-        0 0 0 1px color-mix(in srgb, var(--text-secondary) 32%, transparent),
-        0 1px 2px rgba(0, 0, 0, 0.16),
-        0 3px 8px rgba(0, 0, 0, 0.22);
-    /* WebKit leaves a 1px white seam where a rounded/clipped canvas lands
-       on a fractional pixel boundary; its own compositing layer avoids it. */
-    transform: translateZ(0);
 }
