@@ -1641,7 +1641,12 @@ function checkResolvedCaptureAspects(project, resolvedSets, warnings) {
                 const captureAspect = deviceAspect(capture.doc.source.deviceClass);
                 if (captureAspect === null || !targetRect) continue;
                 const frameAspect = targetRect.width / targetRect.height;
-                const diff = Math.abs(captureAspect - frameAspect) / captureAspect;
+                // Orientation-aware: a landscape design legitimately rotates
+                // capture and frame together, so compare against the rotated
+                // (reciprocal) canonical ratio.
+                const designLandscape = resolved.referenceWidth > resolved.referenceHeight;
+                const expected = designLandscape ? 1 / captureAspect : captureAspect;
+                const diff = Math.abs(expected - frameAspect) / Math.max(Math.abs(expected), 1e-9);
                 if (diff > ASPECT_RELATIVE_TOLERANCE) {
                     warnings.push(warning('CAPTURE_ASPECT_MISMATCH', 'post-resolution',
                         `capture aspect (${captureAspect.toFixed(4)}) differs from resolved frame aspect (${frameAspect.toFixed(4)}) by ${(diff * 100).toFixed(1)}%`,

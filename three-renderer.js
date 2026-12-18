@@ -99,9 +99,14 @@ const deviceConfigs = {
     // ~0.44cm bottom), centre nudged down for the camera housing.
     macbook: {
         modelPath: 'devices/3d/macbook-pro-16-2021.glb',
+        // The glass (3.537 × 2.2408, y 0.142..2.383) is LARGER than the
+        // display: the capture must stay inside the active 3456:2234
+        // rectangle, with a bezel margin all round (bezel ~0.9cm top /
+        // ~0.44cm bottom, centre nudged down for the camera housing).
+        // Filling the whole glass made the capture touch the lid edge.
         aspectRatio: 3456 / 2234,
         screenHeightFactor: 2.1305 / 4.3,
-        screenOffset: { x: 0, y: 1.2407, z: -1.2302 },
+        screenOffset: { x: 0, y: 1.2407, z: -1.255 },
         cornerRadiusFactor: 0.01,
         modelRotation: { x: 0, y: 0, z: 0 },
         hiddenMaterials: []
@@ -393,7 +398,7 @@ function assemblePhoneModel(scene, deviceType) {
     const material = new THREE.MeshBasicMaterial({
         color: 0x111111,
         side: THREE.DoubleSide,
-        depthTest: false,
+        depthTest: true,
         depthWrite: false
     });
     const screenPlane = new THREE.Mesh(geometry, material);
@@ -1249,12 +1254,12 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
             map: newTexture,
             side: THREE.FrontSide,
             transparent: true,
-            // The plane sits exactly ON the GLB's baked screen mesh —
-            // depth-testing would let that coplanar mesh win the fight
-            // and bleed its baked texture through the capture. Draw the
-            // plane last, always on top; FrontSide still hides it when
-            // the model is rotated away from the camera.
-            depthTest: false,
+            // Depth-test the capture plane like a real surface: the lid,
+            // hinge and base can then occlude it when the model is tilted
+            // (an always-on-top overlay floated outside the laptop body).
+            // The plane sits a hair in front of the glass, so it still
+            // wins over the baked display mesh without z-fighting.
+            depthTest: true,
             depthWrite: false
         });
         screenPlaneToUse.renderOrder = 10;
@@ -1275,7 +1280,7 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
             map: newTexture,
             side: THREE.FrontSide,
             transparent: true,
-            depthTest: false,
+            depthTest: true,
             depthWrite: false
         });
         screenPlaneToUse.renderOrder = 10;

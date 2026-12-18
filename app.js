@@ -929,6 +929,11 @@ function renderMockupPreviews() {
             c2.drawImage(_mcOffCanvas, sx, sy, sw, sh, 0, 0, W, H);
         } catch (e) { /* keep the previous frame on transient failures */ }
     });
+    // Drop popover thumbs of shots that left the current group.
+    const keep = new Set(state.screenshots.map(shot => 'pop|' + thumbCacheKey(shot)));
+    for (const k of [..._popoverThumbCache.keys()]) {
+        if (!keep.has(k)) _popoverThumbCache.delete(k);
+    }
 }
 
 function addDeviceOfClass(deviceClass) {
@@ -2568,7 +2573,7 @@ async function writeProjectFileToDisk() {
     const meta = getProjectMeta();
     if (!meta?.filePath || !window.__TAURI__) return false;
     const record = await loadCurrentRecord();
-    if (!record) return false;
+    if (!record) throw new Error('Project record could not be loaded');
 
     // Engine missing (e.g. plain web server without the bundles): fall back
     // to the legacy single-file envelope rather than losing data.
@@ -2734,7 +2739,6 @@ async function saveProjectNow() {
             saveProjectsMeta();
         }
         await writeProjectFileToDisk();
-        showAppAlert(t('Project package saved'), 'success');
     } catch (e) {
         console.error('Save failed:', e);
         await showAppAlert(t('Save failed: {msg}', { msg: e.message || e }), 'error');
@@ -4102,6 +4106,10 @@ function saveState() {
             src: s.image?.src || '', // Legacy compatibility
             name: s.name,
             deviceType: s.deviceType,
+            // Per-screenshot canvas orientation (v5): without this the
+            // shot flips back to the group default on every reload.
+            orientation: (s.orientation === 'landscape' || s.orientation === 'portrait')
+                ? s.orientation : undefined,
             devices: (s.devices || []).map(d => ({
                 id: d.id,
                 deviceClass: d.deviceClass,
@@ -4311,6 +4319,7 @@ function loadState() {
                                     image: null,
                                     name: s.name || t('Blank Screen'),
                                     deviceType: s.deviceType,
+                                    orientation: s.orientation || undefined,
                                     devices: s.devices,
                                     localizedImages: {},
                                     background: s.background || JSON.parse(JSON.stringify(migratedBackground)),
@@ -4351,6 +4360,7 @@ function loadState() {
                                                     image: localizedImages[firstLang]?.image, // Legacy compat
                                                     name: s.name,
                                                     deviceType: s.deviceType,
+                                                    orientation: s.orientation || undefined,
                                                     devices: s.devices,
                                                     localizedImages: localizedImages,
                                                     background: s.background || JSON.parse(JSON.stringify(migratedBackground)),
@@ -8040,6 +8050,192 @@ function setupEventListeners() {
         }
     });
 
+    // Preview strip popover: shows the popover-sized thumbnails produced by
+    // refreshScreenshotThumbnails (shared cache) — opening is instant. Shots
+    // without a cached thumb render on the spot, one per macrotask. Closes
+    // on any click outside the popover and its toolbar button.
+    const previewBtn = document.getElementById('preview-strip-btn');
+    const previewPopover = document.getElementById('preview-popover');
+    const previewStrip = document.getElementById('preview-popover-strip');
+    let previewOpen = false;
+    let previewRenderToken = 0;
+    let previewScratch = null;
+
+    function closePreviewPopover() {
+        previewRenderToken += 1; // abort any in-flight fallback render
+        if (!previewOpen) return;
+        previewOpen = false;
+        previewPopover.classList.remove('open');
+        previewPopover.setAttribute('aria-hidden', 'true');
+        previewBtn.setAttribute('aria-expanded', 'false');
+    }
+
+    function openPreviewPopover() {
+        previewOpen = true;
+        previewPopover.setAttribute('aria-hidden', 'false');
+        previewBtn.setAttribute('aria-expanded', 'true');
+        buildPreviewPopover();
+        // Flush the new content's layout BEFORE adding the open class:
+        // the closed transform is -100% of the panel height, and it must
+        // resolve against the real (populated) height so the whole panel
+        // slides in from above instead of only its last few pixels.
+        void previewPopover.offsetHeight;
+        previewPopover.classList.add('open');
+    }
+
+    async function renderMissingPreviewThumb(miss) {
+        if (miss.token !== previewRenderToken) return;
+        if (!previewScratch ||
+            previewScratch.width !== miss.dims.width || previewScratch.height !== miss.dims.height) {
+            previewScratch = document.createElement('canvas');
+            previewScratch.width = miss.dims.width;
+            previewScratch.height = miss.dims.height;
+        }
+        try {
+            renderScreenshotToCanvas(miss.index, previewScratch, previewScratch.getContext('2d'), miss.dims, 1);
+            const stepped = downscaleCanvas(previewScratch, miss.tile.width, miss.tile.height);
+            const tctx = miss.tile.getContext('2d');
+            tctx.clearRect(0, 0, miss.tile.width, miss.tile.height);
+            tctx.drawImage(stepped, 0, 0);
+            _popoverThumbCache.set(miss.pkey, miss.tile);
+        } catch (err) {
+            console.warn('preview thumb failed for screenshot', miss.index, err);
+        }
+    }
+
+    function buildPreviewPopover() {
+        const dpr = Math.max(1, window.devicePixelRatio || 1);
+
+        previewStrip.innerHTML = '';
+        if (state.screenshots.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'preview-popover-empty';
+            empty.textContent = t('No screenshots in this group yet');
+            previewStrip.appendChild(empty);
+            return;
+        }
+
+        const misses = [];
+        state.screenshots.forEach((shot, i) => {
+            // Each tile keeps ITS OWN orientation/aspect — never the
+            // selected screenshot's dims (shots in one group can differ).
+            const dims = shotThumbCanvasDimensions(shot);
+            const { width: pw, height: ph } = popoverTileCssSize(dims);
+
+            const tile = document.createElement('div');
+            tile.className = 'preview-tile' + (i === state.selectedIndex ? ' active' : '');
+            tile.title = `${i + 1} · ${shot.name || `Screenshot ${i + 1}`}`;
+            tile.dataset.index = i;
+            const c = document.createElement('canvas');
+            c.width = Math.round(pw * dpr);
+            c.height = Math.round(ph * dpr);
+            c.style.width = pw + 'px';
+            c.style.height = ph + 'px';
+            c.className = 'preview-tile-canvas';
+            tile.appendChild(c);
+
+            const pkey = 'pop|' + thumbCacheKey(shot);
+            const cachedPv = _popoverThumbCache.get(pkey);
+            if (cachedPv) {
+                // Cache hit (produced with the sidebar thumbnails): instant.
+                const cctx = c.getContext('2d');
+                cctx.imageSmoothingEnabled = true;
+                if ('imageSmoothingQuality' in cctx) cctx.imageSmoothingQuality = 'high';
+                // Scale into THIS tile's box: the cached canvas may have
+                // another pixel size (DPR changed since it was produced).
+                cctx.drawImage(cachedPv, 0, 0, c.width, c.height);
+            } else {
+                // Brand-new shot: placeholder now, rendered progressively.
+                misses.push({ tile: c, index: i, dims, pkey, token: previewRenderToken });
+            }
+            previewStrip.appendChild(tile);
+        });
+
+        if (misses.length) {
+            (async () => {
+                for (const miss of misses) {
+                    if (miss.token !== previewRenderToken) return;
+                    await renderMissingPreviewThumb(miss);
+                    await new Promise(r => setTimeout(r, 0)); // keep the UI responsive
+                }
+            })();
+        }
+
+        // Tile click selects that screenshot (same path as the sidebar row).
+        previewStrip.querySelectorAll('.preview-tile').forEach(tile => {
+            tile.addEventListener('click', () => {
+                const index = Number(tile.dataset.index);
+                if (!Number.isInteger(index) || index < 0 || index >= state.screenshots.length) return;
+                if (state.transferTarget !== null) return;
+                state.selectedIndex = index;
+                resetSelectionContext();
+                updateScreenshotList();
+                syncUIWithState();
+                updateGradientStopsUI();
+                const ss = getScreenshotSettings();
+                if (ss.use3D && typeof updateScreenTexture === 'function') {
+                    updateScreenTexture(getActivePlacement());
+                }
+                updateCanvas();
+                previewStrip.querySelectorAll('.preview-tile').forEach((t, k) => {
+                    t.classList.toggle('active', k === index);
+                });
+            });
+        });
+
+        sizePreviewStripEdgePadding();
+    }
+
+    // Center-mode edge padding: pad both ends so the first/last tile can
+    // scroll all the way to the middle of the strip (their widths differ
+    // between portrait and landscape, so compute per actual edge tile).
+    function sizePreviewStripEdgePadding() {
+        const tiles = previewStrip.querySelectorAll('.preview-tile');
+        if (!tiles.length) {
+            previewStrip.style.removeProperty('--preview-edge-left');
+            previewStrip.style.removeProperty('--preview-edge-right');
+            return;
+        }
+        const stripW = previewStrip.clientWidth;
+        const firstW = tiles[0].getBoundingClientRect().width;
+        const lastW = tiles[tiles.length - 1].getBoundingClientRect().width;
+        previewStrip.style.setProperty('--preview-edge-left',
+            Math.max(0, (stripW - firstW) / 2) + 'px');
+        previewStrip.style.setProperty('--preview-edge-right',
+            Math.max(0, (stripW - lastW) / 2) + 'px');
+    }
+
+    previewBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (previewOpen) {
+            closePreviewPopover();
+            return;
+        }
+        openPreviewPopover();
+    });
+
+    const previewCloseBtn = document.getElementById('preview-popover-close');
+    if (previewCloseBtn) {
+        previewCloseBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            closePreviewPopover();
+        });
+    }
+
+    document.addEventListener('click', (e) => {
+        if (previewOpen && !e.target.closest('#preview-popover') && !e.target.closest('#preview-strip-btn')) {
+            closePreviewPopover();
+        }
+    });
+
+    // Keep the center-mode padding in sync with the canvas-column width
+    // (sidebar resize / window resize).
+    if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(() => {
+            if (previewOpen) sizePreviewStripEdgePadding();
+        }).observe(previewStrip);
+    }
+
     // While the language menu is open, suspend the sidebar resize grips:
     // the popover overlaps the inspector divider, and hovering it must not
     // highlight the grip or start a drag. Observed so every open/close
@@ -8587,6 +8783,18 @@ function setupEventListeners() {
                 if (!libraryPath && !extFile) return;
                 e.preventDefault();
                 e.stopPropagation();
+                window.__dropDebug = window.__dropDebug || [];
+                const dbg = (msg, extra) => {
+                    const rec = { at: new Date().toISOString(), msg, ...(extra || {}) };
+                    window.__dropDebug.push(rec);
+                    console.debug('[drop]', msg, extra || '');
+                };
+                dbg('drop received', {
+                    group: state.outputDevice,
+                    shots: state.screenshots.length,
+                    hasLibraryPath: !!libraryPath,
+                    hasExtFile: !!extFile,
+                });
                 try {
                     let dataUrl, name;
                     if (libraryPath) {
@@ -8631,7 +8839,12 @@ function setupEventListeners() {
                     const dropY = (e.clientY - rect.top) * dims.height / rect.height;
                     const shot = getCurrentScreenshot();
                     const targetPlacement = hitTestPlacementAt(dropX, dropY) || getActivePlacement(shot);
-                    if (!targetPlacement) return;
+                    if (!targetPlacement) {
+                        dbg('no target placement', { dropX: Math.round(dropX), dropY: Math.round(dropY) });
+                        showAppAlert(t('No device placement found for this capture.'), 'error');
+                        return;
+                    }
+                    dbg('target placement', { deviceClass: targetPlacement.deviceClass });
                     const img = await loadImageFromDataUrl(dataUrl);
                     const cap = ensureCapture(state.currentLanguage, dataUrl, name, img);
                     if (cap) {
@@ -8645,6 +8858,8 @@ function setupEventListeners() {
                     }
                 } catch (err) {
                     console.warn('Library drop failed:', err);
+                    dbg('drop failed', { message: String((err && err.message) || err) });
+                    showAppAlert(t('Drop failed: {msg}', { msg: String((err && err.message) || err) }), 'error');
                 }
             });
         }
@@ -10916,6 +11131,76 @@ function scheduleThumbnailRefresh(selectedOnly = false) {
 // so selecting another card never flashes the thumbnails.
 const _thumbCanvasCache = new WeakMap();
 
+// Popover-sized thumbnails for the preview strip, produced ALONGSIDE the
+// sidebar thumbnails (refreshScreenshotThumbnails) so opening the popover
+// is instant — no per-click full-res rendering. Keyed 'pop|'+thumbCacheKey.
+const POPOVER_THUMB_H = 240;
+// Must match `.preview-popover-strip { gap: 6px }` in styles.css.
+const POPOVER_THUMB_GAP = 6;
+const _popoverThumbCache = new Map();
+
+// CSS size of one preview-strip tile for the given shot canvas dims.
+// Portrait tiles keep the full 240px height. Landscape tiles are scaled
+// down so their long edge equals three portrait short edges + two gaps —
+// one landscape tile lines up with three portrait tiles side by side.
+function popoverTileCssSize(dims) {
+    const portraitShort = Math.max(60,
+        Math.round(POPOVER_THUMB_H * Math.min(dims.width, dims.height) / Math.max(dims.width, dims.height)));
+    if (dims.width <= dims.height) {
+        return { width: portraitShort, height: POPOVER_THUMB_H };
+    }
+    const width = 3 * portraitShort + 2 * POPOVER_THUMB_GAP;
+    return {
+        width,
+        height: Math.max(1, Math.round(width * dims.height / dims.width))
+    };
+}
+
+function downscaleCanvas(src, tw, th) {
+    // High-ratio single-step drawImage downscales look soft; halving in
+    // steps keeps thumbnails crisp.
+    let cur = src;
+    let cw = cur.width;
+    let ch = cur.height;
+    while (cw / 2 >= tw && ch / 2 >= th && cw > 2 && ch > 2) {
+        const half = document.createElement('canvas');
+        half.width = Math.max(tw, Math.floor(cw / 2));
+        half.height = Math.max(th, Math.floor(ch / 2));
+        const hctx = half.getContext('2d');
+        hctx.imageSmoothingEnabled = true;
+        hctx.imageSmoothingQuality = 'high';
+        hctx.drawImage(cur, 0, 0, half.width, half.height);
+        cur = half;
+        cw = half.width;
+        ch = half.height;
+    }
+    const out = document.createElement('canvas');
+    out.width = tw;
+    out.height = th;
+    const octx = out.getContext('2d');
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    octx.drawImage(cur, 0, 0, tw, th);
+    return out;
+}
+
+function stashPopoverThumb(keyBase, srcCanvas, dims) {
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const { width: pw, height: ph } = popoverTileCssSize(dims);
+    const pkey = 'pop|' + keyBase;
+    let pcv = _popoverThumbCache.get(pkey);
+    if (!pcv) {
+        pcv = document.createElement('canvas');
+        pcv.width = Math.round(pw * dpr);
+        pcv.height = Math.round(ph * dpr);
+        _popoverThumbCache.set(pkey, pcv);
+    }
+    const stepped = downscaleCanvas(srcCanvas, pcv.width, pcv.height);
+    const pctx = pcv.getContext('2d');
+    pctx.clearRect(0, 0, pcv.width, pcv.height);
+    pctx.drawImage(stepped, 0, 0);
+}
+
 // --- Persisted thumbnails (IndexedDB 'thumbs' store) -------------------
 // The full-pipeline render needs capture images + frame PNGs, which load
 // ASYNC after a fresh launch — the first render pass ran too early and
@@ -10923,12 +11208,14 @@ const _thumbCanvasCache = new WeakMap();
 // per shot lets the next launch paint instantly.
 function thumbCacheKey(shot) {
     if (!shot) return null;
+    // shot.orientation is part of the key: flipping the canvas orientation
+    // must invalidate the cached (and IndexedDB) thumbnail.
     const parts = (shot.devices || []).map(d => {
         const caps = d.captures ? Object.values(d.captures).join('+') : '-';
         const s = d.screenshot || {};
         return `${caps}|${d.renderMode || 'model'}|${d.deviceClass || ''}|${s.orientation || ''}|${Math.round(s.scale || 0)}|${Math.round(s.rotation || 0)}`;
     });
-    return `v1|${shot.id || shot.name || 'shot'}|${parts.join(';')}`;
+    return `v1|${shot.orientation || ''}|${shot.id || shot.name || 'shot'}|${parts.join(';')}`;
 }
 
 function idbSaveThumb(key, dataUrl) {
@@ -10973,11 +11260,17 @@ function hydrateThumbFromIdb(cv, key) {
 
 function cachedThumbCanvas(shot, dims) {
     let cv = _thumbCanvasCache.get(shot);
+    const wantW = 132;
+    const wantH = Math.max(1, Math.round(132 * dims.height / dims.width));
     if (!cv) {
         cv = document.createElement('canvas');
-        cv.width = 132;
-        cv.height = Math.max(1, Math.round(132 * dims.height / dims.width));
+        cv.width = wantW;
+        cv.height = wantH;
         _thumbCanvasCache.set(shot, cv);
+    } else if (cv.width !== wantW || cv.height !== wantH) {
+        // Orientation flipped: resizing also clears the stale painting.
+        cv.width = wantW;
+        cv.height = wantH;
     }
     return cv;
 }
@@ -11009,12 +11302,14 @@ function refreshScreenshotThumbnails(selectedOnly = false) {
                 c2.imageSmoothingEnabled = true;
                 if ('imageSmoothingQuality' in c2) c2.imageSmoothingQuality = 'high';
                 c2.drawImage(main, 0, 0, w, h);
+                stashPopoverThumb(key, main, dims); // preview strip cache
                 idbSaveThumb(key, cv.toDataURL('image/png'));
                 return;
             }
             if (selectedOnly === true && !isActive) return; // not this row
             // Full pipeline render (real content change on this row)
             renderScreenshotToCanvas(idx, off, offCtx, dims, 1, src);
+            stashPopoverThumb(key, off, dims);    // preview strip cache
             const cached = cachedThumbCanvas(shot, dims);
             const cc = cached.getContext('2d');
             cc.imageSmoothingEnabled = true;
@@ -11174,12 +11469,7 @@ function updateScreenshotList() {
         if (thumbCanvas) {
             thumbCanvas._thumbIndex = index;
             // Per-screenshot oriented dims (not the selected shot's!)
-            const __baseDims = deviceDimensions[state.outputDevice] ||
-                { width: 1290, height: 2796 };
-            const __ori = (screenshot.orientation === 'landscape' || screenshot.orientation === 'portrait')
-                ? screenshot.orientation
-                : dimensionsOrientation(__baseDims);
-            thumbCanvas._thumbDims = orientedCanvasDimensions(__baseDims, __ori);
+            thumbCanvas._thumbDims = shotThumbCanvasDimensions(screenshot);
             paintCachedThumb(thumbCanvas, screenshot);  // already per-shot oriented
             hydrateThumbFromIdb(thumbCanvas, thumbCacheKey(screenshot));
         }
@@ -11725,8 +12015,50 @@ function orientedCanvasDimensions(baseDims, orientation) {
     return baseDims;
 }
 
+// Canvas silhouette (Duo only): the folded canvas keeps the hinge edge
+// (left) nearly square with a heavily rounded free edge (right); the
+// unfolded canvas rounds all four corners. Applied as an alpha mask after
+// drawing, so canvas view, thumbnails and exports share the shape.
+function canvasCornerRadii(device, dims) {
+    if (device !== 'iphone-duo') return null;
+    // The two Duo canvases share a portrait aspect (0.687 folded vs 0.703
+    // unfolded) — tell them apart by width (1398 vs 2007).
+    if (dims.width >= 1500) {
+        // Unfolded: all four corners, big round.
+        const r = Math.round(dims.width * 0.115);
+        return [r, r, r, r];
+    }
+    // Folded: hinge edge (left) stays tight, free edge (right) is rounded.
+    const r = Math.round(dims.width * 0.115);
+    return [24, r, r, 24];
+}
+
+function applyCanvasCornerMask(ctx, device, dims) {
+    const radii = canvasCornerRadii(device, dims);
+    if (!radii) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.beginPath();
+    ctx.roundRect(0, 0, dims.width, dims.height, radii);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.restore();
+}
+
 function getCanvasDimensions() {
     return orientedCanvasDimensions(baseDeviceDimensionsFor(state.outputDevice), getCanvasOrientation());
+}
+
+// Per-shot canvas dims (its own orientation, not the selected shot's) used
+// by the sidebar rows and the preview-strip tiles alike, so both agree
+// with the thumbnail cache rendered for that shot.
+function shotThumbCanvasDimensions(shot) {
+    const base = baseDeviceDimensionsFor(state.outputDevice) ||
+        { width: 1290, height: 2796 };
+    const ori = shot && (shot.orientation === 'portrait' || shot.orientation === 'landscape')
+        ? shot.orientation
+        : getGroupOrientation();
+    return orientedCanvasDimensions(base, ori);
 }
 
 function setCanvasOrientation(orientation) {
@@ -11964,6 +12296,9 @@ function updateCanvas() {
 
     updateCanvasEmptyState();
 
+    // Duo canvas silhouette (alpha mask on everything drawn so far)
+    applyCanvasCornerMask(ctx, state.outputDevice, dims);
+
     // Selection frame + handles (preview only, never exported)
     drawSelectionOverlay();
 
@@ -12081,6 +12416,8 @@ function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewS
 
     // Elements above text
     drawElementsToContext(targetCtx, dims, elements, 'above-text');
+    // Duo canvas silhouette (alpha mask on everything drawn so far)
+    applyCanvasCornerMask(targetCtx, state.outputDevice, dims);
 }
 
 function drawBackgroundToContext(context, dims, bg) {

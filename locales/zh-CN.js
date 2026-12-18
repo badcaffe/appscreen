@@ -510,6 +510,10 @@
         // ===== Main window title =====
         'App Store Screenshot Generator': 'App Store 截图生成器',
 
+        // ===== Capture drag & drop diagnostics =====
+        'No device placement found for this capture.': '未找到可接收该截图的设备',
+        'Drop failed: {msg}': '拖放失败:{msg}',
+
         // ===== Contract package (.deer directory) =====
         'Contract validation failed — the project was not saved': '契约校验未通过——项目未保存',
         'Contract validation failed': '契约校验未通过',

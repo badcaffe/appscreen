@@ -112,6 +112,12 @@
                 <div class="canvas-statusbar" id="canvas-statusbar">
                     <span id="statusbar-device"></span>
                 </div>
+                <button class="preview-strip-btn" id="preview-strip-btn" title="Preview" aria-label="Preview" aria-expanded="false">
+                    <svg class="lucide lucide-eye" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+                        <circle cx="12" cy="12" r="3" />
+                    </svg>
+                </button>
             </div>
             <div class="app-toolbar-right">
                 <div class="language-picker" id="language-picker">
@@ -303,6 +309,15 @@
                 </button>
             </div>
             <div class="zoom-menu" id="zoom-preset-menu"></div>
+            <div class="preview-popover" id="preview-popover" aria-hidden="true">
+                <button class="preview-popover-close" id="preview-popover-close" title="Close" aria-label="Close">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                        <path d="M18 6 6 18"/>
+                        <path d="m6 6 12 12"/>
+                    </svg>
+                </button>
+                <div class="preview-popover-strip" id="preview-popover-strip"></div>
+            </div>
         </div>
 
         <!-- Right Sidebar - Settings -->
