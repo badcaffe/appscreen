@@ -125,14 +125,6 @@
         <div class="hint">.deer project file, auto-saved.</div>
         <div class="error" id="error-msg"></div>
     </div>
-    <div class="field">
-        <label>Screenshots Folder</label>
-        <div class="location-row">
-            <div class="location-path" id="watch-display" title="Screenshots in this folder appear in the library"></div>
-            <button class="choose-btn" id="choose-watch-btn">Choose…</button>
-        </div>
-        <div class="hint">Screenshots here appear in the library.</div>
-    </div>
 
     <div class="footer">
         <button class="btn btn-cancel" id="cancel-btn">Cancel</button>
@@ -193,7 +185,6 @@
         const createBtn = document.getElementById('create-btn');
         const errorEl = document.getElementById('error-msg');
         let chosenPath = '';
-        let watchDir = '';
         let userChosenLocation = false;
         let defaultDir = '';
 
@@ -217,12 +208,6 @@
                     defaultDir = await window.__TAURI__.core.invoke('get_default_watch_dir') || '';
                 }
             } catch (e) { defaultDir = ''; }
-            if (!watchDir && defaultDir) {
-                watchDir = defaultDir;
-                const el = document.getElementById('watch-display');
-                el.textContent = watchDir;
-                el.title = watchDir;
-            }
             updateDefaultSavePath();
         })();
 
@@ -327,7 +312,6 @@
                 name: name,
                 duplicateFrom: document.getElementById('duplicate-from').value || null,
                 filePath: chosenPath,
-                watchDir: watchDir || null,
                 createdAt: new Date().toISOString(),
                 projectIcon: probedIcon || null
             }));
@@ -339,20 +323,6 @@
             catch (e) { return null; }
         }
 
-        async function chooseWatchDir() {
-            try {
-                const dir = await window.__TAURI__.dialog.open({ directory: true, multiple: false });
-                if (!dir) return;
-                watchDir = Array.isArray(dir) ? dir[0] : dir;
-                const el = document.getElementById('watch-display');
-                el.textContent = watchDir;
-                el.title = watchDir;
-            } catch (e) {
-                showError(t('Could not choose the screenshots folder: {msg}', { msg: e.message }));
-            }
-        }
-
-        document.getElementById('choose-watch-btn').addEventListener('click', chooseWatchDir);
         document.getElementById('choose-btn').addEventListener('click', chooseLocation);
 
         // Sheets have no title-bar controls; Esc is the standard dismiss key

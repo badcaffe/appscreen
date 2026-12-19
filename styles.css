@@ -6353,13 +6353,134 @@ html.tauri-app .app-container > .sidebar:not(.sidebar-right) .sidebar-content {
     border-radius: 12px;
     pointer-events: none;
 }
+.preview-tile.active {
+    /* The active tile's outer 1px ring replaces the neutral hairline with
+       a fully opaque accent ring (same drop shadow as the idle tile). */
+    box-shadow:
+        0 0 0 1px var(--accent),
+        0 1px 2px rgba(0, 0, 0, 0.16),
+        0 3px 8px rgba(0, 0, 0, 0.22);
+}
 .preview-tile.active::after {
-    /* Thin but solid: the old 3px 55%-alpha blue looked washed out on
-       light/blue thumbnails and too heavy at the same time. */
-    box-shadow: inset 0 0 0 1px var(--accent);
+    /* 1px 50%-white line just inside the blue outer ring. */
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5);
 }
 .preview-tile-canvas {
     display: block;
     height: 240px;
     width: auto;
 }
+
+/* ===== Gallery workspace ================================================ */
+/* The Gallery is a top-level alternative to the canvas workspace. While
+   active it replaces the centre canvas/dot-grid and the right inspector. */
+.gallery-tree-entry {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+    justify-content: flex-start;
+}
+.gallery-tree-entry:hover,
+.gallery-tree-entry.active { color: var(--accent); }
+.tree-section-clickable { cursor: pointer; }
+.tree-section-clickable:hover { color: var(--accent); }
+.gallery-tree-icon { flex: 0 0 auto; }
+
+.gallery-toolbar-pill { display: none; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid var(--border-color); border-radius: 999px; background: var(--bg-secondary); font-size: 12px; color: var(--text-primary); white-space: nowrap; }
+body.gallery-mode .gallery-toolbar-pill { display: flex; }
+body.gallery-mode .app-toolbar-right > .tabs { display: none !important; }
+body.gallery-mode #preview-strip-btn { display: none !important; }
+body.gallery-mode .canvas-area { display: block; padding: 0; overflow: auto; cursor: default; }
+body.gallery-mode .canvas-area > *:not(#gallery-page) { display: none !important; }
+
+#gallery-page { display: none; }
+body.gallery-mode #gallery-page { display: block; }
+
+body.gallery-mode .sidebar-right .tab-content { display: none; }
+body.gallery-mode .sidebar-right #tab-gallery { display: block; }
+body.gallery-mode #library-view-toggle,
+body.gallery-mode #add-mockup-btn { display: none !important; }
+
+.gallery-page-inner { max-width: 1180px; margin: 0 auto; padding: 28px 36px 60px; }
+.gallery-page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
+.gallery-page-heading h1 { margin: 0 0 4px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+.gallery-page-heading p { margin: 0; font-size: 12px; color: var(--text-secondary); }
+.gallery-head-actions { display: flex; align-items: center; gap: 8px; }
+.gallery-frame-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-secondary); cursor: pointer; user-select: none; white-space: nowrap; }
+.gallery-frame-toggle:hover { color: var(--text-primary); }
+.gallery-frame-toggle input { margin: 0; accent-color: var(--accent); }
+.gallery-btn { border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); padding: 6px 12px; border-radius: 7px; font-size: 12px; cursor: pointer; }
+.gallery-btn:hover { border-color: var(--accent); color: var(--accent); }
+.gallery-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.gallery-btn.primary:hover { background: var(--accent-hover); color: #fff; }
+
+.gallery-block { margin-bottom: 22px; }
+.gallery-block-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.gallery-block-head h2 { margin: 0; font-size: 13px; font-weight: 600; }
+.gallery-hint { font-size: 11px; color: var(--text-tertiary); }
+
+.gallery-dir-list { display: flex; flex-direction: column; gap: 8px; }
+.gallery-dir-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-secondary); }
+.gallery-dir-row.missing { border-color: #ff453a; }
+.gallery-dir-icon { flex: 0 0 auto; display: flex; color: var(--text-secondary); }
+.gallery-dir-meta { min-width: 0; flex: 1; }
+.gallery-dir-name { font-size: 13px; font-weight: 600; }
+.gallery-dir-path { font-size: 11px; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gallery-dir-status { font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
+.gallery-dir-row.missing .gallery-dir-status { color: #ff453a; }
+.gallery-dir-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.gallery-row-btn { border: 0; background: transparent; color: var(--text-secondary); font-size: 11px; padding: 4px 6px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+.gallery-row-btn:hover { color: var(--accent); background: var(--accent-subtle); }
+.gallery-empty-small { font-size: 12px; color: var(--text-secondary); padding: 8px 2px; }
+
+.gallery-empty-state { text-align: center; padding: 36px 16px 30px; border: 1px dashed var(--border-color); border-radius: 12px; margin-bottom: 22px; color: var(--text-secondary); }
+.gallery-empty-icon { font-size: 28px; margin-bottom: 6px; filter: grayscale(.4); }
+.gallery-empty-state h2 { font-size: 15px; margin: 0 0 6px; color: var(--text-primary); }
+.gallery-empty-state p { margin: 0; font-size: 12px; }
+
+.gallery-group { margin-bottom: 22px; }
+.gallery-group-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.gallery-group-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.gallery-group-count { font-size: 11px; color: var(--text-tertiary); }
+.gallery-group-empty { font-size: 11px; color: var(--text-tertiary); padding: 2px 0 4px; grid-column: 1 / -1; }
+.gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(142px, 1fr)); gap: 12px; }
+.gallery-card { display: flex; flex-direction: column; gap: 7px; padding: 8px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-secondary); color: var(--text-primary); cursor: pointer; text-align: left; min-width: 0; }
+.gallery-card:hover { border-color: var(--accent); }
+.gallery-card-thumb { display: flex; align-items: center; justify-content: center; height: 152px; border-radius: 6px; overflow: hidden; background: var(--bg-tertiary); }
+.gallery-card-thumb img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.gallery-card-thumb.is-landscape { height: 96px; }
+.gallery-card-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.gallery-card-name { font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gallery-card-meta { font-size: 10px; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.gallery-side-desc { font-size: 12px; line-height: 1.5; color: var(--text-secondary); margin: 4px 0 10px; }
+.gallery-side-actions { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+.gallery-refresh-icon { border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-secondary); border-radius: 7px; width: 28px; height: 28px; cursor: pointer; }
+.gallery-refresh-icon:hover { color: var(--accent); border-color: var(--accent); }
+.gallery-side-dirs { display: flex; flex-direction: column; gap: 6px; }
+.gallery-side-dirs .gallery-dir-row { padding: 7px 9px; }
+.gallery-side-summary { margin-top: 10px; font-size: 11px; color: var(--text-tertiary); }
+.gallery-side-empty { font-size: 12px; color: var(--text-tertiary); padding: 8px 0; }
+
+.gallery-lightbox { display: none; position: fixed; inset: 0; z-index: 5000; align-items: center; justify-content: center; }
+.gallery-lightbox.open { display: flex; }
+.gallery-lightbox-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .72); }
+.gallery-lightbox-panel { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 92vw; max-height: 94vh; }
+#gallery-lightbox-img { max-width: 90vw; max-height: 80vh; object-fit: contain; border-radius: 10px; background: #111; box-shadow: 0 24px 80px rgba(0, 0, 0, .5); }
+.gallery-lightbox-caption { text-align: center; color: #fff; font-size: 12px; max-width: 90vw; }
+.gallery-lightbox-name { font-size: 13px; font-weight: 600; }
+.gallery-lightbox-meta { color: rgba(255, 255, 255, .65); overflow-wrap: anywhere; }
+.gallery-lightbox-close { position: absolute; top: -10px; right: -10px; z-index: 2; width: 28px; height: 28px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .92); color: #111; font-size: 18px; line-height: 1; cursor: pointer; }
+
+/* Gallery page drag-to-scroll. */
+body.gallery-dragging,
+body.gallery-dragging * { cursor: grabbing !important; }
+body.gallery-dragging { user-select: none; }
+
+/* Gallery workspace has no inspector: hide the right sidebar entirely and
+   give its grid column to the Gallery page. */
+body.gallery-mode .sidebar-right { display: none !important; }
+body.gallery-mode .app-container { grid-template-columns: var(--sidebar-w, 240px) minmax(0, 1fr); }
+body.gallery-mode .app-container.sidebar-collapsed { grid-template-columns: 0 minmax(0, 1fr); }

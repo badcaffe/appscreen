@@ -529,5 +529,22 @@
         'This package is not a valid .deer project': '此包不是有效的 .deer 项目',
         'Opened with {n} contract warnings': '已打开,但有 {n} 条契约警告',
         'Close': '关闭',
+
+        // ===== Gallery =====
+        'Gallery': '图库',
+        'Show device frame': '显示手机框',
+        'Add Gallery Folders': '添加图库目录',
+        'Folder not found': '目录不存在',
+        '{n} captures': '{n} 张截图',
+        'Show in Finder': '在访达中显示',
+        'Could not open the folder': '无法打开该目录',
+        'No folders yet. Add a folder that contains device captures.': '还没有目录。请添加包含设备截图的文件夹。',
+        'Your Gallery is empty': '图库为空',
+        'Add a local folder of device captures. Its contents will be classified automatically.': '添加一个本地设备截图文件夹，里面的截图会自动分类。',
+        'No captures found': '未找到截图',
+        'Folders are watched automatically. Add PNG, JPG, WEBP, GIF, HEIC or BMP files to them.': '目录会被自动监控。可以往里面添加 PNG、JPG、WEBP、GIF、HEIC 或 BMP 文件。',
+        'No captures in this category': '此分类暂无截图',
+        'No folders added for this project yet.': '这个项目还没有添加目录。',
+        '{dirs} folders · {n} captures': '{dirs} 个目录 · {n} 张截图',
     };
 })();

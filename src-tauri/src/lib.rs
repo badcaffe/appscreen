@@ -258,6 +258,63 @@ fn set_watch_dir(
     Ok(())
 }
 
+// Watches every folder of the current project's Gallery (flat, non-
+// recursive — same as the list_directory_images scan). Any change emits
+// "gallery-changed" and the frontend re-scans the (small) list.
+#[tauri::command]
+fn set_gallery_watch_dirs(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WatchState>,
+    dirs: Vec<String>,
+) -> Result<(), String> {
+    use notify::Watcher;
+
+    // Stop the previous project's watcher, if any.
+    *state.watcher.lock().unwrap() = None;
+    if dirs.is_empty() {
+        return Ok(());
+    }
+
+    let app_handle = app.clone();
+    let mut watcher = notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
+        if let Ok(event) = res {
+            let structural = matches!(
+                event.kind,
+                notify::EventKind::Create(_)
+                    | notify::EventKind::Remove(_)
+                    | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+            );
+            let data_modified = matches!(
+                event.kind,
+                notify::EventKind::Modify(notify::event::ModifyKind::Data(_))
+            );
+            let has_image = event.paths.iter().any(|p| {
+                let ext = p
+                    .extension()
+                    .map(|e| e.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "bmp")
+            });
+            if structural || (data_modified && has_image) {
+                let _ = app_handle.emit("gallery-changed", serde_json::json!({}));
+            }
+        }
+    })
+    .map_err(|e| e.to_string())?;
+
+    for dir in &dirs {
+        let p = std::path::Path::new(dir);
+        if p.is_dir() {
+            // A single inaccessible folder must not kill the watcher for
+            // the other folders; the frontend marks it as missing.
+            let _ = watcher.watch(p, notify::RecursiveMode::NonRecursive);
+        }
+    }
+
+    *state.watcher.lock().unwrap() = Some(watcher);
+    Ok(())
+}
+
 /// Write a .deer project file atomically (temp file + rename).
 #[tauri::command]
 fn save_project_file(path: String, contents: String) -> Result<(), String> {
@@ -285,6 +342,10 @@ fn list_directory_images(path: String) -> Result<Vec<DirImage>, String> {
     let dir = std::fs::read_dir(&path).map_err(|e| e.to_string())?;
     let mut items = Vec::new();
     for entry in dir.flatten() {
+        // Hidden files (dotfiles) are ignored in gallery listings.
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
         let p = entry.path();
         if !p.is_file() {
             continue;
@@ -293,7 +354,7 @@ fn list_directory_images(path: String) -> Result<Vec<DirImage>, String> {
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic") {
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "bmp") {
             continue;
         }
         let modified = entry
@@ -1203,6 +1264,7 @@ pub fn run() {
             open_export_window,
             get_default_watch_dir,
             set_watch_dir,
+            set_gallery_watch_dirs,
             read_binary_file,
             list_directory_images,
             list_dir,

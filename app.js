@@ -494,9 +494,9 @@ function placementSurfaceFrameAsset(shot, placement) {
 // Surface render mode: the 2D frame PNG (shell) keeps its own aspect and
 // scale; the capture is STRETCHED into the shell's transparent screen
 // aperture. Shell and capture rotate together with settings.rotation.
-function drawPlacementSurface(context, dims, shot, placement, capImg) {
+function drawPlacementSurface(context, dims, shot, placement, capImg, assetOverride) {
     const pss = placement.screenshot;
-    const asset = placementSurfaceFrameAsset(shot, placement);
+    const asset = assetOverride || placementSurfaceFrameAsset(shot, placement);
     const frameImg = asset ? getDeviceFrameImg(asset.surface2d) : null;
     const meta = asset ? deviceFrameMetaFor(asset.surface2d) : null;
 
@@ -2357,7 +2357,7 @@ const ctx = canvas.getContext('2d');
 let _stateSaveTimer = null;
 let _gridUnit = 16; // content-px spacing of the workspace dot grid
 let _thumbRefreshTimer = null;
-let _thumbRefreshFull = false;
+let _thumbRefreshSelectedOnly = false;
 let _selectionOverlayRaf = 0;
 const previewStrip = document.querySelector('.preview-strip');
 const canvasWrapper = document.getElementById('canvas-wrapper');
@@ -2509,8 +2509,7 @@ function buildProjectFileJson(record, meta) {
         version: DEERWORKS_VERSION,
         metadata: {
             createdAt: meta?.fileCreatedAt || new Date().toISOString(),
-            modifiedAt: new Date().toISOString(),
-            watchDir: meta?.watchDir || null
+            modifiedAt: new Date().toISOString()
         },
         project: Object.assign({}, record, { name: meta?.name || record.name || 'Project' })
     }, null, 2);
@@ -2585,8 +2584,12 @@ async function writeProjectFileToDisk() {
 
     record.name = meta.name || record.name || 'Project';
     const t0 = performance.now();
+    const prevGalleryKey = galleryProjectKey();
     const { docs, binaries, contractMap } = await ContractMapping.serializeProject(record, meta);
     record.contractMap = contractMap;
+    // A brand-new project gets its stable contract id on its first save;
+    // move any locally stored gallery list onto that new key.
+    if (typeof adoptGalleryProjectKey === 'function') adoptGalleryProjectKey(prevGalleryKey, contractMap.projectId);
     // Live-state propagation is critical: saveState() rebuilds the IndexedDB
     // record from `state`, so a null state.contractMap would clobber the map
     // above and the NEXT save would reallocate every ULID (orphaning docs).
@@ -2746,7 +2749,7 @@ async function saveProjectNow() {
 }
 
 // Create a project bound to a .deer file
-async function createProjectFromFile(name, filePath, duplicateFromId, createdAt, watchDir, projectIcon) {
+async function createProjectFromFile(name, filePath, duplicateFromId, createdAt, projectIcon) {
     let id;
     if (duplicateFromId) {
         await duplicateProject(duplicateFromId, name);
@@ -2841,14 +2844,12 @@ async function openProjectAtPath(filePath) {
         if (existing) {
             existing.name = name;
             existing.screenshotCount = shotCount;
-            existing.watchDir = parsed.metadata?.watchDir || existing.watchDir || null;
         } else {
             projects.push({
                 id, name,
                 screenshotCount: shotCount,
                 filePath,
-                fileCreatedAt: parsed.metadata?.createdAt || new Date().toISOString(),
-                watchDir: parsed.metadata?.watchDir || null
+                fileCreatedAt: parsed.metadata?.createdAt || new Date().toISOString()
             });
         }
         saveProjectsMeta();
@@ -2921,8 +2922,7 @@ async function openPackageAtPath(packagePath) {
             id, name: baseName,
             screenshotCount,
             filePath: packagePath,
-            fileCreatedAt: result.project.manifest.doc.createdAt || new Date().toISOString(),
-            watchDir: null
+            fileCreatedAt: result.project.manifest.doc.createdAt || new Date().toISOString()
         });
     }
     saveProjectsMeta();
@@ -2961,7 +2961,7 @@ function escapeHtmlText(v) {
 // Values are i18n keys, translated at use time so a language switch
 // (without a reload) is reflected
 const TAB_TITLES = {
-    library: 'Captures',
+    library: 'Gallery',
     background: 'Canvas',
     screenshot: 'Mockups',
     text: 'Text',
@@ -2973,6 +2973,14 @@ let libraryView = localStorage.getItem('libraryView') || 'list';
 
 function updatePanelHeader(tab) {
     const title = document.getElementById('panel-title');
+    if (galleryActive) {
+        if (title) title.textContent = t('Gallery');
+        const toggle0 = document.getElementById('library-view-toggle');
+        if (toggle0) toggle0.style.display = 'none';
+        const addMockup0 = document.getElementById('add-mockup-btn');
+        if (addMockup0) addMockup0.style.display = 'none';
+        return;
+    }
     if (title) title.textContent = TAB_TITLES[tab] ? t(TAB_TITLES[tab]) : '';
     const toggle = document.getElementById('library-view-toggle');
     if (toggle) {
@@ -3071,6 +3079,577 @@ async function readImageSize(f) {
     }
 }
 
+// ===== Gallery =====================================================
+// Per-project list of local screenshot folders. The list lives in this
+// machine's localStorage keyed by the project's stable contract id
+// (manifest.projectId) — never in the .deer project file. Moving the
+// project file keeps its gallery; another machine starts with none.
+const GALLERY_DIRS_STORAGE_KEY = 'deerworks.galleryDirs.v1';
+let galleryActive = false;
+let _galleryData = null;        // { dirs: [{ path, name, files, error }] }
+let _galleryScanSeq = 0;
+let _galleryRefreshTimer = null;
+let galleryShowFrame = false;
+try { galleryShowFrame = localStorage.getItem('galleryShowDeviceFrame') === '1'; } catch (e) { /* ignore */ }
+const _galleryFramedCache = new Map();
+let _galleryLightboxFile = null;
+
+function readGalleryDirsMap() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(GALLERY_DIRS_STORAGE_KEY) || '{}');
+        return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    } catch (e) { return {}; }
+}
+function writeGalleryDirsMap(map) {
+    try { localStorage.setItem(GALLERY_DIRS_STORAGE_KEY, JSON.stringify(map)); } catch (e) { /* ignore */ }
+}
+function galleryProjectKey() {
+    return (state && state.contractMap && state.contractMap.projectId) || currentProjectId || null;
+}
+function getGalleryDirs() {
+    const key = galleryProjectKey();
+    if (!key) return [];
+    const map = readGalleryDirsMap();
+    return Array.isArray(map[key]) ? map[key].filter(p => typeof p === 'string' && p) : [];
+}
+function saveGalleryDirs(dirs) {
+    const key = galleryProjectKey();
+    if (!key) return;
+    const map = readGalleryDirsMap();
+    if (dirs && dirs.length) map[key] = dirs.slice();
+    else delete map[key];
+    writeGalleryDirsMap(map);
+}
+function removeGalleryDirsForProject(key) {
+    if (!key) return;
+    const map = readGalleryDirsMap();
+    if (key in map) { delete map[key]; writeGalleryDirsMap(map); }
+}
+function adoptGalleryProjectKey(oldKey, newKey) {
+    if (!oldKey || !newKey || oldKey === newKey) return;
+    const map = readGalleryDirsMap();
+    if (map[oldKey] && !map[newKey]) {
+        map[newKey] = map[oldKey];
+        delete map[oldKey];
+        writeGalleryDirsMap(map);
+    }
+}
+function galleryDirName(path) {
+    const clean = String(path || '').replace(/[\\/]+$/, '');
+    const i = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
+    return (i >= 0 ? clean.slice(i + 1) : clean) || clean;
+}
+
+async function refreshGallery() {
+    const token = ++_galleryScanSeq;
+    const dirs = getGalleryDirs();
+    if (!window.__TAURI__) {
+        _galleryData = { dirs: dirs.map(path => ({ path, name: galleryDirName(path), files: [], error: '' })) };
+        renderGalleryAll();
+        return;
+    }
+    const result = await Promise.all(dirs.map(async (path) => {
+        try {
+            const files = await window.__TAURI__.core.invoke('list_directory_images', { path });
+            return { path, name: galleryDirName(path), files: Array.isArray(files) ? files : [], error: null };
+        } catch (e) {
+            return { path, name: galleryDirName(path), files: [], error: String((e && e.message) || e) };
+        }
+    }));
+    for (const dir of result) {
+        for (const f of dir.files) {
+            f.__dir = dir.path;
+            const dims = await readImageSize(f);
+            f.w = dims.w; f.h = dims.h; f.group = dims.group; f.model = dims.model;
+        }
+        dir.files.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    }
+    if (token !== _galleryScanSeq) return; // a newer scan won
+    _galleryData = { dirs: result };
+    renderGalleryAll();
+}
+
+function galleryAllFiles() {
+    const out = [];
+    for (const dir of (_galleryData?.dirs || [])) for (const f of dir.files) out.push(f);
+    return out;
+}
+function galleryGroupsData() {
+    const all = galleryAllFiles();
+    const groups = LIBRARY_SIZE_GROUPS.map(g => ({
+        id: g.id, name: g.name, files: all.filter(f => f.group === g.id)
+    }));
+    groups.push({ id: 'other', name: 'Other', files: all.filter(f => f.group === 'other') });
+    return groups;
+}
+
+function galleryThumbUrl(f) {
+    return _libraryThumbCache.get(f.path) || '';
+}
+
+// The device frame PNG that belongs to a capture's pixel-size class. Uses
+// the same capture→device matcher the editor uses for new placements, so
+// once a capture is "an iPhone Duo" its frame is the Duo shell.
+function galleryFrameAssetFor(f) {
+    if (!f || !f.w || !f.h) return null;
+    const cls = matchDeviceClassForCapture(f.w, f.h);
+    const base = DEVICE_ASSETS[cls];
+    if (!base || !base.surface2d) return null;
+    if (cls === 'iphone-duo') {
+        return { ...base, surface2d: f.w > f.h ? 'devices/2d/iphone-duo-open.png' : 'devices/2d/iphone-duo-closed.png' };
+    }
+    return base;
+}
+
+// Compose the capture into its 2D device frame at preview resolution.
+// drawPlacementSurface does all the aperture/rotation math; it just needs
+// a stand-in placement object. Returns a data URL (cached per file/size),
+// or the plain thumbnail URL when no frame applies.
+function ensureDeviceFrameLoaded(path) {
+    const img = getDeviceFrameImg(path);
+    if (img.complete && img.naturalWidth) return Promise.resolve(img);
+    return new Promise((resolve) => {
+        img.addEventListener('load', () => resolve(img), { once: true });
+        img.addEventListener('error', () => resolve(img), { once: true });
+    });
+}
+
+function galleryFramedImage(f, maxSide) {
+    const raw = galleryThumbUrl(f);
+    if (!galleryShowFrame || !raw) return Promise.resolve(raw);
+    if (f.group === 'other') return Promise.resolve(raw);
+    const asset = galleryFrameAssetFor(f);
+    if (!asset) return Promise.resolve(raw);
+    const key = f.path + '|' + f.modified + '|' + maxSide;
+    if (_galleryFramedCache.has(key)) return _galleryFramedCache.get(key);
+    const p = new Promise((resolve) => {
+        let settled = false;
+        const finish = (v) => { if (!settled) { settled = true; resolve(v); } };
+        const cap = new Image();
+        cap.onload = async () => {
+            try {
+                // The frame PNG loads from disk — wait for it before the
+                // aperture math (an unloaded image has width 0 → NaN clip).
+                const frameImg = await ensureDeviceFrameLoaded(asset.surface2d);
+                if (!frameImg.naturalWidth) { finish(raw); return; }
+                const landscape = f.w > f.h;
+                const dims = landscape
+                    ? { width: maxSide, height: Math.max(1, Math.round(maxSide * f.h / f.w)) }
+                    : { width: Math.max(1, Math.round(maxSide * f.w / f.h)), height: maxSide };
+                const c = document.createElement('canvas');
+                c.width = dims.width; c.height = dims.height;
+                const cc = c.getContext('2d');
+                cc.imageSmoothingEnabled = true;
+                if ('imageSmoothingQuality' in cc) cc.imageSmoothingQuality = 'high';
+                const fakePlacement = {
+                    deviceClass: matchDeviceClassForCapture(f.w, f.h),
+                    screenshot: { scale: 100, x: 0, y: 0, rotation: 0,
+                        orientation: landscape ? 'landscape' : 'portrait' }
+                };
+                drawPlacementSurface(cc, dims, null, fakePlacement, cap, asset);
+                try { finish(c.toDataURL('image/png')); } catch (e) { finish(raw); }
+            } catch (e) { finish(raw); }
+        };
+        cap.onerror = () => finish(raw);
+        cap.src = raw;
+    });
+    _galleryFramedCache.set(key, p);
+    return p;
+}
+function galleryImageMetaText(f) {
+    const bits = [];
+    if (f.__dir) bits.push(galleryDirName(f.__dir));
+    if (f.w && f.h) bits.push(`${f.w}×${f.h}`);
+    return bits.join(' · ');
+}
+
+function galleryRowButton(label, action, onClick) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'gallery-row-btn';
+    b.textContent = label;
+    b.dataset.action = action;
+    b.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
+    return b;
+}
+
+function buildGalleryDirRow(dir, compact) {
+    const row = document.createElement('div');
+    row.className = 'gallery-dir-row' + (dir.error ? ' missing' : '');
+    row.dataset.path = dir.path;
+
+    const icon = document.createElement('span');
+    icon.className = 'gallery-dir-icon';
+    icon.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
+    row.appendChild(icon);
+
+    const meta = document.createElement('div');
+    meta.className = 'gallery-dir-meta';
+    const name = document.createElement('div');
+    name.className = 'gallery-dir-name';
+    name.textContent = dir.name;
+    const pathEl = document.createElement('div');
+    pathEl.className = 'gallery-dir-path';
+    pathEl.textContent = dir.path;
+    const status = document.createElement('div');
+    status.className = 'gallery-dir-status';
+    const n = dir.files.length;
+    status.textContent = dir.error
+        ? t('Folder not found') + (dir.error ? ' — ' + dir.error : '')
+        : t('{n} captures', { n });
+    meta.appendChild(name); meta.appendChild(pathEl); meta.appendChild(status);
+    row.appendChild(meta);
+
+    if (!compact) {
+        const actions = document.createElement('div');
+        actions.className = 'gallery-dir-actions';
+        if (!dir.error) {
+            actions.appendChild(galleryRowButton(t('Show in Finder'), 'reveal', async () => {
+                try {
+                    if (window.__TAURI__?.opener?.revealItemInDir) await window.__TAURI__.opener.revealItemInDir(dir.path);
+                    else await window.__TAURI__.opener.openPath(dir.path);
+                } catch (e) {
+                    try { await window.__TAURI__.opener.openPath(dir.path); }
+                    catch (e2) { showAppAlert(t('Could not open the folder'), 'error'); }
+                }
+            }));
+        }
+        actions.appendChild(galleryRowButton(t('Remove'), 'remove', () => galleryRemoveDir(dir.path)));
+        row.appendChild(actions);
+    }
+    return row;
+}
+
+function renderGalleryDirList() {
+    const host = document.getElementById('gallery-dir-list');
+    if (!host) return;
+    host.innerHTML = '';
+    const dirs = _galleryData ? _galleryData.dirs : getGalleryDirs().map(path => ({ path, name: galleryDirName(path), files: [], error: null }));
+    if (!dirs.length) {
+        const empty = document.createElement('div');
+        empty.className = 'gallery-empty-small';
+        empty.textContent = t('No folders yet. Add a folder that contains device captures.');
+        host.appendChild(empty);
+        return;
+    }
+    dirs.forEach(d => host.appendChild(buildGalleryDirRow(d, false)));
+}
+
+function renderGalleryGroups() {
+    const host = document.getElementById('gallery-groups');
+    if (!host) return;
+    host.innerHTML = '';
+    const dirs = getGalleryDirs();
+    const all = galleryAllFiles();
+
+    if (!dirs.length) {
+        const empty = document.createElement('div');
+        empty.className = 'gallery-empty-state';
+        empty.innerHTML = '<div class="gallery-empty-icon">🖼</div><h2>' + escapeHtmlText(t('Your Gallery is empty')) + '</h2>' +
+            '<p>' + escapeHtmlText(t('Add a local folder of device captures. Its contents will be classified automatically.')) + '</p>';
+        host.appendChild(empty);
+        return;
+    }
+    if (!all.length) {
+        const empty = document.createElement('div');
+        empty.className = 'gallery-empty-state';
+        empty.innerHTML = '<div class="gallery-empty-icon">🖼</div><h2>' + escapeHtmlText(t('No captures found')) + '</h2>' +
+            '<p>' + escapeHtmlText(t('Folders are watched automatically. Add PNG, JPG, WEBP, GIF, HEIC or BMP files to them.')) + '</p>';
+        host.appendChild(empty);
+        // still show the (empty) categories below
+    }
+
+    const groups = galleryGroupsData().filter(g => g.files.length > 0);
+    if (!groups.length) return;
+    for (const g of groups) {
+        const section = document.createElement('section');
+        section.className = 'gallery-group';
+        section.dataset.group = g.id;
+        const head = document.createElement('div');
+        head.className = 'gallery-group-head';
+        const h = document.createElement('h3');
+        h.textContent = g.name;
+        const count = document.createElement('span');
+        count.className = 'gallery-group-count';
+        count.textContent = String(g.files.length);
+        head.appendChild(h); head.appendChild(count);
+        section.appendChild(head);
+
+        const grid = document.createElement('div');
+        grid.className = 'gallery-grid';
+        for (const f of g.files) {
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'gallery-card';
+            card.title = f.name + (f.model ? ' · ' + f.model : '');
+            card.setAttribute('data-no-i18n', '');
+
+            const thumb = document.createElement('span');
+            thumb.className = 'gallery-card-thumb';
+            const img = document.createElement('img');
+            img.loading = 'lazy';
+            img.alt = '';
+            const url = galleryThumbUrl(f);
+            if (galleryShowFrame && f.group !== 'other' && galleryFrameAssetFor(f)) {
+                // Compose into the device frame first; swap in when ready.
+                galleryFramedImage(f, 480).then(u => { if (u) img.src = u; });
+            } else if (url) img.src = url;
+            thumb.appendChild(img);
+            if (f.w > f.h) thumb.classList.add('is-landscape');
+            card.appendChild(thumb);
+
+            const info = document.createElement('span');
+            info.className = 'gallery-card-info';
+            const nm = document.createElement('span');
+            nm.className = 'gallery-card-name';
+            nm.textContent = f.name;
+            const mt = document.createElement('span');
+            mt.className = 'gallery-card-meta';
+            mt.textContent = galleryImageMetaText(f);
+            info.appendChild(nm); info.appendChild(mt);
+            card.appendChild(info);
+
+            card.addEventListener('click', () => openGalleryLightbox(f));
+            grid.appendChild(card);
+        }
+        section.appendChild(grid);
+        host.appendChild(section);
+    }
+}
+
+function renderGallerySidebar() {
+    const host = document.getElementById('gallery-side-dirs');
+    if (!host) return;
+    host.innerHTML = '';
+    const dirs = _galleryData ? _galleryData.dirs : [];
+    if (!dirs.length) {
+        const d = document.createElement('div');
+        d.className = 'gallery-side-empty';
+        d.textContent = t('No folders added for this project yet.');
+        host.appendChild(d);
+    } else {
+        dirs.forEach(d => host.appendChild(buildGalleryDirRow(d, true)));
+    }
+    const summary = document.getElementById('gallery-side-summary');
+    if (summary) {
+        const all = galleryAllFiles();
+        summary.textContent = t('{dirs} folders · {n} captures', { dirs: dirs.length, n: all.length });
+    }
+    // also mirror the footer counts onto the toolbar pill
+    const pill = document.getElementById('gallery-toolbar-count');
+    if (pill) pill.textContent = t('{n} captures', { n: galleryAllFiles().length });
+}
+
+function renderGalleryAll() {
+    renderGalleryDirList();
+    renderGalleryGroups();
+    renderGallerySidebar();
+    // The Screenshots workspace's Gallery (former Captures) sidebar reads
+    // the same data / classification.
+    if (typeof renderLibraryList === 'function') renderLibraryList();
+}
+
+function updateGalleryTreeEntryState() {
+    const entry = document.getElementById('gallery-tree-entry');
+    if (entry) entry.classList.toggle('active', !!galleryActive);
+}
+
+function setGalleryMode(on) {
+    on = !!on;
+    if (on === galleryActive) {
+        if (on) refreshGallery();
+        return;
+    }
+    // Anchor the sidebar-resize pin while the canvas is still visible for
+    // entering; for leaving, re-anchor after the layout is restored (the
+    // canvas rect is 0×0 while it is display:none).
+    if (on && typeof window.__resetCanvasPin === 'function') window.__resetCanvasPin();
+    galleryActive = on;
+    document.body.classList.toggle('gallery-mode', on);
+    if (!on && typeof window.__resetCanvasPin === 'function') window.__resetCanvasPin();
+    if (typeof updateScreenshotList === 'function') updateScreenshotList();
+    if (on) {
+        // Any canvas overlay belongs to the canvas view — close it.
+        const pv = document.getElementById('preview-popover');
+        if (pv && pv.classList.contains('open')) document.getElementById('preview-popover-close')?.click();
+        document.getElementById('zoom-preset-menu')?.classList.remove('open');
+        if (typeof updatePanelHeader === 'function') updatePanelHeader('gallery');
+        refreshGallery();
+    } else {
+        const activeTab = document.querySelector('.app-toolbar .tab.active')?.dataset.tab || 'background';
+        if (typeof updatePanelHeader === 'function') updatePanelHeader(activeTab);
+        // Repaint immediately when the canvas is shown again (its buffer
+        // was hidden, not invalidated — this also refreshes the thumbnails).
+        if (typeof updateCanvas === 'function') updateCanvas();
+        if (typeof scheduleThumbnailRefresh === 'function') scheduleThumbnailRefresh(false);
+        refreshGallery();
+    }
+    updateGalleryTreeEntryState();
+}
+
+async function galleryAddDirs() {
+    if (!window.__TAURI__) return;
+    let picked;
+    try {
+        picked = await window.__TAURI__.dialog.open({ multiple: true, directory: true, title: t('Add Gallery Folders') });
+    } catch (e) {
+        return;
+    }
+    const paths = (Array.isArray(picked) ? picked : picked ? [picked] : []).filter(Boolean);
+    if (!paths.length) return;
+    const current = getGalleryDirs();
+    const seen = new Set(current.map(p => String(p).replace(/[\\/]+$/, '')));
+    let added = 0;
+    for (const p of paths) {
+        const norm = String(p).replace(/[\\/]+$/, '');
+        if (seen.has(norm)) continue; // no duplicate folder in one project
+        seen.add(norm);
+        current.push(p);
+        added++;
+    }
+    if (added) {
+        saveGalleryDirs(current);
+        await syncGalleryWatcher();
+        await refreshGallery();
+    }
+}
+
+function galleryRemoveDir(path) {
+    const next = getGalleryDirs().filter(p => p !== path);
+    saveGalleryDirs(next);
+    syncGalleryWatcher();
+    refreshGallery();
+}
+
+async function syncGalleryWatcher() {
+    if (!window.__TAURI__) return;
+    const dirs = getGalleryDirs();
+    try {
+        await window.__TAURI__.core.invoke('set_gallery_watch_dirs', { dirs });
+    } catch (e) {
+        console.warn('Gallery watcher unavailable:', e);
+    }
+}
+
+function initGalleryForCurrentProject() {
+    // Reload the data for the current project (its directory list is keyed
+    // by the project id and not part of the .deer file).
+    _galleryData = null;
+    _galleryScanSeq++;
+    syncGalleryWatcher();
+    refreshGallery();
+    if (galleryActive && typeof updatePanelHeader === 'function') updatePanelHeader('gallery');
+}
+
+function openGalleryLightbox(f) {
+    const box = document.getElementById('gallery-lightbox');
+    if (!box) return;
+    const img = document.getElementById('gallery-lightbox-img');
+    const title = document.getElementById('gallery-lightbox-name');
+    const meta = document.getElementById('gallery-lightbox-meta');
+    _galleryLightboxFile = f;
+    img.src = galleryThumbUrl(f);
+    img.alt = f.name || '';
+    title.textContent = f.name || '';
+    meta.textContent = (f.w && f.h ? `${f.w}×${f.h}` + ' · ' : '') + (f.__dir || f.path || '');
+    if (galleryShowFrame && f.group !== 'other' && galleryFrameAssetFor(f)) {
+        galleryFramedImage(f, 1400).then(u => {
+            if (_galleryLightboxFile === f && box.classList.contains('open') && u) img.src = u;
+        });
+    }
+    box.classList.add('open');
+    box.setAttribute('aria-hidden', 'false');
+}
+function closeGalleryLightbox() {
+    const box = document.getElementById('gallery-lightbox');
+    if (!box) return;
+    _galleryLightboxFile = null;
+    box.classList.remove('open');
+    box.setAttribute('aria-hidden', 'true');
+    const img = document.getElementById('gallery-lightbox-img');
+    if (img) img.removeAttribute('src');
+}
+
+function setupGalleryUI() {
+    const frameToggle = document.getElementById('gallery-frame-toggle');
+    if (frameToggle) {
+        frameToggle.checked = galleryShowFrame;
+        frameToggle.addEventListener('change', () => {
+            galleryShowFrame = !!frameToggle.checked;
+            try { localStorage.setItem('galleryShowDeviceFrame', galleryShowFrame ? '1' : '0'); } catch (e) { /* ignore */ }
+            renderGalleryGroups();
+            if (_galleryLightboxFile) openGalleryLightbox(_galleryLightboxFile);
+        });
+    }
+    document.getElementById('gallery-add-dir-btn')?.addEventListener('click', galleryAddDirs);
+    document.getElementById('gallery-side-add-btn')?.addEventListener('click', galleryAddDirs);
+    document.getElementById('gallery-refresh-btn')?.addEventListener('click', () => refreshGallery());
+    document.getElementById('gallery-sidebar-refresh')?.addEventListener('click', () => refreshGallery());
+    document.getElementById('gallery-lightbox-close')?.addEventListener('click', closeGalleryLightbox);
+    document.getElementById('gallery-lightbox')?.addEventListener('click', (e) => {
+        if (e.target.id === 'gallery-lightbox' || e.target.classList.contains('gallery-lightbox-backdrop')) closeGalleryLightbox();
+    });
+    window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeGalleryLightbox();
+    });
+    // Clicking anywhere else in the LEFT sidebar (a screenshot / the
+    // Screenshots section / etc.) leaves Gallery and shows the canvas
+    // again. The Gallery entry itself is excluded.
+    document.querySelector('.sidebar:not(.sidebar-right)')?.addEventListener('click', (e) => {
+        if (!galleryActive) return;
+        if (e.target.closest('#gallery-tree-entry')) return;
+        setGalleryMode(false);
+    });
+
+    // Mouse drag scrolls the Gallery page (the wheel/trackpad path is native
+    // once the canvas-area wheel handler bails out in gallery mode). A drag
+    // that actually moved must not also activate a card / checkbox.
+    let galleryDrag = null;
+    let galleryDragSwallowClick = false;
+    document.getElementById('gallery-page')?.addEventListener('pointerdown', (e) => {
+        if (!galleryActive || e.button !== 0) return;
+        if (e.target.closest('input, label, select, textarea')) return;
+        galleryDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false };
+    });
+    window.addEventListener('pointermove', (e) => {
+        if (!galleryDrag || e.pointerId !== galleryDrag.id) return;
+        if (!galleryActive) { galleryDrag = null; return; }
+        let dx = e.clientX - galleryDrag.lastX;
+        let dy = e.clientY - galleryDrag.lastY;
+        if (!galleryDrag.moved) {
+            if (Math.hypot(e.clientX - galleryDrag.x, e.clientY - galleryDrag.y) < 3) return;
+            dx = e.clientX - galleryDrag.x;
+            dy = e.clientY - galleryDrag.y;
+            galleryDrag.moved = true;
+            document.body.classList.add('gallery-dragging');
+        }
+        galleryDrag.lastX = e.clientX;
+        galleryDrag.lastY = e.clientY;
+        const host = document.querySelector('.canvas-area');
+        if (host) {
+            host.scrollLeft -= dx;
+            host.scrollTop -= dy;
+        }
+    });
+    const endGalleryDrag = (e) => {
+        if (!galleryDrag || e.pointerId !== galleryDrag.id) return;
+        const moved = galleryDrag.moved;
+        galleryDrag = null;
+        document.body.classList.remove('gallery-dragging');
+        if (moved) {
+            galleryDragSwallowClick = true;
+            setTimeout(() => { galleryDragSwallowClick = false; }, 0);
+        }
+    };
+    window.addEventListener('pointerup', endGalleryDrag);
+    window.addEventListener('pointercancel', endGalleryDrag);
+    document.getElementById('gallery-page')?.addEventListener('click', (e) => {
+        if (!galleryDragSwallowClick) return;
+        e.preventDefault();
+        e.stopPropagation();
+    }, true);
+}
+
 // Collapsed state of library groups (ids), persisted across re-renders
 // and sessions
 const libraryCollapsedGroups = (() => {
@@ -3119,41 +3698,29 @@ function renderLibraryGroupHeader(name, count, isOther, groupId) {
     return header;
 }
 
-async function renderLibraryList() {
+function renderLibraryList() {
     const list = document.getElementById('library-list');
     const folderEl = document.getElementById('library-folder');
     if (!list) return;
-    const meta = getProjectMeta();
-    const dir = meta?.watchDir;
-    folderEl.textContent = dir || t('No screenshots folder set');
-
+    // Same source as the Gallery workspace: the current project's Gallery
+    // folders + pixel-size classification (empty categories are not shown).
+    const dirs = getGalleryDirs();
+    const files = galleryAllFiles();
+    if (folderEl) {
+        folderEl.textContent = dirs.length
+            ? t('{dirs} folders · {n} captures', { dirs: dirs.length, n: files.length })
+            : t('No folders yet — open Gallery to add captures.');
+    }
     list.innerHTML = '';
     list.classList.toggle('grid-view', libraryView === 'grid');
-    if (!dir || !window.__TAURI__) {
+    if (!dirs.length) {
         list.innerHTML = '<p class="library-empty">' + t('No screenshots folder configured.') + '</p>';
         return;
     }
-
-    let files = [];
-    try {
-        files = await window.__TAURI__.core.invoke('list_directory_images', { path: dir });
-    } catch (e) {
-        list.innerHTML = '<p class="library-empty">' + t('Could not read the folder.') + '</p>';
-        return;
-    }
     if (!files.length) {
-        list.innerHTML = '<p class="library-empty">' + t('No screenshots in this folder yet.') + '</p>';
+        list.innerHTML = '<p class="library-empty">' + t('No captures found') + '</p>';
         return;
     }
-
-    const scoped = files.slice(0, 200);
-
-    // Classify every file by its original pixel dimensions (exact size
-    // whitelist; no rescaling, no aspect guessing)
-    const withGroups = await Promise.all(scoped.map(async f => {
-        const dims = await readImageSize(f);
-        return { ...f, w: dims.w, h: dims.h, group: dims.group, model: dims.model };
-    }));
 
     const buildItem = (f) => {
         const item = document.createElement('div');
@@ -3180,7 +3747,7 @@ async function renderLibraryList() {
         item.appendChild(thumbFrame);
         item.appendChild(name);
 
-        // Lazy thumbnail via the Rust reader (fs scope does not apply)
+        // Thumbnail (already loaded by the Gallery scan).
         (async () => {
             try {
                 let url = _libraryThumbCache.get(f.path);
@@ -3210,20 +3777,12 @@ async function renderLibraryList() {
         return item;
     };
 
-    // Render groups in display order, "other" last
-    const groups = [
-        ...LIBRARY_SIZE_GROUPS.map(g => ({ id: g.id, name: t(g.name), isOther: false,
-            files: withGroups.filter(f => f.group === g.id) })),
-        { id: 'other', name: t('Other'), isOther: true,
-            files: withGroups.filter(f => f.group === 'other') }
-    ];
-    for (const g of groups) {
-        if (!g.files.length) continue;
-        // Each group is one wrapper so collapsing hides only its own rows
+    // Render non-empty groups in the Captures order, "other" last.
+    for (const g of galleryGroupsData().filter(g => g.files.length > 0)) {
         const groupEl = document.createElement('div');
         groupEl.className = 'library-group' + (libraryCollapsedGroups.has(g.id) ? ' collapsed' : '');
         groupEl.dataset.group = g.id;
-        groupEl.appendChild(renderLibraryGroupHeader(g.name, g.files.length, g.isOther, g.id));
+        groupEl.appendChild(renderLibraryGroupHeader(g.name, g.files.length, g.id === 'other', g.id));
         for (const f of g.files) groupEl.appendChild(buildItem(f));
         list.appendChild(groupEl);
     }
@@ -3261,32 +3820,6 @@ function loadImageFromDataUrl(dataUrl) {
         img.onerror = () => reject(new Error(t('Could not decode image')));
         img.src = dataUrl;
     });
-}
-
-async function startProjectWatching() {
-    if (!window.__TAURI__) return;
-    const meta = getProjectMeta();
-    if (!meta) return;
-    let dir = meta.watchDir;
-    if (!dir) {
-        // Projects created before the watched-folder feature default to
-        // the Desktop, so automatic import works out of the box
-        try {
-            dir = await window.__TAURI__.core.invoke('get_default_watch_dir');
-        } catch (e) {
-            dir = null;
-        }
-        if (dir) {
-            meta.watchDir = dir;
-            saveProjectsMeta();
-        }
-    }
-    if (!dir) return;
-    try {
-        await window.__TAURI__.core.invoke('set_watch_dir', { path: dir });
-    } catch (e) {
-        console.warn('Watch folder unavailable:', dir, e);
-    }
 }
 
 // ===== Project tree ===============================================
@@ -3723,6 +4256,17 @@ function renderMetaFields(parent) {
 function renderSubsections(wrap, sectionEl) {
     const names = DEVICE_NAMES;
 
+    // --- Gallery (top-level): switches the centre column to the gallery
+    // workspace. Directory management lives on that page / the inspector. ---
+    const galleryEntry = document.createElement('button');
+    galleryEntry.type = 'button';
+    galleryEntry.id = 'gallery-tree-entry';
+    galleryEntry.className = 'tree-section-title gallery-tree-entry' + (galleryActive ? ' active' : '');
+    galleryEntry.innerHTML = '<span class="gallery-tree-label"></span>';
+    galleryEntry.querySelector('.gallery-tree-label').textContent = t('Gallery');
+    galleryEntry.addEventListener('click', (e) => { e.stopPropagation(); setGalleryMode(true); });
+    wrap.appendChild(galleryEntry);
+
     // --- Previews (reserved for a later version) ---
     const previewsBody = createTreeSection(wrap, t('Previews'));
     const previewsEmpty = document.createElement('div');
@@ -3732,6 +4276,16 @@ function renderSubsections(wrap, sectionEl) {
 
     // --- Screenshots ---
     const screenshotsBody = createTreeSection(wrap, t('Screenshots'));
+    // Clicking a top-level workspace title selects that workspace: the
+    // Screenshots title brings the previous selection/canvas back from
+    // another workspace (Gallery).
+    const screenshotsTitleEl = screenshotsBody.previousElementSibling;
+    if (screenshotsTitleEl) {
+        screenshotsTitleEl.classList.add('tree-section-clickable');
+        screenshotsTitleEl.addEventListener('click', () => {
+            if (galleryActive) setGalleryMode(false);
+        });
+    }
     const groupList = document.createElement('div');
     groupList.className = 'tree-group-list';
     screenshotsBody.appendChild(groupList);
@@ -3957,14 +4511,11 @@ async function init() {
         // A persisted zoom is applied before the loaded canvas dimensions
         // exist — re-apply the supersampled buffer now that they do.
         if (typeof window.__refreshCanvasZoomQuality === 'function') window.__refreshCanvasZoomQuality();
-        // Watched folder changes only refresh the library list; the left
-        // sidebar is never modified automatically
-        let _libraryRefreshTimer = null;
-        window.__TAURI__?.event.listen('watch-folder-changed', () => {
-            const libraryVisible = document.querySelector('.tab[data-tab="library"]')?.classList.contains('active');
-            if (!libraryVisible) return;
-            clearTimeout(_libraryRefreshTimer);
-            _libraryRefreshTimer = setTimeout(() => renderLibraryList(), 200);
+        // Gallery directory watcher: re-scan (debounced) whenever the
+        // backend reports a change in one of this project's folders.
+        window.__TAURI__?.event.listen('gallery-changed', () => {
+            clearTimeout(_galleryRefreshTimer);
+            _galleryRefreshTimer = setTimeout(() => { refreshGallery(); }, 160);
         });
         // A .deer file was opened from Finder / double-clicked
         window.__TAURI__?.event.listen('open-project-file', (e) => {
@@ -3983,7 +4534,7 @@ async function init() {
                 console.warn('Pending open file check failed:', e);
             }
         })();
-        startProjectWatching();
+        initGalleryForCurrentProject();
     } catch (e) {
         console.error('Initialization error:', e);
         // Continue with defaults
@@ -4057,7 +4608,7 @@ function setupSidebarToggle() {
 }
 
 function onUiLanguageChanged() {
-    updatePanelHeader(localStorage.getItem('activeTab') || 'background');
+    updatePanelHeader(document.querySelector('.app-toolbar .tab.active')?.dataset.tab || 'background');
     updateProjectSelector();
     updateScreenshotList();
     syncUIWithState();
@@ -4065,12 +4616,14 @@ function onUiLanguageChanged() {
     updatePopoutsList();
     updateLanguageMenu();
     renderLibraryList();
+    if (galleryActive && typeof refreshGallery === 'function') refreshGallery();
     updateSidebarToggleLabel();
 }
 
 function initSync() {
     I18n.init({ onChange: onUiLanguageChanged });
     setupEventListeners();
+    if (typeof setupGalleryUI === 'function') setupGalleryUI();
     setupSidebarToggle();
     setupThumbnailContextMenu();
     setupElementEventListeners();
@@ -4740,6 +5293,7 @@ function resetStateToDefaults() {
 // Switch to a different project
 async function switchProject(projectId) {
     if (!projectId || !projects.some(p => p.id === projectId)) return;
+    if (galleryActive) setGalleryMode(false);
     // Save current project first
     saveState();
 
@@ -4756,7 +5310,7 @@ async function switchProject(projectId) {
     updateProjectSelector();
     updateCanvas();
     if (typeof window.__refreshCanvasZoomQuality === 'function') window.__refreshCanvasZoomQuality();
-    startProjectWatching();
+    if (typeof initGalleryForCurrentProject === 'function') initGalleryForCurrentProject();
 }
 
 // Create a new project
@@ -4799,11 +5353,18 @@ async function closeProject(projectId = currentProjectId) {
     if (index === -1) return;
 
     const wasCurrent = projectId === currentProjectId;
+    // The gallery's folder list is local app data keyed by the project id:
+    // drop it together with the closed project.
+    try {
+        removeGalleryDirsForProject(projectId);
+        if (wasCurrent && state.contractMap?.projectId) removeGalleryDirsForProject(state.contractMap.projectId);
+    } catch (e) { /* ignore */ }
     projects.splice(index, 1);
 
     // Closing the last project leaves the app with no project open
     if (projects.length === 0) {
         currentProjectId = null;
+        state.contractMap = null;
         saveProjectsMeta();
         resetStateToDefaults();
         updateProjectSelector();
@@ -4811,6 +5372,9 @@ async function closeProject(projectId = currentProjectId) {
         syncUIWithState();
         updateGradientStopsUI();
         updateCanvas();
+        if (galleryActive) setGalleryMode(false);
+        syncGalleryWatcher();
+        _galleryData = null;
         return;
     }
 
@@ -4845,6 +5409,10 @@ async function duplicateProject(sourceProjectId, customName) {
 
             const clonedData = JSON.parse(JSON.stringify(projectData));
             clonedData.id = newId;
+            // A duplicate is a new project: do NOT inherit the source's
+            // locally stored gallery folders. A fresh contract projectId is
+            // assigned on the next save (serializeProject fills it in).
+            if (clonedData.contractMap) clonedData.contractMap.projectId = null;
 
             projects.push({ id: newId, name: newName, screenshotCount: clonedData.screenshots?.length || 0 });
             saveProjectsMeta();
@@ -8173,7 +8741,7 @@ function setupEventListeners() {
                 if (state.transferTarget !== null) return;
                 state.selectedIndex = index;
                 resetSelectionContext();
-                updateScreenshotList();
+                updateScreenshotList(true);
                 syncUIWithState();
                 updateGradientStopsUI();
                 const ss = getScreenshotSettings();
@@ -8446,7 +9014,7 @@ function setupEventListeners() {
         localStorage.removeItem('pendingNewProject');
         try {
             const req = JSON.parse(raw);
-            await createProjectFromFile(req.name, req.filePath, req.duplicateFrom, req.createdAt, req.watchDir, req.projectIcon);
+            await createProjectFromFile(req.name, req.filePath, req.duplicateFrom, req.createdAt, req.projectIcon);
         } catch (e) {
             console.error('Pending new project failed:', e);
             await showAppAlert(t('Could not create the project: {msg}', { msg: e.message }), 'error');
@@ -8643,6 +9211,13 @@ function setupEventListeners() {
             let pinned = canvasCentre();
             window.__resetCanvasPin = () => { pinned = canvasCentre(); };
             new ResizeObserver(() => {
+                // Gallery replaces the canvas with its own page. While it is
+                // active the canvas rect is 0×0; treating the area resize as
+                // a centre change would throw canvasPan far off-screen (the
+                // canvas then looked blank until Fit Window reset the pan).
+                if (galleryActive) return;
+                const r = canvas.getBoundingClientRect();
+                if (!r.width || !r.height) return;
                 const cur = canvasCentre();
                 const dx = pinned[0] - cur[0];
                 const dy = pinned[1] - cur[1];
@@ -8761,6 +9336,8 @@ function setupEventListeners() {
     let _areaPanPos = null;
     areaEl?.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return;
+        // Gallery has its own drag-to-scroll handler on #gallery-page.
+        if (galleryActive) return;
         if (e.target.closest('#canvas-wrapper, #canvas-zoom-pill, #zoom-preset-menu, #preview-popover')) return;
         _areaPanPos = { x: e.clientX, y: e.clientY };
         // The global `cursor: auto !important` swallows inline cursor
@@ -8779,6 +9356,10 @@ function setupEventListeners() {
         }
     });
     const canvasWheel = (e) => {
+        // In Gallery the centre column is a normal scroll container: let the
+        // wheel / trackpad two-finger gesture scroll it natively instead of
+        // zooming/panning the (hidden) canvas.
+        if (galleryActive) return;
         // The popover's own wheel handler scrolls its thumbnail row.
         if (e.target.closest('#preview-popover')) return;
         // Ctrl/⌘ + wheel: zoom the canvas view. Bound on the whole canvas
@@ -8820,7 +9401,7 @@ function setupEventListeners() {
             libraryTab.addEventListener('click', () => renderLibraryList());
         }
         const refreshBtn = document.getElementById('library-refresh');
-        if (refreshBtn) refreshBtn.addEventListener('click', () => renderLibraryList());
+        if (refreshBtn) refreshBtn.addEventListener('click', () => refreshGallery());
 
         // View format toggle (list / grid), persisted
         const viewToggle = document.getElementById('library-view-toggle');
@@ -8986,6 +9567,9 @@ function setupEventListeners() {
             tabBtn.classList.add('active');
             document.getElementById('tab-' + savedTab).classList.add('active');
             updatePanelHeader(savedTab);
+        } else if (savedTab === 'library') {
+            // The old Captures tab was replaced by the Gallery.
+            localStorage.setItem('activeTab', 'background');
         }
     }
 
@@ -11197,24 +11781,27 @@ let draggedScreenshotIndex = null;
 // re-render thumbnails every frame.
 function scheduleThumbnailRefresh(selectedOnly = false) {
     if (_thumbRefreshTimer) {
-        // Widen an already-pending refresh to full if a full pass is wanted
-        if (!selectedOnly) _thumbRefreshFull = true;
+        // A full pass was requested while this timer is pending → run all
+        // rows. A selected-only request keeps the pending (possibly full)
+        // plan as it is.
+        if (!selectedOnly) _thumbRefreshSelectedOnly = false;
         return;
     }
-    _thumbRefreshFull = !!selectedOnly && _thumbRefreshFull;
+    _thumbRefreshSelectedOnly = !!selectedOnly;
     _thumbRefreshTimer = setTimeout(() => {
         _thumbRefreshTimer = null;
         // A drag owns the main thread and the shared three.js state —
         // re-rendering thumbnails mid-drag (full-res 3D composites per
         // row) both stutters the drag and can jolt the device pose.
         if (typeof window.__isUiDragActive === 'function' && window.__isUiDragActive()) {
-            scheduleThumbnailRefresh(_thumbRefreshFull);
-            _thumbRefreshFull = false;
+            const again = _thumbRefreshSelectedOnly;
+            _thumbRefreshSelectedOnly = false;
+            scheduleThumbnailRefresh(again);
             return;
         }
-        const full = _thumbRefreshFull;
-        _thumbRefreshFull = false;
-        refreshScreenshotThumbnails(full);
+        const selectedOnlyRun = _thumbRefreshSelectedOnly;
+        _thumbRefreshSelectedOnly = false;
+        refreshScreenshotThumbnails(selectedOnlyRun);
     }, 350);
 }
 
@@ -11432,7 +12019,7 @@ function paintCachedThumb(cv, shot) {
     c2.drawImage(cached, 0, 0);
 }
 
-function updateScreenshotList() {
+function updateScreenshotList(selectionOnlyRefresh = false) {
     screenshotList.innerHTML = '';
     // Group-aware list title, e.g. "Screenshots · iPad 13""
     const titleEl = document.getElementById('screenshots-title');
@@ -11462,14 +12049,17 @@ function updateScreenshotList() {
         screenshotList.appendChild(hint);
     }
 
-    scheduleThumbnailRefresh();
+    // A pure selection change only needs the active row refreshed from the
+    // main canvas (scheduled by updateCanvas); full 3D re-renders of every
+    // row are expensive.
+    if (!selectionOnlyRefresh) scheduleThumbnailRefresh();
 
     state.screenshots.forEach((screenshot, index) => {
         const item = document.createElement('div');
         const isTransferTarget = state.transferTarget === index;
         const isTransferMode = state.transferTarget !== null;
         item.className = 'screenshot-item' +
-            (index === state.selectedIndex ? ' selected' : '') +
+            (index === state.selectedIndex && !galleryActive ? ' selected' : '') +
             (isTransferTarget ? ' transfer-target' : '') +
             (isTransferMode && !isTransferTarget ? ' transfer-source-option' : '');
 
@@ -11678,7 +12268,7 @@ function updateScreenshotList() {
             // Normal selection
             state.selectedIndex = index;
             resetSelectionContext();
-            updateScreenshotList();
+            updateScreenshotList(true);
             // Sync all UI with current screenshot's settings
             syncUIWithState();
             updateGradientStopsUI();
