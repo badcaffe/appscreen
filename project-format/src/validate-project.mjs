@@ -58,6 +58,8 @@ function collectDocErrors(project) {
         for (const { file, doc } of project[collection]) check(file, doc, schemaFile);
     }
     if (project.typography) check(project.typographyFile, project.typography, 'typography.schema.json');
+    if (project.gallerySources) check(project.gallerySources.file, project.gallerySources.doc, 'gallery-sources.schema.json');
+    for (const { file, doc } of project.galleryLabels) check(file, doc, 'gallery-label.schema.json');
     return errors;
 }
 

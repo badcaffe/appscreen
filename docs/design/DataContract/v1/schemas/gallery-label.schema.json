@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.deerworks.com/v1/gallery-label.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sourceId", "items"],
+  "properties": {
+    "sourceId": { "$ref": "common.schema.json#/$defs/ulid" },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "locale"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1, "maxLength": 4096 },
+          "locale": { "$ref": "common.schema.json#/$defs/locale" },
+          "contentHash": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        }
+      }
+    }
+  }
+}

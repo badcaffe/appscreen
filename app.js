@@ -1,6 +1,14 @@
 // State management
 const state = {
     appMetadata: {
+        // Application identity (not localized).
+        appInfo: { bundleId: '', sku: '', category: '' },
+        // Localized App Store listing fields, keyed by locale.
+        storeListings: {},
+        // Current release, separate from Store Listing: version is global,
+        // release notes are localized.
+        release: { version: '1.0.0', whatsNew: {} },
+        // Legacy flat mirrors kept in sync for older files/exports.
         name: '', subtitle: '', description: '', whatsNew: '',
         keywords: '', appVersion: '1.0.0'
     },
@@ -16,8 +24,11 @@ const state = {
     selectedIndex: 0,
     transferTarget: null, // Index of screenshot waiting to receive style transfer
     outputDevice: 'iphone-di-large',
-    currentLanguage: 'en', // Global current language for all text
-    projectLanguages: ['en'], // Languages available in this project
+    currentLanguage: 'en-US', // Global current language for all text
+    defaultLocale: 'en-US', // Baseline locale (manifest.defaultLocale), independent of currentLanguage
+    projectLanguages: ['en-US'], // Languages available in this project
+    gallerySources: [], // [{ id, name, recursive }] — mirrors Gallery/sources.json
+    galleryLabels: {}, // { sourceId: { relPath: { locale, contentHash? } } } — mirrors Gallery/labels/*.json
     customWidth: 1290,
     customHeight: 2796,
     // Default settings applied to new screenshots
@@ -67,9 +78,9 @@ const state = {
         },
         text: {
             headlineEnabled: true,
-            headlines: { en: '' },
-            headlineLanguages: ['en'],
-            currentHeadlineLang: 'en',
+            headlines: { 'en-US': '' },
+            headlineLanguages: ['en-US'],
+            currentHeadlineLang: 'en-US',
             headlineFont: "-apple-system, BlinkMacSystemFont, 'SF Pro Display'",
             headlineSize: 100,
             headlineWeight: '600',
@@ -80,7 +91,7 @@ const state = {
             headlineRotation: 0,
             perLanguageLayout: false,
             languageSettings: {
-                en: {
+                'en-US': {
                     headlineSize: 100,
                     subheadlineSize: 50,
                     position: 'top',
@@ -90,14 +101,14 @@ const state = {
                     subheadlineRotation: 0
                 }
             },
-            currentLayoutLang: 'en',
+            currentLayoutLang: 'en-US',
             position: 'top',
             offsetY: 12,
             lineHeight: 110,
             subheadlineEnabled: false,
-            subheadlines: { en: '' },
-            subheadlineLanguages: ['en'],
-            currentSubheadlineLang: 'en',
+            subheadlines: { 'en-US': '' },
+            subheadlineLanguages: ['en-US'],
+            currentSubheadlineLang: 'en-US',
             subheadlineFont: "-apple-system, BlinkMacSystemFont, 'SF Pro Display'",
             subheadlineSize: 50,
             subheadlineWeight: '400',
@@ -179,7 +190,7 @@ function ensureCapture(lang, src, name, img, meta) {
     if (!cap) {
         cap = {
             id: newCaptureId(),
-            lang: lang || 'en',
+            lang: lang || 'en-US',
             src,
             name: name || '',
             image: img || null,
@@ -253,7 +264,9 @@ function assignPlacementCapture(shot, placement, lang, captureId, src, name, img
         const w = img?.width || 0;
         const h = img?.height || 0;
         if (w && h) {
-            placement.deviceClass = matchDeviceClassForCapture(w, h);
+            const matched = matchDeviceClassForCapture(w, h);
+            // No exact device size → stay Automatic (no frame guessed).
+            placement.deviceClass = matched || 'auto';
             placement.autoResolved = true;
         }
     }
@@ -280,15 +293,15 @@ function getText() {
 
 function getTextLayoutLanguage(text) {
     if (text.currentLayoutLang) return text.currentLayoutLang;
-    if (text.headlineEnabled !== false) return text.currentHeadlineLang || 'en';
-    if (text.subheadlineEnabled) return text.currentSubheadlineLang || 'en';
-    return text.currentHeadlineLang || text.currentSubheadlineLang || 'en';
+    if (text.headlineEnabled !== false) return text.currentHeadlineLang || 'en-US';
+    if (text.subheadlineEnabled) return text.currentSubheadlineLang || 'en-US';
+    return text.currentHeadlineLang || text.currentSubheadlineLang || 'en-US';
 }
 
 function getTextLanguageSettings(text, lang) {
     if (!text.languageSettings) text.languageSettings = {};
     if (!text.languageSettings[lang]) {
-        const sourceLang = text.currentLayoutLang || text.currentHeadlineLang || text.currentSubheadlineLang || 'en';
+        const sourceLang = text.currentLayoutLang || text.currentHeadlineLang || text.currentSubheadlineLang || 'en-US';
         const sourceSettings = text.languageSettings[sourceLang];
         text.languageSettings[lang] = {
             headlineSize: sourceSettings ? sourceSettings.headlineSize : (text.headlineSize || 100),
@@ -337,18 +350,18 @@ function normalizeTextSettings(text) {
         }
     }
 
-    merged.headlines = merged.headlines || { en: '' };
-    merged.headlineLanguages = merged.headlineLanguages || ['en'];
-    merged.currentHeadlineLang = merged.currentHeadlineLang || merged.headlineLanguages[0] || 'en';
-    merged.currentLayoutLang = merged.currentLayoutLang || merged.currentHeadlineLang || 'en';
+    merged.headlines = merged.headlines || { 'en-US': '' };
+    merged.headlineLanguages = merged.headlineLanguages || ['en-US'];
+    merged.currentHeadlineLang = merged.currentHeadlineLang || merged.headlineLanguages[0] || 'en-US';
+    merged.currentLayoutLang = merged.currentLayoutLang || merged.currentHeadlineLang || 'en-US';
 
-    merged.subheadlines = merged.subheadlines || { en: '' };
-    merged.subheadlineLanguages = merged.subheadlineLanguages || ['en'];
-    merged.currentSubheadlineLang = merged.currentSubheadlineLang || merged.subheadlineLanguages[0] || 'en';
+    merged.subheadlines = merged.subheadlines || { 'en-US': '' };
+    merged.subheadlineLanguages = merged.subheadlineLanguages || ['en-US'];
+    merged.currentSubheadlineLang = merged.currentSubheadlineLang || merged.subheadlineLanguages[0] || 'en-US';
 
     if (!merged.languageSettings) merged.languageSettings = {};
     const languages = new Set([...merged.headlineLanguages, ...merged.subheadlineLanguages]);
-    if (languages.size === 0) languages.add('en');
+    if (languages.size === 0) languages.add('en-US');
     languages.forEach((lang) => {
         getTextLanguageSettings(merged, lang);
     });
@@ -369,7 +382,7 @@ function getSelectedElement() {
 function getElementText(el) {
     if (el.texts) {
         return el.texts[state.currentLanguage]
-            || el.texts['en']
+            || el.texts['en-US']
             || Object.values(el.texts).find(v => v)
             || el.text || '';
     }
@@ -418,7 +431,10 @@ const DEVICE_ASSETS = {
     'ipad-12.9': { surface2d: 'devices/2d/ipad-pro-13inch.png', model3d: 'devices/3d/ipad-pro-13inch.glb' },
     'ipad-11': { surface2d: 'devices/2d/ipad-pro-11inch.png', model3d: 'devices/3d/ipad-pro-11inch.glb' },
     'mac': { surface2d: 'devices/2d/macbook-pro-16-2021.png', model3d: 'devices/3d/macbook-pro-16-2021.glb' },
-    'macos-2560x1600': { surface2d: 'devices/2d/macbook-pro-16-2021.png', model3d: 'devices/3d/macbook-pro-16-2021.glb' }
+    'macos-2560x1600': { surface2d: 'devices/2d/macbook-pro-16-2021.png', model3d: 'devices/3d/macbook-pro-16-2021.glb' },
+    'macos-2880x1800': { surface2d: 'devices/2d/macbook-pro-16-2021.png', model3d: 'devices/3d/macbook-pro-16-2021.glb' },
+    'macos-1440x900': { surface2d: 'devices/2d/macbook-pro-16-2021.png', model3d: 'devices/3d/macbook-pro-16-2021.glb' },
+    'macos-1280x800': { surface2d: 'devices/2d/macbook-pro-16-2021.png', model3d: 'devices/3d/macbook-pro-16-2021.glb' }
 };
 
 let deviceFrameMetaByPath = null; // frame png path -> manifest entry
@@ -524,8 +540,16 @@ function drawPlacementSurface(context, dims, shot, placement, capImg, assetOverr
             pw = ph * frameAspect;
         }
     } else {
-        ph = dims.height * scale;
+        // The natural frame is portrait; after a ±90° rotation its
+        // natural HEIGHT becomes the footprint width. Fit the rotated
+        // footprint into dims (it used to be based only on dims.height,
+        // which made landscape frames half-size inside a landscape canvas).
+        ph = dims.width * scale;
         pw = ph * frameAspect;
+        if (pw > dims.height * scale) {
+            pw = dims.height * scale;
+            ph = pw / frameAspect;
+        }
     }
     const shellW = needRotate ? ph : pw;
     const shellH = needRotate ? pw : ph;
@@ -548,7 +572,9 @@ function drawPlacementSurface(context, dims, shot, placement, capImg, assetOverr
     const apW = so.width * px;
     const apH = so.height * px;
 
-    const swapRad = needRotate ? Math.PI / 2 : 0;
+    // Landscape screenshot: assume the Dynamic Island / notch is on the
+    // LEFT side of the frame (rotate the natural portrait frame -90°).
+    const swapRad = needRotate ? (requested === 'landscape' ? -Math.PI / 2 : Math.PI / 2) : 0;
     const tiltRad = (pss.rotation || 0) * Math.PI / 180;
     const th = swapRad + tiltRad;
     const cosT = Math.cos(th), sinT = Math.sin(th);
@@ -565,21 +591,34 @@ function drawPlacementSurface(context, dims, shot, placement, capImg, assetOverr
         // Screen corner radius: per-frame factor = the metallic edge's
         // max intrusion into the aperture box / aperture width, measured
         // from each frame PNG's alpha arc (see devices/2d/manifest.json)
+        // Measured from each frame PNG's transparent aperture outline:
+        // corner radius (in frame px) ÷ screen-opening width. These are
+        // actual radii — the previous smaller "edge intrusion" values
+        // let the capture corner peek out behind the frame rounding.
         const FRAME_CORNER_FACTORS = {
-            'ipad-pro-11inch.png': 0.0324,
-            'ipad-pro-13inch.png': 0.02,
-            'iphone-12-pro.png': 0.1342,
-            'iphone-14.png': 0.1333,
-            'iphone-17-pro.png': 0.0531,
-            'iphone-18-pro-max.png': 0.0462,
-            'iphone-duo-120.png': 0.0407,
-            'iphone-duo-closed.png': 0.015,
-            'iphone-duo-open.png': 0.0407,
-            'iphone-duo.png': 0.0407,
-            'macbook-pro-16-2021.png': 0.0101,
-        };
+                'ipad-pro-11inch.png': 60 / 1668,
+                'ipad-pro-13inch.png': 60 / 2752,
+                'iphone-12-pro.png': 147 / 1170,
+                'iphone-14.png': 147 / 1170,
+                'iphone-17-pro.png': 193 / 1206,
+                'iphone-18-pro-max.png': 195.5 / 1320,
+                'iphone-duo-120.png': 166 / 2853,
+                'iphone-duo-closed.png': 25.5 / 1398,
+                'iphone-duo-open.png': 166 / 2853,
+                'iphone-duo.png': 166 / 2853,
+                'macbook-pro-16-2021.png': 39 / 3454,
+            };
         const cornerKey = (asset && asset.surface2d ? asset.surface2d : '').split('/').pop();
-        const ar = apW * (FRAME_CORNER_FACTORS[cornerKey] ?? 0.05);
+        // Folded Duo frame: hinge corners are tight (25.5px) while the
+        // free-edge corners are the big (182px) arc. Using the left radius
+        // on all four corners lets the capture poke outside the frame at
+        // the rounded right corners.
+        const FRAME_CORNER_RADII_PX = {
+            'iphone-duo-closed.png': [25.5, 182, 182, 25.5],
+        };
+        const ar = FRAME_CORNER_RADII_PX[cornerKey]
+            ? FRAME_CORNER_RADII_PX[cornerKey].map(r => r * px)
+            : apW * (FRAME_CORNER_FACTORS[cornerKey] ?? 0.05);
         const [scx, scy] = toScreen(apX + apW / 2, apY + apH / 2);
         const screenW = needRotate ? apH : apW;
         const screenH = needRotate ? apW : apH;
@@ -635,7 +674,7 @@ function renderDevicePlacementList() {
     if (!list) return;
     list.innerHTML = '';
 
-    const lang = state.currentLanguage || 'en';
+    const lang = state.currentLanguage || 'en-US';
 
     devices.forEach((placement, index) => {
         const row = document.createElement('div');
@@ -651,20 +690,20 @@ function renderDevicePlacementList() {
                     <circle cx="9" cy="19" r="1.6"/><circle cx="15" cy="19" r="1.6"/>
                 </svg>
                 <span class="mc-name"></span>
-                <button class="mc-mode" title="${t('Switch 2D / 3D')}">
-                    <svg class="ico-model" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
-                        <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>
-                    </svg>
-                    <svg class="ico-surface" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/>
-                    </svg>
-                </button>
                 <button class="mc-orient" title="${t('Toggle portrait / landscape')}">
                     <svg class="ico-portrait" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <rect x="7" y="2" width="10" height="20" rx="2"/>
                     </svg>
                     <svg class="ico-landscape" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <rect x="2" y="7" width="20" height="10" rx="2"/>
+                    </svg>
+                </button>
+                <button class="mc-mode" title="${t('Switch 2D / 3D')}">
+                    <svg class="ico-model" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+                        <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>
+                    </svg>
+                    <svg class="ico-surface" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/>
                     </svg>
                 </button>
                 <button class="mc-menu" title="${t('Mockup options')}">
@@ -724,7 +763,8 @@ function renderDevicePlacementList() {
         const mode = placement.renderMode || 'model';
         modeBtn.style.display = isFramelessCard ? 'none' : '';
         modeBtn.classList.toggle('is-model', mode === 'model');
-        modeBtn.title = mode === 'model' ? t('Switch to Surface (2D)') : t('Switch to Model (3D)');
+        modeBtn.title = mode === 'model' ? t('3D mode · Click to switch to 2D') : t('2D mode · Click to switch to 3D');
+        modeBtn.setAttribute('aria-label', modeBtn.title);
         modeBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             changePlacementMode(placement, mode === 'model' ? 'surface' : 'model');
@@ -839,8 +879,14 @@ function guessDeviceFromResolution(width, height) {
         'mac': 'Mac', 'watch': 'Apple Watch'
     };
     try {
-        const m = matchDeviceClassForCapture(width, height);
-        return (m && names[m.group]) || null;
+        const cls = matchDeviceClassForCapture(width, height);
+        if (!cls) return null;
+        if (cls === 'iphone-duo') return names['iphone-duo'];
+        if (cls.startsWith('iphone')) return names.iphone;
+        if (cls.startsWith('ipad')) return names.ipad;
+        if (cls.startsWith('mac')) return names.mac;
+        if (cls.startsWith('apple-watch')) return names.watch;
+        return null;
     } catch (e) { return null; }
 }
 
@@ -954,7 +1000,7 @@ function addDeviceOfClass(deviceClass) {
 function clearPlacementCapture(placement) {
     if (!placement) return;
     const shot = getCurrentScreenshot();
-    const lang = state.currentLanguage || 'en';
+    const lang = state.currentLanguage || 'en-US';
     const prevId = placement.captures?.[lang];
     if (!prevId) return;
     delete placement.captures[lang];
@@ -1055,7 +1101,7 @@ function openMockupCardMenu(placement, anchor) {
             placement.deviceClass === key,
             () => changePlacementDeviceType(placement, key));
     });
-    const lang = state.currentLanguage || 'en';
+    const lang = state.currentLanguage || 'en-US';
     if (placement.captures?.[lang]) {
         addDivider();
         addOpt(t('Clear capture'), false, () => clearPlacementCapture(placement));
@@ -1140,7 +1186,8 @@ function changePlacementDeviceType(placement, newType) {
             // Resolve immediately from the placement's current capture
             const cap = getPlacementCaptureImage(shot, placement);
             if (cap?.width && cap?.height) {
-                placement.deviceClass = matchDeviceClassForCapture(cap.width, cap.height);
+                const matched = matchDeviceClassForCapture(cap.width, cap.height);
+                if (matched) placement.deviceClass = matched;
             }
         }
     }
@@ -1658,6 +1705,112 @@ function setCurrentScreenshotAsDefault() {
         state.defaults.screenshot = JSON.parse(JSON.stringify(placement?.screenshot || screenshot.screenshot));
         state.defaults.text = JSON.parse(JSON.stringify(screenshot.text));
     }
+}
+
+
+// ---------------------------------------------------------------------
+// BCP 47 locale migration (2026-12)
+//  Older projects stored short language codes (en, zh, zh-tw, ...).
+//  State/keyed texts now use BCP 47.  The mapping is intentionally only a
+//  compatibility default — any already-valid BCP 47 tag is preserved.
+// ---------------------------------------------------------------------
+const LEGACY_LOCALE_MAP = {
+    en: 'en-US', 'en-gb': 'en-GB', de: 'de-DE', fr: 'fr-FR', es: 'es-ES',
+    it: 'it-IT', pt: 'pt-BR', 'pt-br': 'pt-BR', nl: 'nl-NL', ru: 'ru-RU',
+    ja: 'ja-JP', ko: 'ko-KR', zh: 'zh-Hans', 'zh-tw': 'zh-Hant', ar: 'ar-SA',
+    hi: 'hi-IN', tr: 'tr-TR', fi: 'fi-FI', th: 'th-TH', vi: 'vi-VN', id: 'id-ID',
+    pl: 'pl-PL', sv: 'sv-SE', da: 'da-DK', no: 'nb-NO', uk: 'uk-UA'
+};
+
+function toBCP47Locale(code) {
+    if (!code) return code;
+    const s = String(code).replace(/_/g, '-');
+    const legacy = LEGACY_LOCALE_MAP[s.toLowerCase()];
+    if (legacy) return legacy;
+    try { return new Intl.Locale(s).toString(); } catch (e) { return s; }
+}
+
+function remapLocaleKeys(obj) {
+    if (!obj || typeof obj !== 'object') return obj;
+    const out = {};
+    for (const k of Object.keys(obj)) out[toBCP47Locale(k)] = obj[k];
+    return out;
+}
+
+function migrateTextLocaleMaps(txt) {
+    if (!txt || typeof txt !== 'object') return;
+    for (const field of ['headlines', 'subheadlines', 'languageSettings']) {
+        if (txt[field]) txt[field] = remapLocaleKeys(txt[field]);
+    }
+    for (const field of ['headlineLanguages', 'subheadlineLanguages']) {
+        if (Array.isArray(txt[field])) {
+            txt[field] = [...new Set(txt[field].map(toBCP47Locale))];
+        }
+    }
+    for (const field of ['currentHeadlineLang', 'currentSubheadlineLang', 'currentLayoutLang']) {
+        if (txt[field]) txt[field] = toBCP47Locale(txt[field]);
+    }
+}
+
+function migrateShotLocaleKeys(shot) {
+    if (!shot || typeof shot !== 'object') return;
+    migrateTextLocaleMaps(shot.text);
+    if (shot.localizedImages) shot.localizedImages = remapLocaleKeys(shot.localizedImages);
+    if (shot.devices) {
+        for (const d of shot.devices) {
+            if (d && d.captures) d.captures = remapLocaleKeys(d.captures);
+        }
+    }
+    if (Array.isArray(shot.elements)) {
+        for (const el of shot.elements) {
+            if (el && el.texts) el.texts = remapLocaleKeys(el.texts);
+        }
+    }
+}
+
+function migrateContractMapLocales(cm) {
+    if (!cm || typeof cm !== 'object') return;
+    if (cm.stringsIds) {
+        const out = {};
+        for (const k of Object.keys(cm.stringsIds)) out[toBCP47Locale(k)] = cm.stringsIds[k];
+        cm.stringsIds = out;
+    }
+    const remapByPart = (obj, partFn) => {
+        const out = {};
+        for (const k of Object.keys(obj)) {
+            const parts = k.split('/');
+            partFn(parts);
+            out[parts.join('/')] = obj[k];
+        }
+        return out;
+    };
+    if (cm.setIds) cm.setIds = remapByPart(cm.setIds, p => { if (p.length >= 2) p[1] = toBCP47Locale(p[1]); });
+    if (cm.itemIds) cm.itemIds = remapByPart(cm.itemIds, p => { if (p.length >= 2) p[1] = toBCP47Locale(p[1]); });
+    for (const f of ['captureIds', 'captureHashes', 'captureCapturedAt']) {
+        if (cm[f]) cm[f] = remapByPart(cm[f], p => { if (p.length >= 3) p[p.length - 1] = toBCP47Locale(p[p.length - 1]); });
+    }
+}
+
+function migrateRecordLocalesToBCP47(record) {
+    if (!record || typeof record !== 'object') return record;
+    if (Array.isArray(record.projectLanguages)) {
+        record.projectLanguages = [...new Set(record.projectLanguages.map(toBCP47Locale))];
+    }
+    if (record.currentLanguage) record.currentLanguage = toBCP47Locale(record.currentLanguage);
+    const fallbackLocale = (record.projectLanguages && record.projectLanguages[0]) || 'en-US';
+    record.defaultLocale = toBCP47Locale(record.defaultLocale || fallbackLocale);
+    migrateTextLocaleMaps(record.defaults && record.defaults.text);
+    for (const g of Object.values(record.deviceGroups || {})) {
+        for (const shot of (g.screenshots || [])) migrateShotLocaleKeys(shot);
+    }
+    if (Array.isArray(record.screenshots)) {
+        for (const shot of record.screenshots) migrateShotLocaleKeys(shot);
+    }
+    if (Array.isArray(record.captures)) {
+        for (const c of record.captures) if (c && c.lang) c.lang = toBCP47Locale(c.lang);
+    }
+    migrateContractMapLocales(record.contractMap);
+    return record;
 }
 
 // Language flags mapping
@@ -2899,6 +3052,7 @@ async function openPackageAtPath(packagePath) {
 
     const { record, contractMap } = ContractMapping.deserializePackage(result.project, binaries);
     record.contractMap = contractMap;
+    migrateRecordLocalesToBCP47(record);
     record.contractMap.savedFiles = entries.map(e => e.relPath);
     record.name = (result.project.manifest.doc.extensions?.deerworks?.name) || record.name;
 
@@ -2971,10 +3125,17 @@ const TAB_TITLES = {
 
 let libraryView = localStorage.getItem('libraryView') || 'list';
 
+function workspaceStatusLabel() {
+    if (!galleryActive) return currentDeviceDisplayName();
+    return isMetadataSubpage(gallerySubpage) ? t('Metadata') : t('Gallery');
+}
+
 function updatePanelHeader(tab) {
     const title = document.getElementById('panel-title');
+    const statusTitle = document.getElementById('statusbar-device');
+    if (statusTitle) statusTitle.textContent = workspaceStatusLabel();
     if (galleryActive) {
-        if (title) title.textContent = t('Gallery');
+        if (title) title.textContent = workspaceStatusLabel();
         const toggle0 = document.getElementById('library-view-toggle');
         if (toggle0) toggle0.style.display = 'none';
         const addMockup0 = document.getElementById('add-mockup-btn');
@@ -3003,6 +3164,7 @@ function updatePanelHeader(tab) {
 // Lists images from the project's watched folder; dragging one onto the
 // canvas replaces the current screenshot.
 const _libraryThumbCache = new Map(); // path -> object URL
+const _libraryThumbStamp = new Map(); // path -> modified|size the URL was built from
 
 // ===== Screenshot library size groups =============================
 // Exact-pixel whitelists (portrait + landscape transposed). Each size maps
@@ -3049,17 +3211,27 @@ function classifyScreenshotSize(w, h) {
 const _librarySizeCache = new Map();
 
 async function readImageSize(f) {
-    const key = f.path + '|' + f.modified;
+    const stamp = f.modified + '|' + (f.size || 0);
+    const key = f.path + '|' + stamp;
     const cached = _librarySizeCache.get(key);
     if (cached) return cached;
     try {
-        // Reuse (and warm) the thumbnail object URL, then decode dimensions
+        // Reuse (and warm) the thumbnail object URL, then decode dimensions.
+        // Invalidate it when the file changed (mtime seconds + byte size):
+        // a screenshot saved while the watcher fires would otherwise leave
+        // the partially-written version cached as a black / half image.
         let url = _libraryThumbCache.get(f.path);
+        if (url && _libraryThumbStamp.get(f.path) !== stamp) {
+            try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
+            _libraryThumbCache.delete(f.path);
+            url = null;
+        }
         if (!url) {
             const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path: f.path });
             const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
             url = URL.createObjectURL(new Blob([view]));
             _libraryThumbCache.set(f.path, url);
+            _libraryThumbStamp.set(f.path, stamp);
         }
         const dims = await new Promise((resolve) => {
             const image = new Image();
@@ -3084,15 +3256,44 @@ async function readImageSize(f) {
 // machine's localStorage keyed by the project's stable contract id
 // (manifest.projectId) — never in the .deer project file. Moving the
 // project file keeps its gallery; another machine starts with none.
-const GALLERY_DIRS_STORAGE_KEY = 'deerworks.galleryDirs.v1';
+const GALLERY_DIRS_STORAGE_KEY = 'deerworks.galleryDirs.v1'; // legacy, read-only for migration
+const GALLERY_SOURCE_PATHS_STORAGE_KEY = 'deerworks.gallerySourcePaths.v1'; // projectKey -> { sourceId: absPath }
 let galleryActive = false;
-let _galleryData = null;        // { dirs: [{ path, name, files, error }] }
+let _galleryData = null;        // { dirs: [{ sourceId, path, name, recursive, files, error }] }
 let _galleryScanSeq = 0;
 let _galleryRefreshTimer = null;
+let galleryFoldersCollapsed = false;
+let gallerySubpage = 'images'; // 'images' | 'sources' | Metadata subpages — Images is the Gallery default
+const METADATA_SUBPAGES = ['app-info', 'store-listing', 'release'];
+const METADATA_SUBPAGE_TITLE_KEYS = { 'app-info': 'App Information', 'store-listing': 'Store Listing', 'release': 'Release' };
+function isMetadataSubpage(subpage = gallerySubpage) { return METADATA_SUBPAGES.includes(subpage); }
+const gallerySubpageScroll = { images: 0, sources: 0, 'app-info': 0, 'store-listing': 0, 'release': 0 };
+let metadataSelectedLocale = null;
 let galleryShowFrame = false;
+let galleryLastScannedAt = 0;
+const GALLERY_SCAN_CACHE_KEY = 'deerworks.galleryScanCache.v1';
+const gallerySourceSettingsOpen = new Set();
+let _galleryMissingCaptures = [];
+let _galleryMissingSeq = 0;
+let galleryMissingReviewOpen = false;
 try { galleryShowFrame = localStorage.getItem('galleryShowDeviceFrame') === '1'; } catch (e) { /* ignore */ }
 const _galleryFramedCache = new Map();
 let _galleryLightboxFile = null;
+const GALLERY_SHARED_LOCALE = 'mul'; // BCP 47 'multiple languages'; UI label Universal / 通用
+const galleryGroupFilters = new Map(); // groupId -> all | shared | unassigned | canonical locale
+const galleryCollapsedGroups = (() => {
+    try {
+        const raw = JSON.parse(localStorage.getItem('galleryCollapsedGroups') || '[]');
+        return new Set(Array.isArray(raw) ? raw : []);
+    } catch (e) { return new Set(); }
+})();
+function saveGalleryCollapsedGroups() {
+    try { localStorage.setItem('galleryCollapsedGroups', JSON.stringify([...galleryCollapsedGroups])); } catch (e) { /* ignore */ }
+}
+let libraryLanguageFilter = 'current';    // current (currentLanguage + unassigned) | all | unassigned
+let gallerySelectMode = false;
+const gallerySelectedKeys = new Set();    // sourceId + '|' + rel
+const _galleryCardCache = new Map();      // sourceId|rel -> live card element (keeps decoded <img> on re-filter)
 
 function readGalleryDirsMap() {
     try {
@@ -3103,27 +3304,75 @@ function readGalleryDirsMap() {
 function writeGalleryDirsMap(map) {
     try { localStorage.setItem(GALLERY_DIRS_STORAGE_KEY, JSON.stringify(map)); } catch (e) { /* ignore */ }
 }
+function readGallerySourcePathsMap() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(GALLERY_SOURCE_PATHS_STORAGE_KEY) || '{}');
+        return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    } catch (e) { return {}; }
+}
+function writeGallerySourcePathsMap(map) {
+    try { localStorage.setItem(GALLERY_SOURCE_PATHS_STORAGE_KEY, JSON.stringify(map)); } catch (e) { /* ignore */ }
+}
 function galleryProjectKey() {
     return (state && state.contractMap && state.contractMap.projectId) || currentProjectId || null;
 }
-function getGalleryDirs() {
-    const key = galleryProjectKey();
-    if (!key) return [];
-    const map = readGalleryDirsMap();
-    return Array.isArray(map[key]) ? map[key].filter(p => typeof p === 'string' && p) : [];
+function gallerySources() {
+    return Array.isArray(state.gallerySources) ? state.gallerySources : [];
 }
-function saveGalleryDirs(dirs) {
+function gallerySourceLocalPath(sourceId) {
     const key = galleryProjectKey();
-    if (!key) return;
-    const map = readGalleryDirsMap();
-    if (dirs && dirs.length) map[key] = dirs.slice();
-    else delete map[key];
-    writeGalleryDirsMap(map);
+    if (!key || !sourceId) return '';
+    const map = readGallerySourcePathsMap();
+    return (map[key] && typeof map[key][sourceId] === 'string') ? map[key][sourceId] : '';
+}
+function setGallerySourceLocalPath(sourceId, path) {
+    const key = galleryProjectKey();
+    if (!key || !sourceId) return;
+    const map = readGallerySourcePathsMap();
+    if (!map[key] || typeof map[key] !== 'object') map[key] = {};
+    if (path) map[key][sourceId] = path; else delete map[key][sourceId];
+    writeGallerySourcePathsMap(map);
+}
+
+function galleryNormalizeSkipDir(raw) {
+    let p = String(raw || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '').replace(/\/+/g, '/');
+    while (p.startsWith('./')) p = p.slice(2);
+    if (!p || p === '.') return '';
+    try { p = p.normalize('NFC'); } catch (e) { /* ignore */ }
+    return p;
+}
+function gallerySourceSkipDirs(src) {
+    const out = [];
+    const seen = new Set();
+    for (const raw of (Array.isArray(src?.skipDirs) ? src.skipDirs : [])) {
+        const p = galleryNormalizeSkipDir(raw);
+        if (p && !seen.has(p)) { seen.add(p); out.push(p); }
+    }
+    return out;
+}
+function galleryGenUlid() {
+    try {
+        if (window.DeerWorksEngine && typeof window.DeerWorksEngine.generateUlid === 'function') {
+            return window.DeerWorksEngine.generateUlid();
+        }
+    } catch (e) { /* ignore */ }
+    // Fallback: time+counter pseudo ULID shape (Crockford alphabet).
+    const A = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+    let out = '';
+    const t = Date.now();
+    for (let i = 0; i < 26; i++) out += A[Math.floor(Math.random() * 32)];
+    return out;
+}
+function getGalleryDirs() {
+    // Backwards-compatible helper: returns resolved source paths in source order.
+    return gallerySources().map(s => gallerySourceLocalPath(s.id)).filter(Boolean);
 }
 function removeGalleryDirsForProject(key) {
     if (!key) return;
     const map = readGalleryDirsMap();
     if (key in map) { delete map[key]; writeGalleryDirsMap(map); }
+    const paths = readGallerySourcePathsMap();
+    if (key in paths) { delete paths[key]; writeGallerySourcePathsMap(paths); }
 }
 function adoptGalleryProjectKey(oldKey, newKey) {
     if (!oldKey || !newKey || oldKey === newKey) return;
@@ -3133,6 +3382,12 @@ function adoptGalleryProjectKey(oldKey, newKey) {
         delete map[oldKey];
         writeGalleryDirsMap(map);
     }
+    const paths = readGallerySourcePathsMap();
+    if (paths[oldKey] && !paths[newKey]) {
+        paths[newKey] = paths[oldKey];
+        delete paths[oldKey];
+        writeGallerySourcePathsMap(paths);
+    }
 }
 function galleryDirName(path) {
     const clean = String(path || '').replace(/[\\/]+$/, '');
@@ -3140,32 +3395,222 @@ function galleryDirName(path) {
     return (i >= 0 ? clean.slice(i + 1) : clean) || clean;
 }
 
+// Migrate the old per-project absolute-path list into ULID Sources. The
+// actual paths move to the local source-path map; only Source metadata is
+// stored in the project file.
+function migrateGalleryDirsToSources() {
+    const key = galleryProjectKey();
+    if (!key) return false;
+    if (gallerySources().length) return false;
+    const legacy = readGalleryDirsMap()[key];
+    if (!Array.isArray(legacy) || !legacy.length) return false;
+    const paths = readGallerySourcePathsMap();
+    if (!paths[key] || typeof paths[key] !== 'object') paths[key] = {};
+    const seenPaths = new Set(Object.values(paths[key]));
+    const added = [];
+    for (const p of legacy) {
+        if (typeof p !== 'string' || !p) continue;
+        if (seenPaths.has(p)) continue;
+        seenPaths.add(p);
+        const id = galleryGenUlid();
+        added.push({ id, name: galleryDirName(p), recursive: false });
+        paths[key][id] = p;
+    }
+    if (!added.length) return false;
+    state.gallerySources = added;
+    if (!state.galleryLabels || typeof state.galleryLabels !== 'object') state.galleryLabels = {};
+    writeGallerySourcePathsMap(paths);
+    const dm = readGalleryDirsMap();
+    delete dm[key];
+    writeGalleryDirsMap(dm);
+    saveState();
+    if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave();
+    return true;
+}
+
+function galleryLabelFor(f) {
+    if (!f || !f.sourceId || !f.rel) return null;
+    const bySource = state.galleryLabels && state.galleryLabels[f.sourceId];
+    return (bySource && bySource[f.rel]) || null;
+}
+
+function galleryLabelKey(f) { return f.sourceId + '|' + f.rel; }
+
+function galleryNormalizeRel(dirPath, f) {
+    let rel = f.rel;
+    if (!rel && dirPath && f.path && String(f.path).startsWith(dirPath)) {
+        rel = String(f.path).slice(dirPath.length);
+    }
+    rel = String(rel || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    try { rel = rel.normalize('NFC'); } catch (e) { /* ignore */ }
+    return rel;
+}
+
+async function gallerySha256Hex(bytes) {
+    const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const hash = await crypto.subtle.digest('SHA-256', view);
+    return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function galleryReadFileBytes(f) {
+    const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path: f.path });
+    return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+}
+async function galleryComputeFileHash(f) {
+    return gallerySha256Hex(await galleryReadFileBytes(f));
+}
+
+// ---- Gallery operation writer (G1) ---------------------------------
+// Label edits are applied to the latest label file on disk, checked
+// against the in-memory baseline hash, re-applied once on an external
+// change, and written atomically through write_package_tree. This keeps
+// an external editor / git checkout from being silently overwritten.
+function galleryStableStringify(value) {
+    if (Array.isArray(value)) return '[' + value.map(galleryStableStringify).join(',') + ']';
+    if (value && typeof value === 'object') {
+        return '{' + Object.keys(value).sort().map(k =>
+            JSON.stringify(k) + ':' + galleryStableStringify(value[k])).join(',') + '}';
+    }
+    return JSON.stringify(value);
+}
+function galleryLabelDocFromMap(sourceId, labels) {
+    const items = Object.entries(labels || {})
+        .filter(([, v]) => v && typeof v.locale === 'string')
+        .map(([path, v]) => {
+            const item = { path, locale: v.locale };
+            if (v.contentHash) item.contentHash = v.contentHash;
+            return item;
+        })
+        .sort((a, b) => a.path.localeCompare(b.path));
+    return { sourceId, items };
+}
+function galleryLabelMapFromDoc(doc) {
+    const map = {};
+    for (const item of (doc && doc.items) || []) {
+        if (!item || typeof item.path !== 'string' || typeof item.locale !== 'string') continue;
+        map[item.path] = item.contentHash ? { locale: item.locale, contentHash: item.contentHash } : { locale: item.locale };
+    }
+    return map;
+}
+async function galleryReadLabelDocFromDisk(sourceId) {
+    const meta = getProjectMeta();
+    if (!meta?.filePath || !window.__TAURI__) return undefined;
+    const root = String(meta.filePath).replace(/[\\/]+$/, '');
+    const full = root + '/Gallery/labels/' + sourceId + '.json';
+    try {
+        const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path: full });
+        const text = new TextDecoder().decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+        return JSON.parse(text);
+    } catch (e) {
+        return null; // missing (or unreadable) label file
+    }
+}
+
+async function persistGalleryLabelOperations(ops, prevLabelsBySource) {
+    const meta = getProjectMeta();
+    if (!meta?.filePath || !window.__TAURI__) return { ok: true, localOnly: true };
+    const bySource = new Map();
+    for (const op of ops) {
+        if (!bySource.has(op.sourceId)) bySource.set(op.sourceId, []);
+        bySource.get(op.sourceId).push(op);
+    }
+    for (const [sourceId, sourceOps] of bySource) {
+        const baselineDoc = galleryLabelDocFromMap(sourceId, prevLabelsBySource[sourceId] || {});
+        const baselineHash = await gallerySha256Hex(new TextEncoder().encode(galleryStableStringify(baselineDoc)));
+        let diskDoc = await galleryReadLabelDocFromDisk(sourceId);
+        if (diskDoc === undefined) return { ok: false, sourceId, conflict: 'io' };
+        if (!diskDoc) {
+            // The label file has not been created yet — persist current state.
+            const nextDoc = galleryLabelDocFromMap(sourceId, state.galleryLabels[sourceId] || {});
+            const text = JSON.stringify(nextDoc, null, 2) + '\n';
+            await window.__TAURI__.core.invoke('write_package_tree', { root: meta.filePath,
+                files: [{ relPath: `Gallery/labels/${sourceId}.json`, contentsBase64: base64FromText(text) }] });
+            continue;
+        }
+        let diskHash = await gallerySha256Hex(new TextEncoder().encode(galleryStableStringify(diskDoc)));
+        if (diskHash !== baselineHash) {
+            // External change: reread and reapply the operation once.
+            const firstHash = diskHash;
+            diskDoc = await galleryReadLabelDocFromDisk(sourceId);
+            if (diskDoc === undefined || !diskDoc) return { ok: false, sourceId };
+            diskHash = await gallerySha256Hex(new TextEncoder().encode(galleryStableStringify(diskDoc)));
+            if (diskHash !== firstHash) return { ok: false, sourceId };
+        }
+        const map = galleryLabelMapFromDoc(diskDoc);
+        for (const op of sourceOps) {
+            if (!op.locale) delete map[op.path];
+            else map[op.path] = { locale: op.locale, ...(op.contentHash ? { contentHash: op.contentHash } : {}) };
+        }
+        const nextDoc = galleryLabelDocFromMap(sourceId, map);
+        const text = JSON.stringify(nextDoc, null, 2) + '\n';
+        await window.__TAURI__.core.invoke('write_package_tree', { root: meta.filePath,
+            files: [{ relPath: `Gallery/labels/${sourceId}.json`, contentsBase64: base64FromText(text) }] });
+        state.galleryLabels[sourceId] = galleryLabelMapFromDoc(nextDoc);
+    }
+    return { ok: true };
+}
+
 async function refreshGallery() {
     const token = ++_galleryScanSeq;
-    const dirs = getGalleryDirs();
+    const sources = gallerySources();
     if (!window.__TAURI__) {
-        _galleryData = { dirs: dirs.map(path => ({ path, name: galleryDirName(path), files: [], error: '' })) };
+        _galleryData = { dirs: sources.map(s => ({ sourceId: s.id, path: gallerySourceLocalPath(s.id), name: s.name, recursive: !!s.recursive, skipDirs: gallerySourceSkipDirs(s), files: [], error: '' })) };
+        galleryLastScannedAt = Date.now();
+        _galleryMissingSeq++;
+        _galleryMissingCaptures = [];
         renderGalleryAll();
         return;
     }
-    const result = await Promise.all(dirs.map(async (path) => {
+    const result = await Promise.all(sources.map(async (src) => {
+        const path = gallerySourceLocalPath(src.id);
+        if (!path) return { sourceId: src.id, path: '', name: src.name, recursive: !!src.recursive, skipDirs: gallerySourceSkipDirs(src), files: [], error: 'Local folder path is not configured' };
         try {
-            const files = await window.__TAURI__.core.invoke('list_directory_images', { path });
-            return { path, name: galleryDirName(path), files: Array.isArray(files) ? files : [], error: null };
+            const skipDirs = gallerySourceSkipDirs(src);
+            const files = await window.__TAURI__.core.invoke('list_directory_images', {
+                path, recursive: !!src.recursive, skipDirs: src.recursive ? skipDirs : []
+            });
+            return { sourceId: src.id, path, name: src.name, recursive: !!src.recursive, skipDirs, files: Array.isArray(files) ? files : [], error: null };
         } catch (e) {
-            return { path, name: galleryDirName(path), files: [], error: String((e && e.message) || e) };
+            return { sourceId: src.id, path, name: src.name, recursive: !!src.recursive, skipDirs: gallerySourceSkipDirs(src), files: [], error: String((e && e.message) || e) };
         }
     }));
+    let labelsChanged = false;
     for (const dir of result) {
         for (const f of dir.files) {
             f.__dir = dir.path;
+            f.sourceId = dir.sourceId;
+            f.rel = galleryNormalizeRel(dir.path, f);
             const dims = await readImageSize(f);
             f.w = dims.w; f.h = dims.h; f.group = dims.group; f.model = dims.model;
+            const label = galleryLabelFor(f);
+            f.locale = label ? label.locale : null;
+            f.labelState = 'unassigned';
+            if (label) {
+                try {
+                    const h = await galleryComputeFileHash(f);
+                    f.currentHash = h;
+                    if (!label.contentHash) {
+                        // First read of a legacy/hash-less label establishes the baseline.
+                        label.contentHash = h;
+                        labelsChanged = true;
+                        f.labelState = 'ok';
+                    } else {
+                        f.labelState = (h === label.contentHash) ? 'ok' : 'pending';
+                    }
+                } catch (e) {
+                    f.labelState = 'unverified';
+                }
+            }
         }
         dir.files.sort((a, b) => String(a.name).localeCompare(String(b.name)));
     }
     if (token !== _galleryScanSeq) return; // a newer scan won
+    galleryLastScannedAt = Date.now();
     _galleryData = { dirs: result };
+    _galleryCardCache.clear(); // new scan = new file objects; rebuild cards once
+    if (labelsChanged) { saveState(); if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave(); }
+    await refreshGalleryMissingCaptures(result);
+    if (token !== _galleryScanSeq) return;
+    galleryWriteScanCache(result);
     renderGalleryAll();
 }
 
@@ -3174,13 +3619,196 @@ function galleryAllFiles() {
     for (const dir of (_galleryData?.dirs || [])) for (const f of dir.files) out.push(f);
     return out;
 }
-function galleryGroupsData() {
-    const all = galleryAllFiles();
+
+function galleryReadScanCache(opts = {}) {
+    const key = galleryProjectKey();
+    if (!key) return null;
+    try {
+        const all = JSON.parse(localStorage.getItem(GALLERY_SCAN_CACHE_KEY) || '{}') || {};
+        let entry = all[key];
+        if (!entry && currentProjectId) {
+            // contractMap isn't loaded yet during startup priming; the entry
+            // also remembers the app-level project id for this lookup.
+            for (const k of Object.keys(all)) {
+                if (all[k] && all[k].appProjectId === currentProjectId) { entry = all[k]; break; }
+            }
+        }
+        if (!entry || !Array.isArray(entry.dirs)) return null;
+        const sources = new Map(gallerySources().map(s => [s.id, s]));
+        const useUnfiltered = !!opts.allowUnfiltered && sources.size === 0;
+        const dirs = (useUnfiltered ? entry.dirs : entry.dirs.filter(d => sources.has(d.sourceId))).map(d => {
+            const src = sources.get(d.sourceId);
+            if (!src) return d;
+            return Object.assign({}, d, { name: src.name, recursive: !!src.recursive, skipDirs: gallerySourceSkipDirs(src) });
+        });
+        if (!dirs.length) return null;
+        return { dirs, scannedAt: Number(entry.scannedAt) || 0, missing: Array.isArray(entry.missing) ? entry.missing : [] };
+    } catch (e) { return null; }
+}
+
+function galleryWriteScanCache(dirs) {
+    const key = galleryProjectKey();
+    if (!key || !Array.isArray(dirs)) return;
+    try {
+        const all = JSON.parse(localStorage.getItem(GALLERY_SCAN_CACHE_KEY) || '{}') || {};
+        all[key] = {
+            scannedAt: galleryLastScannedAt || Date.now(),
+            appProjectId: currentProjectId || null,
+            missing: _galleryMissingCaptures.slice(),
+            dirs: dirs.map(d => ({
+                sourceId: d.sourceId, path: d.path, name: d.name, recursive: !!d.recursive,
+                skipDirs: gallerySourceSkipDirs(d), error: d.error || null,
+                files: (d.files || []).map(f => ({
+                    name: f.name, path: f.path, rel: f.rel, sourceId: f.sourceId, __dir: f.__dir,
+                    w: f.w, h: f.h, group: f.group, model: f.model, modified: f.modified, size: f.size,
+                    locale: f.locale, labelState: f.labelState, currentHash: f.currentHash
+                }))
+            }))
+        };
+        localStorage.setItem(GALLERY_SCAN_CACHE_KEY, JSON.stringify(all));
+    } catch (e) { console.warn('Gallery scan cache unavailable:', e); }
+}
+const SIDEBAR_COUNT_CACHE_KEY = 'deerworks.sidebarCounts.v1';
+let _sidebarCountPreview = null;
+
+function sidebarDeviceCount(device) {
+    const actual = groupShots(device).length;
+    if (_sidebarCountPreview && typeof _sidebarCountPreview[device] === 'number') return _sidebarCountPreview[device];
+    return actual;
+}
+
+function gallerySaveSidebarCountsCache() {
+    if (!currentProjectId || !state.deviceGroups) return;
+    try {
+        const counts = {};
+        for (const dev of Object.keys(state.deviceGroups)) counts[dev] = (state.deviceGroups[dev].screenshots || []).length;
+        const all = JSON.parse(localStorage.getItem(SIDEBAR_COUNT_CACHE_KEY) || '{}') || {};
+        all[currentProjectId] = { counts, savedAt: Date.now() };
+        localStorage.setItem(SIDEBAR_COUNT_CACHE_KEY, JSON.stringify(all));
+    } catch (e) { /* storage unavailable */ }
+}
+
+function galleryReadSidebarCountsCache() {
+    if (!currentProjectId) return null;
+    try {
+        const all = JSON.parse(localStorage.getItem(SIDEBAR_COUNT_CACHE_KEY) || '{}') || {};
+        return all[currentProjectId] && all[currentProjectId].counts ? all[currentProjectId].counts : null;
+    } catch (e) { return null; }
+}
+
+// Called immediately after loadProjectsMeta() has resolved currentProjectId,
+// BEFORE the (potentially multi-second) IndexedDB loadState() await. That
+// keeps the sidebar and Gallery counts from flashing zero on every launch.
+function primeSidebarStartupCache() {
+    const scan = galleryReadScanCache({ allowUnfiltered: true });
+    if (scan) { _galleryData = { dirs: scan.dirs }; _galleryMissingCaptures = scan.missing; }
+    const counts = galleryReadSidebarCountsCache();
+    if (counts) _sidebarCountPreview = counts;
+    if (scan || counts) updateProjectSelector();
+}
+
+function galleryNormalFilesFor(filter, sourceFiles) {
+    const all = (Array.isArray(sourceFiles) ? sourceFiles : galleryAllFiles()).filter(f => f.labelState !== 'pending');
+    if (!filter || filter === 'all') return all;
+    if (filter === 'unassigned') return all.filter(f => f.labelState === 'unassigned');
+    if (filter === 'shared') return all.filter(f => f.labelState === 'ok' && f.locale === GALLERY_SHARED_LOCALE);
+    // A SHARED (BCP 47 "mul") image is discoverable under every language.
+    return all.filter(f => f.labelState === 'ok' && ((f.locale || '') === filter || f.locale === GALLERY_SHARED_LOCALE));
+}
+function gallerySourceSizeFilter(src) {
+    const f = (src && src.sizeFilter && typeof src.sizeFilter === 'object') ? src.sizeFilter : {};
+    const val = v => (typeof v === 'number' && Number.isFinite(v) && v >= 0) ? v : null;
+    return { minWidth: val(f.minWidth), maxWidth: val(f.maxWidth), minHeight: val(f.minHeight), maxHeight: val(f.maxHeight) };
+}
+function gallerySourceSizeFilterActive(src) {
+    const f = gallerySourceSizeFilter(src);
+    return f.minWidth !== null || f.maxWidth !== null || f.minHeight !== null || f.maxHeight !== null;
+}
+function gallerySourceSizeFilteredFiles(files) {
+    if (!Array.isArray(files) || !files.length) return files;
+    const cache = new Map();
+    return files.filter(img => {
+        if (!cache.has(img.sourceId)) {
+            cache.set(img.sourceId, gallerySourceSizeFilter(gallerySources().find(s => s.id === img.sourceId)));
+        }
+        const f = cache.get(img.sourceId);
+        const w = Number(img.w) || 0, h = Number(img.h) || 0;
+        if (f.minWidth !== null && w < f.minWidth) return false;
+        if (f.maxWidth !== null && w > f.maxWidth) return false;
+        if (f.minHeight !== null && h < f.minHeight) return false;
+        if (f.maxHeight !== null && h > f.maxHeight) return false;
+        return true;
+    });
+}
+function galleryPendingFiles() {
+    return galleryAllFiles().filter(f => f.labelState === 'pending');
+}
+function galleryGroupsData(files) {
+    const all = Array.isArray(files) ? files : galleryAllFiles().filter(f => f.labelState !== 'pending');
     const groups = LIBRARY_SIZE_GROUPS.map(g => ({
         id: g.id, name: g.name, files: all.filter(f => f.group === g.id)
     }));
-    groups.push({ id: 'other', name: 'Other', files: all.filter(f => f.group === 'other') });
+    groups.push({ id: 'other', name: 'Others', files: all.filter(f => f.group === 'other') });
     return groups;
+}
+function galleryJoinRootPath(root, rel) {
+    const r = String(root || '').replace(/[\\/]+$/, '');
+    if (!r) return rel;
+    const sep = r.includes('\\') ? '\\' : '/';
+    return r + sep + String(rel || '').replace(/^[\\/]+/, '').split('/').join(sep);
+}
+
+async function computeGalleryMissingCaptures(dirs) {
+    const valid = new Set();
+    for (const dir of dirs) for (const f of dir.files) valid.add(dir.sourceId + '|' + f.rel);
+    const missing = [];
+    const candidates = [];
+    for (const sourceId of Object.keys(state.galleryLabels || {})) {
+        const dir = dirs.find(d => d.sourceId === sourceId);
+        for (const rel of Object.keys(state.galleryLabels[sourceId] || {})) {
+            if (valid.has(sourceId + '|' + rel)) continue;
+            if (!dir || dir.error) missing.push({ sourceId, path: rel });
+            else candidates.push({ sourceId, path: rel, abs: galleryJoinRootPath(dir.path, rel) });
+        }
+    }
+    if (window.__TAURI__?.core?.invoke && candidates.length) {
+        // A source that is still available can temporarily omit files from a
+        // scan (recursive off, skipDirs, size filter). Check the real path so
+        // those files are not falsely reported as missing.
+        const checked = await Promise.all(candidates.map(async (it) => {
+            try {
+                const exists = await window.__TAURI__.core.invoke('path_is_file', { path: it.abs });
+                return exists ? null : { sourceId: it.sourceId, path: it.path };
+            } catch (e) {
+                return null; // unknown: do not claim it is missing
+            }
+        }));
+        for (const it of checked) if (it) missing.push(it);
+    }
+    return missing;
+}
+
+async function refreshGalleryMissingCaptures(dirs) {
+    const seq = ++_galleryMissingSeq;
+    const next = await computeGalleryMissingCaptures(dirs || []);
+    if (seq !== _galleryMissingSeq) return;
+    _galleryMissingCaptures = next;
+}
+
+function galleryMissingCaptureLabels() { return _galleryMissingCaptures; }
+
+async function galleryRemoveMissingCaptureEntries(entries) {
+    if (!Array.isArray(entries) || !entries.length) return;
+    const keys = new Set(entries.map(it => it.sourceId + '|' + it.path));
+    for (const it of entries) {
+        if (state.galleryLabels?.[it.sourceId]) delete state.galleryLabels[it.sourceId][it.path];
+    }
+    _galleryMissingCaptures = _galleryMissingCaptures.filter(it => !keys.has(it.sourceId + '|' + it.path));
+    saveState();
+    if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave();
+    await refreshGalleryMissingCaptures(_galleryData?.dirs || []);
+    galleryWriteScanCache(_galleryData?.dirs || []);
+    renderGalleryAll();
 }
 
 function galleryThumbUrl(f) {
@@ -3217,7 +3845,6 @@ function ensureDeviceFrameLoaded(path) {
 function galleryFramedImage(f, maxSide) {
     const raw = galleryThumbUrl(f);
     if (!galleryShowFrame || !raw) return Promise.resolve(raw);
-    if (f.group === 'other') return Promise.resolve(raw);
     const asset = galleryFrameAssetFor(f);
     if (!asset) return Promise.resolve(raw);
     const key = f.path + '|' + f.modified + '|' + maxSide;
@@ -3233,9 +3860,15 @@ function galleryFramedImage(f, maxSide) {
                 const frameImg = await ensureDeviceFrameLoaded(asset.surface2d);
                 if (!frameImg.naturalWidth) { finish(raw); return; }
                 const landscape = f.w > f.h;
+                // Match the canvas to the DEVICE FRAME's outer aspect (a
+                // little different from the raw screenshot aspect). This
+                // lets the frame fill the thumbnail instead of leaving a
+                // margin around it inside the screenshot-aspect box.
+                const frameAspect = frameImg.naturalWidth / frameImg.naturalHeight;
+                const outerAspect = landscape === (frameAspect > 1) ? frameAspect : 1 / frameAspect;
                 const dims = landscape
-                    ? { width: maxSide, height: Math.max(1, Math.round(maxSide * f.h / f.w)) }
-                    : { width: Math.max(1, Math.round(maxSide * f.w / f.h)), height: maxSide };
+                    ? { width: maxSide, height: Math.max(1, Math.round(maxSide / outerAspect)) }
+                    : { width: Math.max(1, Math.round(maxSide * outerAspect)), height: maxSide };
                 const c = document.createElement('canvas');
                 c.width = dims.width; c.height = dims.height;
                 const cc = c.getContext('2d');
@@ -3273,58 +3906,335 @@ function galleryRowButton(label, action, onClick) {
     return b;
 }
 
+function galleryLastScannedText() {
+    if (!galleryLastScannedAt) return t('Not scanned yet');
+    const sec = Math.max(0, Math.floor((Date.now() - galleryLastScannedAt) / 1000));
+    if (sec < 60) return t('Just now');
+    const min = Math.floor(sec / 60);
+    if (min < 60) return t('{n} min ago', { n: min });
+    const hr = Math.floor(min / 60);
+    if (hr < 24) return t('{n} h ago', { n: hr });
+    return new Date(galleryLastScannedAt).toLocaleDateString();
+}
+
+function gallerySizeFilterSummary(sf) {
+    const hasW = sf && (sf.minWidth !== null || sf.maxWidth !== null);
+    const hasH = sf && (sf.minHeight !== null || sf.maxHeight !== null);
+    if (!hasW && !hasH) return '';
+    if (hasW && hasH && sf.minWidth !== null && sf.maxWidth === null && sf.maxHeight === null && sf.minWidth === sf.minHeight) {
+        return t('Min {w} × {h}', { w: sf.minWidth, h: sf.minHeight });
+    }
+    const rangeText = (min, max) => {
+        if (min !== null && max !== null) return min + '–' + max;
+        if (min !== null) return '≥ ' + min;
+        return '≤ ' + max;
+    };
+    const parts = [];
+    if (hasW) parts.push(t('Width') + ' ' + rangeText(sf.minWidth, sf.maxWidth));
+    if (hasH) parts.push(t('Height') + ' ' + rangeText(sf.minHeight, sf.maxHeight));
+    return parts.join(' · ');
+}
+
+function gallerySourceScanSummary(dir, src) {
+    const parts = [dir.recursive ? t('Recursive') : t('Top level only')];
+    const sizeText = gallerySizeFilterSummary(gallerySourceSizeFilter(src));
+    if (sizeText) parts.push(sizeText);
+    const skipped = gallerySourceSkipDirs(dir).length;
+    if (dir.recursive && skipped) parts.push(t('{n} skipped', { n: skipped }));
+    return parts.join(' · ');
+}
+
 function buildGalleryDirRow(dir, compact) {
     const row = document.createElement('div');
     row.className = 'gallery-dir-row' + (dir.error ? ' missing' : '');
     row.dataset.path = dir.path;
-
+    row.dataset.sourceId = dir.sourceId || '';
     const icon = document.createElement('span');
     icon.className = 'gallery-dir-icon';
-    icon.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
-    row.appendChild(icon);
+    icon.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
 
-    const meta = document.createElement('div');
-    meta.className = 'gallery-dir-meta';
-    const name = document.createElement('div');
-    name.className = 'gallery-dir-name';
-    name.textContent = dir.name;
-    const pathEl = document.createElement('div');
-    pathEl.className = 'gallery-dir-path';
-    pathEl.textContent = dir.path;
-    const status = document.createElement('div');
-    status.className = 'gallery-dir-status';
-    const n = dir.files.length;
-    status.textContent = dir.error
-        ? t('Folder not found') + (dir.error ? ' — ' + dir.error : '')
-        : t('{n} captures', { n });
-    meta.appendChild(name); meta.appendChild(pathEl); meta.appendChild(status);
-    row.appendChild(meta);
+    const src = gallerySources().find(s => s.id === dir.sourceId) || null;
+    const sizeFilterOn = gallerySourceSizeFilterActive(src);
+    const total = dir.files.length;
+    const shownCount = (!dir.error && sizeFilterOn) ? gallerySourceSizeFilteredFiles(dir.files).length : total;
+    const statusForCompact = dir.error
+        ? t('Folder not found')
+        : (sizeFilterOn ? t('{n} of {m} images', { n: shownCount, m: total }) : t('{n} images', { n: total }));
 
-    if (!compact) {
-        const actions = document.createElement('div');
-        actions.className = 'gallery-dir-actions';
-        if (!dir.error) {
-            actions.appendChild(galleryRowButton(t('Show in Finder'), 'reveal', async () => {
-                try {
-                    if (window.__TAURI__?.opener?.revealItemInDir) await window.__TAURI__.opener.revealItemInDir(dir.path);
-                    else await window.__TAURI__.opener.openPath(dir.path);
-                } catch (e) {
-                    try { await window.__TAURI__.opener.openPath(dir.path); }
-                    catch (e2) { showAppAlert(t('Could not open the folder'), 'error'); }
-                }
-            }));
-        }
-        actions.appendChild(galleryRowButton(t('Remove'), 'remove', () => galleryRemoveDir(dir.path)));
-        row.appendChild(actions);
+    if (compact) {
+        const meta = document.createElement('div');
+        meta.className = 'gallery-dir-meta';
+        const name = document.createElement('div');
+        name.className = 'gallery-dir-name';
+        name.textContent = dir.name;
+        const path = document.createElement('div');
+        path.className = 'gallery-dir-path';
+        path.textContent = dir.path;
+        const status = document.createElement('div');
+        status.className = 'gallery-dir-status';
+        status.textContent = statusForCompact;
+        meta.append(name, path, status);
+        row.append(icon, meta);
+        return row;
     }
+
+    row.classList.add('gallery-source-row');
+    const top = document.createElement('div');
+    top.className = 'gallery-source-top';
+    const heading = document.createElement('div');
+    heading.className = 'gallery-source-heading';
+    const titleLine = document.createElement('div');
+    titleLine.className = 'gallery-source-title-line';
+    titleLine.appendChild(icon);
+    const name = document.createElement('div');
+    name.className = 'gallery-source-name';
+    name.textContent = dir.name;
+    titleLine.appendChild(name);
+    if (dir.error) {
+        const badge = document.createElement('span');
+        badge.className = 'gallery-source-badge unavailable';
+        badge.textContent = t('Unavailable');
+        badge.title = dir.error;
+        titleLine.appendChild(badge);
+    }
+    const path = document.createElement('div');
+    path.className = 'gallery-source-path';
+    path.textContent = dir.path;
+    heading.append(titleLine, path);
+    top.append(heading);
+
+    const more = document.createElement('details');
+    more.className = 'gallery-source-more';
+    const moreSummary = document.createElement('summary');
+    moreSummary.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
+    moreSummary.title = t('More');
+    moreSummary.setAttribute('aria-label', t('More'));
+    more.appendChild(moreSummary);
+    const moreMenu = document.createElement('div');
+    moreMenu.className = 'gallery-source-menu';
+    moreMenu.setAttribute('role', 'menu');
+    const addMenuItem = (label, onClick, danger) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('role', 'menuitem');
+        if (danger) btn.className = 'danger';
+        btn.textContent = label;
+        btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            more.open = false;
+            onClick();
+        });
+        moreMenu.appendChild(btn);
+    };
+    if (dir.error) {
+        addMenuItem(t('Locate Folder…'), () => galleryRelocateSource(dir.sourceId));
+    }
+    if (!dir.error) {
+        addMenuItem(t('Show in Finder'), async () => {
+            try {
+                if (window.__TAURI__?.opener?.revealItemInDir) await window.__TAURI__.opener.revealItemInDir(dir.path);
+                else await window.__TAURI__.opener.openPath(dir.path);
+            } catch (e) {
+                try { await window.__TAURI__.opener.openPath(dir.path); }
+                catch (e2) { showAppAlert(t('Could not open the folder'), 'error'); }
+            }
+        });
+    }
+    addMenuItem(t('Remove'), () => galleryRemoveSource(dir.sourceId), true);
+    more.appendChild(moreMenu);
+    top.appendChild(more);
+    row.appendChild(top);
+
+    // Prominent image count + scan recency.
+    const stats = document.createElement('div');
+    stats.className = 'gallery-source-stats';
+    const countEl = document.createElement('span');
+    countEl.className = 'gallery-source-count';
+    countEl.textContent = shownCount.toLocaleString();
+    const unit = document.createElement('span');
+    unit.className = 'gallery-source-unit';
+    unit.textContent = sizeFilterOn ? t('matching images') : t('images');
+    stats.append(countEl, unit);
+    if (sizeFilterOn) {
+        const sep = document.createElement('span');
+        sep.className = 'gallery-source-sep'; sep.textContent = '·';
+        const totalEl = document.createElement('span');
+        totalEl.className = 'gallery-source-total';
+        totalEl.textContent = t('{m} total', { m: total.toLocaleString() });
+        stats.append(sep, totalEl);
+    }
+    if (dir.error) {
+        const err = document.createElement('span');
+        err.className = 'gallery-source-error';
+        err.textContent = dir.error;
+        stats.appendChild(err);
+    }
+    row.appendChild(stats);
+
+    const scanSummary = document.createElement('div');
+    scanSummary.className = 'gallery-source-scan-summary';
+    scanSummary.textContent = gallerySourceScanSummary(dir, src);
+    row.appendChild(scanSummary);
+
+    // Scanning Settings — collapsed by default; Recursive, dimensions and
+    // skipped directories live inside so the source list stays lightweight.
+    const settings = document.createElement('details');
+    settings.className = 'gallery-source-settings';
+    settings.dataset.sourceId = dir.sourceId || '';
+    if (gallerySourceSettingsOpen.has(dir.sourceId)) settings.open = true;
+    const settingsSummary = document.createElement('summary');
+    settingsSummary.textContent = t('Scanning Settings');
+    settings.appendChild(settingsSummary);
+    const settingsBody = document.createElement('div');
+    settingsBody.className = 'gallery-source-settings-body';
+
+    // Include subdirectories toggle.
+    const recursiveRow = document.createElement('label');
+    recursiveRow.className = 'gallery-source-setting-toggle';
+    const recursiveText = document.createElement('span');
+    recursiveText.className = 'gallery-source-setting-copy';
+    const recursiveTitle = document.createElement('strong');
+    recursiveTitle.textContent = t('Include subdirectories');
+    recursiveText.append(recursiveTitle);
+    recursiveRow.title = t('Scan images in nested folders.');
+    const recursiveInput = document.createElement('input');
+    recursiveInput.type = 'checkbox';
+    recursiveInput.checked = !!dir.recursive;
+    recursiveInput.setAttribute('aria-label', t('Include subdirectories'));
+    recursiveInput.addEventListener('change', () => galleryToggleRecursive(dir.sourceId));
+    recursiveRow.append(recursiveInput, recursiveText);
+    settingsBody.appendChild(recursiveRow);
+
+    // Image dimensions filter.
+    const dimBlock = document.createElement('div');
+    dimBlock.className = 'gallery-source-setting-block';
+    const dimTitle = document.createElement('strong');
+    dimTitle.textContent = t('Image Dimensions');
+    const dimDesc = document.createElement('span');
+    dimDesc.className = 'gallery-source-setting-desc';
+    dimDesc.textContent = t('Only include images within these dimensions.');
+    dimBlock.append(dimTitle, dimDesc);
+    const dimRow = document.createElement('div');
+    dimRow.className = 'gallery-source-dimensions';
+    const dimInputs = {};
+    const sf = gallerySourceSizeFilter(src);
+    const addDim = (labelText, minKey, maxKey) => {
+        const pair = document.createElement('label');
+        pair.className = 'gallery-size-pair';
+        const lab = document.createElement('span');
+        lab.textContent = labelText;
+        const min = document.createElement('input');
+        const max = document.createElement('input');
+        for (const el of [min, max]) {
+            el.type = 'number'; el.min = '0'; el.step = '1'; el.className = 'gallery-size-inline';
+        }
+        min.placeholder = t('Minimum'); max.placeholder = t('Maximum');
+        min.setAttribute('aria-label', t('Minimum') + ' ' + labelText);
+        max.setAttribute('aria-label', t('Maximum') + ' ' + labelText);
+        min.value = sf[minKey] === null ? '' : String(sf[minKey]);
+        max.value = sf[maxKey] === null ? '' : String(sf[maxKey]);
+        dimInputs[minKey] = min; dimInputs[maxKey] = max;
+        const dash = document.createElement('span'); dash.className = 'gallery-size-dash'; dash.textContent = '–';
+        pair.append(lab, min, dash, max);
+        dimRow.appendChild(pair);
+    };
+    addDim(t('Width') + ' (px)', 'minWidth', 'maxWidth');
+    addDim(t('Height') + ' (px)', 'minHeight', 'maxHeight');
+    dimBlock.appendChild(dimRow);
+
+    const applySizeFilter = () => {
+        const val = (el) => {
+            const raw = el.value.trim();
+            if (!raw) return null;
+            const v = Number(raw);
+            return Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+        };
+        const next = { minWidth: val(dimInputs.minWidth), maxWidth: val(dimInputs.maxWidth),
+            minHeight: val(dimInputs.minHeight), maxHeight: val(dimInputs.maxHeight) };
+        if ((next.minWidth !== null && next.maxWidth !== null && next.minWidth > next.maxWidth) ||
+            (next.minHeight !== null && next.maxHeight !== null && next.minHeight > next.maxHeight)) {
+            showAppAlert(t('Minimum cannot exceed maximum.'), 'error');
+            return;
+        }
+        const clean = {};
+        for (const k of Object.keys(next)) if (next[k] !== null) clean[k] = next[k];
+        if (Object.keys(clean).length) src.sizeFilter = clean; else delete src.sizeFilter;
+        saveState();
+        if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave();
+        renderGalleryAll();
+    };
+    for (const input of Object.values(dimInputs)) {
+        input.addEventListener('change', applySizeFilter);
+        input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); applySizeFilter(); } });
+    }
+    settingsBody.appendChild(dimBlock);
+
+    // Skipped directories (only meaningful while recursive scanning is on).
+    if (dir.recursive) {
+        const skips = gallerySourceSkipDirs(dir);
+        const skipBlock = document.createElement('div');
+        skipBlock.className = 'gallery-source-setting-block gallery-dir-skips';
+        const skipHead = document.createElement('div');
+        skipHead.className = 'gallery-skip-head';
+        const skipTitle = document.createElement('strong');
+        skipTitle.textContent = t('Skipped Directories');
+        const skipCount = document.createElement('span');
+        skipCount.className = 'gallery-skip-count';
+        skipCount.textContent = t('{n} excluded', { n: skips.length });
+        skipHead.append(skipTitle, skipCount);
+        skipBlock.appendChild(skipHead);
+        const skipList = document.createElement('div');
+        skipList.className = 'gallery-skip-list';
+        for (const skip of skips) {
+            const chip = document.createElement('span');
+            chip.className = 'gallery-skip-chip';
+            const chipText = document.createElement('span');
+            chipText.textContent = skip;
+            const rm = document.createElement('button');
+            rm.type = 'button'; rm.className = 'gallery-skip-remove'; rm.textContent = '×';
+            rm.title = t('Remove') + ' ' + skip;
+            rm.setAttribute('aria-label', rm.title);
+            rm.addEventListener('click', (e) => { e.stopPropagation(); galleryRemoveSkippedDirectory(dir.sourceId, skip); });
+            chip.append(chipText, rm);
+            skipList.appendChild(chip);
+        }
+        const addSkip = document.createElement('button');
+        addSkip.type = 'button'; addSkip.className = 'gallery-skip-add';
+        addSkip.textContent = '+ ' + t('Add directory');
+        addSkip.addEventListener('click', (e) => { e.stopPropagation(); galleryAddSkippedDirectory(dir.sourceId); });
+        skipList.appendChild(addSkip);
+        skipBlock.appendChild(skipList);
+        settingsBody.appendChild(skipBlock);
+    }
+
+    settings.appendChild(settingsBody);
+    settings.addEventListener('toggle', () => {
+        if (settings.open) gallerySourceSettingsOpen.add(dir.sourceId);
+        else gallerySourceSettingsOpen.delete(dir.sourceId);
+    });
+    row.appendChild(settings);
     return row;
+}
+
+function applyGalleryFoldersCollapsed() {
+    const panel = document.getElementById('gallery-folders-panel');
+    const list = document.getElementById('gallery-dir-list');
+    const btn = document.getElementById('gallery-folders-toggle');
+    if (panel) panel.classList.toggle('collapsed', galleryFoldersCollapsed);
+    if (list) list.hidden = galleryFoldersCollapsed;
+    if (btn) {
+        btn.setAttribute('aria-expanded', galleryFoldersCollapsed ? 'false' : 'true');
+        const label = t(galleryFoldersCollapsed ? 'Expand folders' : 'Collapse folders');
+        btn.setAttribute('aria-label', label);
+        btn.title = label;
+    }
 }
 
 function renderGalleryDirList() {
     const host = document.getElementById('gallery-dir-list');
     if (!host) return;
     host.innerHTML = '';
-    const dirs = _galleryData ? _galleryData.dirs : getGalleryDirs().map(path => ({ path, name: galleryDirName(path), files: [], error: null }));
+    const dirs = _galleryData ? _galleryData.dirs : gallerySources().map(src => ({ sourceId: src.id, path: gallerySourceLocalPath(src.id), name: src.name, recursive: !!src.recursive, skipDirs: gallerySourceSkipDirs(src), files: [], error: gallerySourceLocalPath(src.id) ? null : 'Local folder path is not configured' }));
     if (!dirs.length) {
         const empty = document.createElement('div');
         empty.className = 'gallery-empty-small';
@@ -3335,14 +4245,471 @@ function renderGalleryDirList() {
     dirs.forEach(d => host.appendChild(buildGalleryDirRow(d, false)));
 }
 
+function galleryFilterOptionLabel(code) {
+    if (code === 'all') return t('All');
+    if (code === 'unassigned') return t('Unassigned');
+    if (code === 'shared') return t('Universal');
+    if (code === GALLERY_SHARED_LOCALE) return t('Universal');
+    return getLanguageDisplayName(code);
+}
+
+function galleryFilterOptions() {
+    return ['all', ...state.projectLanguages, 'shared', 'unassigned'];
+}
+function galleryGroupFilter(groupId) {
+    const active = galleryGroupFilters.get(groupId) || 'all';
+    return galleryFilterOptions().includes(active) ? active : 'all';
+}
+function galleryVisibleFiles() {
+    const normal = gallerySourceSizeFilteredFiles(galleryAllFiles().filter(f => f.labelState !== 'pending'));
+    const out = [];
+    for (const g of galleryGroupsData(normal)) {
+        if (!g.files.length) continue;
+        out.push(...galleryNormalFilesFor(galleryGroupFilter(g.id), g.files));
+    }
+    return out;
+}
+
+function renderGalleryFilterBar(host, files, activeCode, onSelect) {
+    if (!host) return;
+    host.innerHTML = '';
+    const opts = galleryFilterOptions();
+
+    const addButton = (parent, code, iconOnly) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'gallery-filter-btn' + (activeCode === code ? ' active' : '');
+        btn.dataset.filter = code;
+        const label = galleryFilterOptionLabel(code);
+        const countNum = galleryNormalFilesFor(code, files).length;
+        let icon = null;
+        if (code === 'all') {
+            icon = document.createElement('span');
+            icon.className = 'gallery-filter-icon';
+            icon.innerHTML = GALLERY_ALL_ICON_SVG;
+        } else if (code === 'shared') {
+            icon = document.createElement('span');
+            icon.className = 'gallery-filter-icon';
+            icon.innerHTML = GALLERY_EARTH_ICON_SVG;
+        } else if (code === 'unassigned') {
+            icon = document.createElement('span');
+            icon.className = 'gallery-filter-icon gallery-filter-question';
+            icon.textContent = '?';
+        } else {
+            // Language filters: no nested square glyph; use a compact
+            // short label instead (EN / 简中 / 繁中 / ES ...).
+            icon = document.createElement('span');
+            icon.className = 'gallery-filter-short';
+            icon.textContent = galleryFilterLanguageShortLabel(code);
+        }
+        btn.appendChild(icon);
+        if (!iconOnly) {
+            const text = document.createElement('span');
+            text.textContent = label;
+            btn.appendChild(text);
+        }
+        const count = document.createElement('span');
+        count.className = 'gallery-filter-count';
+        count.textContent = String(countNum);
+        btn.appendChild(count);
+        const description = code === 'all' ? t('Show all screenshots in this category.')
+            : code === 'unassigned' ? t('Screenshots with no language assigned.')
+            : code === 'shared' ? t('Screenshots included in every language filter.')
+            : '';
+        btn.title = description ? label + ' — ' + description : label;
+        btn.setAttribute('aria-label', btn.title);
+        btn.addEventListener('click', () => onSelect(code));
+        parent.appendChild(btn);
+    };
+
+    // First group: special ownership filters (icon + text).
+    const statusGroup = document.createElement('span');
+    statusGroup.className = 'gallery-filter-group';
+    statusGroup.setAttribute('aria-label', t('Special labels'));
+    for (const code of ['all', 'unassigned', 'shared']) addButton(statusGroup, code, true);
+    host.appendChild(statusGroup);
+
+    // Second group: concrete language filters (icon + count only).
+    const languageGroup = document.createElement('span');
+    languageGroup.className = 'gallery-filter-group';
+    languageGroup.setAttribute('aria-label', t('Languages'));
+    for (const code of state.projectLanguages) addButton(languageGroup, code, true);
+    if (state.projectLanguages.length) {
+        const sep = document.createElement('span');
+        sep.className = 'gallery-filter-sep';
+        sep.setAttribute('aria-hidden', 'true');
+        host.appendChild(sep);
+        host.appendChild(languageGroup);
+    }
+
+    // Third group: language options (icon + numeric count only).
+    const optionsWrap = document.createElement('span');
+    optionsWrap.className = 'gallery-filter-group';
+    const sep2 = document.createElement('span');
+    sep2.className = 'gallery-filter-sep';
+    sep2.setAttribute('aria-hidden', 'true');
+    host.appendChild(sep2);
+    const optionsBtn = document.createElement('button');
+    optionsBtn.type = 'button';
+    optionsBtn.className = 'gallery-filter-btn gallery-filter-options-btn';
+    optionsBtn.innerHTML = '<span class="gallery-filter-icon">' + GALLERY_LANGUAGE_OPTIONS_ICON_SVG + '</span>';
+    optionsBtn.title = t('Language options');
+    optionsBtn.setAttribute('aria-label', optionsBtn.title);
+    optionsBtn.addEventListener('click', () => {
+        if (typeof openLanguagesModal === 'function') openLanguagesModal();
+    });
+    optionsWrap.appendChild(optionsBtn);
+    host.appendChild(optionsWrap);
+}
+
+function updateGallerySelectionBar() {
+    const bar = document.getElementById('gallery-selection-bar');
+    document.querySelectorAll('.gallery-select-btn').forEach(btn => {
+        btn.textContent = gallerySelectMode ? t('Done') : t('Select');
+    });
+    if (bar) bar.hidden = !gallerySelectMode;
+    const cnt = document.getElementById('gallery-selection-count');
+    if (cnt) cnt.textContent = t('{n} selected', { n: gallerySelectedKeys.size });
+}
+
+function setGallerySelectMode(on) {
+    gallerySelectMode = !!on;
+    if (!gallerySelectMode) gallerySelectedKeys.clear();
+    renderGalleryGroups();
+}
+
+function toggleGallerySelection(f) {
+    const k = galleryLabelKey(f);
+    if (gallerySelectedKeys.has(k)) gallerySelectedKeys.delete(k); else gallerySelectedKeys.add(k);
+    renderGalleryGroups();
+}
+
+function gallerySelectAllShown() {
+    for (const f of galleryVisibleFiles()) gallerySelectedKeys.add(galleryLabelKey(f));
+    renderGalleryGroups();
+}
+
+function galleryCloseLabelMenu() {
+    document.querySelectorAll('.gallery-lang-menu').forEach(el => el.remove());
+}
+
+async function setGalleryLanguageForFiles(files, locale) {
+    if (!files || !files.length) return;
+    // A content-changed image only accepts an explicit single-image confirm.
+    const allowed = files.filter(f => f.labelState !== 'pending' || files.length === 1);
+    if (!allowed.length) return;
+    // Baseline for the operation writer: labels as last loaded/applied.
+    const prevLabelsBySource = {};
+    for (const f of allowed) {
+        if (!(f.sourceId in prevLabelsBySource)) {
+            prevLabelsBySource[f.sourceId] = JSON.parse(JSON.stringify(state.galleryLabels?.[f.sourceId] || {}));
+        }
+    }
+
+    // Apply the visible label state FIRST so the category filter counts
+    // update immediately after choosing a language. Hashing / writing the
+    // label file can take a moment for several files and must not hold the
+    // toolbar counts hostage.
+    for (const f of allowed) {
+        if (!state.galleryLabels) state.galleryLabels = {};
+        if (!state.galleryLabels[f.sourceId]) state.galleryLabels[f.sourceId] = {};
+        if (!locale) {
+            delete state.galleryLabels[f.sourceId][f.rel];
+            f.locale = null; f.labelState = 'unassigned';
+        } else {
+            const knownHash = (typeof f.currentHash === 'string' && f.currentHash) ? f.currentHash : null;
+            state.galleryLabels[f.sourceId][f.rel] = knownHash ? { locale, contentHash: knownHash } : { locale };
+            f.locale = locale; f.labelState = 'ok';
+        }
+    }
+    galleryCloseLabelMenu();
+    renderGalleryAll();
+
+    let ops = [];
+    if (locale) {
+        const needHash = allowed.filter(f => !(typeof f.currentHash === 'string' && f.currentHash));
+        if (needHash.length) {
+            const hashes = await Promise.all(needHash.map(async (f) => {
+                try { return [f, await galleryComputeFileHash(f)]; }
+                catch (e) { console.warn('Gallery label hash failed:', e); return [f, null]; }
+            }));
+            for (const [f, h] of hashes) {
+                if (!h) continue;
+                f.currentHash = h;
+                const lab = state.galleryLabels[f.sourceId] && state.galleryLabels[f.sourceId][f.rel];
+                if (lab && lab.locale === locale) lab.contentHash = h;
+            }
+        }
+        ops = allowed.map(f => {
+            const lab = state.galleryLabels[f.sourceId] && state.galleryLabels[f.sourceId][f.rel];
+            const op = { sourceId: f.sourceId, path: f.rel, locale };
+            if (lab && lab.contentHash) op.contentHash = lab.contentHash;
+            return op;
+        });
+    } else {
+        ops = allowed.map(f => ({ sourceId: f.sourceId, path: f.rel, locale: null }));
+    }
+
+    saveState();
+    let writeResult = { ok: true };
+    try {
+        writeResult = await persistGalleryLabelOperations(ops, prevLabelsBySource);
+    } catch (e) {
+        console.error('Gallery label write failed:', e);
+        writeResult = { ok: false, sourceId: '', error: e };
+    }
+    if (!writeResult.ok) {
+        // Roll the in-memory label edit back to the pre-operation baseline.
+        for (const sid of Object.keys(prevLabelsBySource)) state.galleryLabels[sid] = prevLabelsBySource[sid];
+        saveState();
+        renderGalleryAll();
+        await showAppAlert(t('Gallery write conflict — the project labels changed externally. Reload the project and try again.'), 'error');
+        refreshGallery();
+        return;
+    }
+    saveState();
+    await refreshGalleryMissingCaptures(_galleryData?.dirs || []);
+    galleryWriteScanCache(_galleryData?.dirs || []);
+    renderGalleryAll();
+}
+
+function showGalleryLabelMenu(files, anchor, opts) {
+    if (!Array.isArray(files)) files = [files];
+    galleryCloseLabelMenu();
+    if (!files.length) return;
+    const f0 = files[0];
+    const menu = document.createElement('div');
+    menu.className = 'gallery-lang-menu';
+    menu.addEventListener('click', (e) => e.stopPropagation());
+
+    const title = document.createElement('div');
+    title.className = 'gallery-lang-menu-title';
+    if (files.length > 1) title.textContent = t('Set language');
+    else if (f0.labelState === 'pending') title.textContent = t('Image changed — confirm language');
+    else title.textContent = t('Set language');
+    menu.appendChild(title);
+
+    if (files.length === 1 && f0.labelState === 'pending') {
+        const warn = document.createElement('div');
+        warn.className = 'gallery-lang-menu-warn';
+        warn.textContent = t('The image content changed. Original language: {lang}', { lang: f0.locale === GALLERY_SHARED_LOCALE ? t('Universal') : getLanguageDisplayName(f0.locale) });
+        menu.appendChild(warn);
+    }
+
+    for (const loc of state.projectLanguages) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'gallery-lang-option' + ((files.length === 1 && f0.labelState === 'ok' && f0.locale === loc) ? ' current' : '');
+        b.textContent = getLanguageDisplayName(loc);
+        // Default-locale prefill is a suggestion only: it is not written
+        // until the user explicitly clicks it here.
+        if (files.length === 1 && f0.labelState === 'unassigned' && loc === state.defaultLocale) {
+            b.textContent += ' · ' + t('Suggested');
+        }
+        b.addEventListener('click', () => setGalleryLanguageForFiles(files, loc));
+        menu.appendChild(b);
+    }
+    const sharedBtn = document.createElement('button');
+    sharedBtn.type = 'button';
+    sharedBtn.className = 'gallery-lang-option' +
+        ((files.length === 1 && f0.labelState === 'ok' && f0.locale === GALLERY_SHARED_LOCALE) ? ' current' : '');
+    sharedBtn.textContent = t('Universal');
+    sharedBtn.addEventListener('click', () => setGalleryLanguageForFiles(files, GALLERY_SHARED_LOCALE));
+    menu.appendChild(sharedBtn);
+
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'gallery-lang-option clear';
+    clear.textContent = t('Unassigned');
+    clear.addEventListener('click', () => setGalleryLanguageForFiles(files, null));
+    menu.appendChild(clear);
+
+    document.body.appendChild(menu);
+    const rect = anchor.getBoundingClientRect();
+    const mw = Math.min(230, window.innerWidth - 16);
+    menu.style.width = mw + 'px';
+    menu.style.left = Math.max(8, Math.min(window.innerWidth - mw - 8, rect.left)) + 'px';
+    menu.style.top = Math.max(8, Math.min(window.innerHeight - 300, rect.bottom + 4)) + 'px';
+    setTimeout(() => {
+        if (!menu.isConnected) return;
+        const closeOnce = (ev) => {
+            if (menu.contains(ev.target)) return;
+            galleryCloseLabelMenu();
+            document.removeEventListener('pointerdown', closeOnce, true);
+        };
+        document.addEventListener('pointerdown', closeOnce, true);
+    }, 0);
+}
+
+const GALLERY_ALL_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>';
+const GALLERY_LANGUAGE_OPTIONS_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>';
+const GALLERY_FRAME_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>';
+const GALLERY_EARTH_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.54 15H17a2 2 0 0 0-2 2v4.54"/><path d="M7 3.34V5a3 3 0 0 0 3 3 2 2 0 0 1 2 2 2 2 0 0 0 2 2 2 2 0 0 0 2-2 2 2 0 0 0 2-2h3.17"/><path d="M11 21.95V18a2 2 0 0 0-2-2 2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05"/><circle cx="12" cy="12" r="10"/></svg>';
+const GALLERY_LOCALE_GLYPHS = {
+    'en-US': 'EN', 'en-GB': 'EN', 'zh-Hans': '中', 'zh-Hant': '繁',
+    'ja-JP': 'あ', 'ko-KR': '한', 'de-DE': 'DE', 'fr-FR': 'FR',
+    'es-ES': 'ES', 'it-IT': 'IT', 'pt-BR': 'PT', 'nl-NL': 'NL',
+    'ru-RU': 'RU', 'ar-SA': 'AR', 'hi-IN': 'HI', 'tr-TR': 'TR',
+    'fi-FI': 'FI', 'th-TH': 'TH', 'vi-VN': 'VI', 'id-ID': 'ID'
+};
+const GALLERY_FILTER_SHORT_LABELS = {
+    'en-US': 'EN', 'en-GB': 'EN', 'zh-Hans': '简中', 'zh-Hant': '繁中',
+    'ja-JP': 'JA', 'ko-KR': 'KO', 'de-DE': 'DE', 'fr-FR': 'FR',
+    'es-ES': 'ES', 'it-IT': 'IT', 'pt-BR': 'PT', 'nl-NL': 'NL',
+    'ru-RU': 'RU', 'ar-SA': 'AR', 'hi-IN': 'HI', 'tr-TR': 'TR',
+    'fi-FI': 'FI', 'th-TH': 'TH', 'vi-VN': 'VI', 'id-ID': 'ID'
+};
+function galleryFilterLanguageShortLabel(code) {
+    if (GALLERY_FILTER_SHORT_LABELS[code]) return GALLERY_FILTER_SHORT_LABELS[code];
+    const primary = String(code).split('-')[0].toLowerCase();
+    if (primary === 'zh') return /hant/i.test(code) ? '繁中' : '简中';
+    return primary.slice(0, 2).toUpperCase();
+}
+function galleryLocaleGlyph(locale) {
+    if (!locale) return '?';
+    if (GALLERY_LOCALE_GLYPHS[locale]) return GALLERY_LOCALE_GLYPHS[locale];
+    // Unknown/custom BCP 47 locale: use its primary language subtag as a
+    // compact square glyph rather than a country flag.
+    const primary = String(locale).split('-')[0];
+    return primary ? primary.slice(0, 2).toUpperCase() : '?';
+}
+function setGalleryCardLangIcon(el, f) {
+    if (f.locale === GALLERY_SHARED_LOCALE) {
+        el.textContent = '';
+        el.innerHTML = GALLERY_EARTH_ICON_SVG;
+        el.classList.add('is-earth');
+    } else {
+        el.classList.remove('is-earth');
+        el.textContent = f.locale ? galleryLocaleGlyph(f.locale) : '?';
+    }
+}
+function galleryCardLangName(f, pending) {
+    const name = f.locale === GALLERY_SHARED_LOCALE ? t('Universal') : (f.locale ? getLanguageDisplayName(f.locale) : t('Unassigned'));
+    return pending ? t('Needs review') + ' · ' + name : name;
+}
+
+function buildGalleryCard(f, pending) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'gallery-card' + (pending ? ' is-pending' : '') + (gallerySelectMode && gallerySelectedKeys.has(galleryLabelKey(f)) ? ' selected' : '');
+    card.dataset.landscape = f.w > f.h ? '1' : '0';
+    card.dataset.aspect = String(f.w / f.h);
+    card.dataset.tablet = (/^ipad-/.test(f.group || '') || f.group === 'iphone-duo') ? '1' : '0';
+    card.dataset.duo = f.group === 'iphone-duo' ? (Math.min(f.w, f.h) < 1500 ? 'folded' : 'open') : '';
+    card.dataset.group = f.group || '';
+    card.dataset.sourceId = f.sourceId || '';
+    card.dataset.rel = f.rel || '';
+    card.title = f.name + (f.model ? ' · ' + f.model : '');
+    card.setAttribute('data-no-i18n', '');
+
+    const thumb = document.createElement('span');
+    thumb.className = 'gallery-card-thumb';
+    const img = document.createElement('img');
+    img.loading = 'lazy';
+    img.alt = '';
+    const url = galleryThumbUrl(f);
+    if (galleryShowFrame && galleryFrameAssetFor(f)) {
+        card.dataset.framed = '1';
+        galleryFramedImage(f, 480).then(u => { if (u) img.src = u; });
+    } else if (url) img.src = url;
+    thumb.appendChild(img);
+    if (f.w > f.h) thumb.classList.add('is-landscape');
+    card.appendChild(thumb);
+
+    if (gallerySelectMode && !pending) {
+        const chk = document.createElement('span');
+        chk.className = 'gallery-card-check';
+        chk.textContent = gallerySelectedKeys.has(galleryLabelKey(f)) ? '✓' : '';
+        card.appendChild(chk);
+    }
+
+    const info = document.createElement('span');
+    info.className = 'gallery-card-info';
+
+    const langTag = document.createElement('span');
+    langTag.className = 'gallery-card-lang ' + (f.labelState === 'ok' ? '' : f.labelState === 'pending' ? 'pending' : 'unassigned');
+    setGalleryCardLangIcon(langTag, f);
+    langTag.title = galleryCardLangName(f, pending);
+    langTag.setAttribute('role', 'button');
+    langTag.setAttribute('tabindex', '0');
+    langTag.setAttribute('aria-label', langTag.title);
+    langTag.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        showGalleryLabelMenu([f], langTag);
+    });
+    langTag.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Enter' && ev.key !== ' ') return;
+        ev.stopPropagation(); ev.preventDefault();
+        showGalleryLabelMenu([f], langTag);
+    });
+    info.appendChild(langTag);
+
+    const infoText = document.createElement('span');
+    infoText.className = 'gallery-card-info-text';
+    const nm = document.createElement('span');
+    nm.className = 'gallery-card-name';
+    nm.textContent = f.name;
+    const mt = document.createElement('span');
+    mt.className = 'gallery-card-meta';
+    mt.textContent = galleryImageMetaText(f);
+    infoText.appendChild(nm); infoText.appendChild(mt);
+    info.appendChild(infoText);
+    card.appendChild(info);
+
+    card.addEventListener('click', () => {
+        // Look at the live state: a pending card can be confirmed in place,
+        // and select mode can be toggled without rebuilding the card.
+        if (card.classList.contains('is-pending')) showGalleryLabelMenu([f], card);
+        else if (gallerySelectMode) toggleGallerySelection(f);
+        else openGalleryLightbox(f);
+    });
+    return card;
+}
+
+function getGalleryCard(f, pending) {
+    const key = galleryLabelKey(f);
+    let card = _galleryCardCache.get(key);
+    if (!card) {
+        card = buildGalleryCard(f, pending);
+        _galleryCardCache.set(key, card);
+        return card;
+    }
+    // Reuse the live card (and its already-decoded <img>) when filtering
+    // or changing a label. Only sync the small dynamic bits — never assign
+    // img.src again, which was the cause of the whole grid flashing white.
+    card.classList.toggle('is-pending', !!pending);
+    card.classList.toggle('selected', gallerySelectMode && gallerySelectedKeys.has(key));
+    const tag = card.querySelector('.gallery-card-lang');
+    if (tag) {
+        tag.className = 'gallery-card-lang ' + (f.labelState === 'ok' ? '' : f.labelState === 'pending' ? 'pending' : 'unassigned');
+        setGalleryCardLangIcon(tag, f);
+        tag.title = galleryCardLangName(f, pending);
+        tag.setAttribute('aria-label', tag.title);
+    }
+    let chk = card.querySelector('.gallery-card-check');
+    if (gallerySelectMode && !pending) {
+        if (!chk) {
+            chk = document.createElement('span');
+            chk.className = 'gallery-card-check';
+            card.appendChild(chk);
+        }
+        chk.textContent = gallerySelectedKeys.has(key) ? '✓' : '';
+    } else if (chk) {
+        chk.remove();
+    }
+    return card;
+}
+
 function renderGalleryGroups() {
     const host = document.getElementById('gallery-groups');
     if (!host) return;
     host.innerHTML = '';
-    const dirs = getGalleryDirs();
+    updateGallerySelectionBar();
+
+    const sourceCount = gallerySources().length;
     const all = galleryAllFiles();
 
-    if (!dirs.length) {
+    if (!sourceCount) {
         const empty = document.createElement('div');
         empty.className = 'gallery-empty-state';
         empty.innerHTML = '<div class="gallery-empty-icon">🖼</div><h2>' + escapeHtmlText(t('Your Gallery is empty')) + '</h2>' +
@@ -3356,64 +4723,382 @@ function renderGalleryGroups() {
         empty.innerHTML = '<div class="gallery-empty-icon">🖼</div><h2>' + escapeHtmlText(t('No captures found')) + '</h2>' +
             '<p>' + escapeHtmlText(t('Folders are watched automatically. Add PNG, JPG, WEBP, GIF, HEIC or BMP files to them.')) + '</p>';
         host.appendChild(empty);
-        // still show the (empty) categories below
     }
 
-    const groups = galleryGroupsData().filter(g => g.files.length > 0);
-    if (!groups.length) return;
+    // Pending (content changed) images never mix with normal filter results.
+    const pending = galleryPendingFiles();
+    if (pending.length) {
+        const sec = document.createElement('section');
+        sec.className = 'gallery-pending-section';
+        const h = document.createElement('h3');
+        h.textContent = t('Needs review') + ' (' + pending.length + ')';
+        sec.appendChild(h);
+        const pg = document.createElement('div');
+        pg.className = 'gallery-pending-grid';
+        pending.forEach(f => pg.appendChild(getGalleryCard(f, true)));
+        sec.appendChild(pg);
+        host.appendChild(sec);
+    }
+
+    const allNormal = gallerySourceSizeFilteredFiles(all.filter(f => f.labelState !== 'pending'));
+    const groups = galleryGroupsData(allNormal).filter(g => g.files.length > 0);
+    const opts = galleryFilterOptions();
     for (const g of groups) {
         const section = document.createElement('section');
         section.className = 'gallery-group';
         section.dataset.group = g.id;
+
+        const activeFilter = galleryGroupFilter(g.id);
+        galleryGroupFilters.set(g.id, activeFilter);
+        const collapsed = galleryCollapsedGroups.has(g.id);
         const head = document.createElement('div');
         head.className = 'gallery-group-head';
-        const h = document.createElement('h3');
-        h.textContent = g.name;
-        const count = document.createElement('span');
-        count.className = 'gallery-group-count';
-        count.textContent = String(g.files.length);
-        head.appendChild(h); head.appendChild(count);
+
+        // The category title itself is the collapse/expand control.
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'gallery-group-toggle';
+        toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        toggle.title = t(collapsed ? 'Expand' : 'Collapse');
+        toggle.setAttribute('aria-label', g.name + ' — ' + toggle.title);
+        toggle.innerHTML = '<svg class="gallery-group-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+        const titleWrap = document.createElement('span');
+        titleWrap.className = 'gallery-group-toggle-text';
+        const title = document.createElement('span');
+        title.className = 'gallery-group-title';
+        title.textContent = g.name;
+        titleWrap.appendChild(title);
+        const collapsedMeta = document.createElement('span');
+        collapsedMeta.className = 'gallery-group-collapsed-meta';
+        collapsedMeta.textContent = t('{n} images', { n: g.files.length });
+        titleWrap.appendChild(collapsedMeta);
+        toggle.appendChild(titleWrap);
+        head.appendChild(toggle);
+
+        const toolbar = document.createElement('div');
+        toolbar.className = 'gallery-group-toolbar';
+        const filterHost = document.createElement('div');
+        filterHost.className = 'gallery-language-filter';
+        renderGalleryFilterBar(filterHost, g.files, activeFilter, (code) => {
+            galleryGroupFilters.set(g.id, code);
+            renderGalleryGroups();
+        });
+        toolbar.appendChild(filterHost);
+
+        const end = document.createElement('div');
+        end.className = 'gallery-library-toolbar-end';
+        const frameBtn = document.createElement('button');
+        frameBtn.type = 'button';
+        frameBtn.className = 'gallery-icon-btn gallery-frame-toggle-btn';
+        frameBtn.innerHTML = GALLERY_FRAME_ICON_SVG;
+        frameBtn.setAttribute('aria-pressed', galleryShowFrame ? 'true' : 'false');
+        frameBtn.title = t('Show device frame');
+        frameBtn.setAttribute('aria-label', frameBtn.title);
+        frameBtn.addEventListener('click', toggleGalleryShowFrame);
+        end.appendChild(frameBtn);
+        const selectBtn = document.createElement('button');
+        selectBtn.type = 'button';
+        selectBtn.className = 'gallery-btn ghost gallery-select-btn';
+        selectBtn.textContent = gallerySelectMode ? t('Done') : t('Select');
+        selectBtn.addEventListener('click', () => setGallerySelectMode(!gallerySelectMode));
+        end.appendChild(selectBtn);
+        toolbar.appendChild(end);
+        head.appendChild(toolbar);
         section.appendChild(head);
 
-        const grid = document.createElement('div');
-        grid.className = 'gallery-grid';
-        for (const f of g.files) {
-            const card = document.createElement('button');
-            card.type = 'button';
-            card.className = 'gallery-card';
-            card.title = f.name + (f.model ? ' · ' + f.model : '');
-            card.setAttribute('data-no-i18n', '');
+        const visibleFiles = galleryNormalFilesFor(activeFilter, g.files);
 
-            const thumb = document.createElement('span');
-            thumb.className = 'gallery-card-thumb';
-            const img = document.createElement('img');
-            img.loading = 'lazy';
-            img.alt = '';
-            const url = galleryThumbUrl(f);
-            if (galleryShowFrame && f.group !== 'other' && galleryFrameAssetFor(f)) {
-                // Compose into the device frame first; swap in when ready.
-                galleryFramedImage(f, 480).then(u => { if (u) img.src = u; });
-            } else if (url) img.src = url;
-            thumb.appendChild(img);
-            if (f.w > f.h) thumb.classList.add('is-landscape');
-            card.appendChild(thumb);
-
-            const info = document.createElement('span');
-            info.className = 'gallery-card-info';
-            const nm = document.createElement('span');
-            nm.className = 'gallery-card-name';
-            nm.textContent = f.name;
-            const mt = document.createElement('span');
-            mt.className = 'gallery-card-meta';
-            mt.textContent = galleryImageMetaText(f);
-            info.appendChild(nm); info.appendChild(mt);
-            card.appendChild(info);
-
-            card.addEventListener('click', () => openGalleryLightbox(f));
-            grid.appendChild(card);
+        // Collapsed category: quick look at up to 3 matching captures.
+        // These live at the right end of the header row and are hidden in
+        // the expanded state (where the full grid is shown instead).
+        const previews = document.createElement('div');
+        previews.className = 'gallery-group-collapsed-previews';
+        previews.setAttribute('aria-hidden', 'true');
+        for (const f of visibleFiles.slice(0, 3)) {
+            const im = document.createElement('img');
+            im.className = 'gallery-group-collapsed-thumb';
+            im.alt = '';
+            im.loading = 'lazy';
+            const thumbUrl = galleryThumbUrl(f);
+            if (thumbUrl) im.src = thumbUrl;
+            if (galleryShowFrame && galleryFrameAssetFor(f)) {
+                galleryFramedImage(f, 160).then(u => { if (u) im.src = u; });
+            }
+            previews.appendChild(im);
         }
-        section.appendChild(grid);
+        head.appendChild(previews);
+
+        let grid = null;
+        let empty = null;
+        if (visibleFiles.length) {
+            grid = document.createElement('div');
+            grid.className = 'gallery-grid';
+            grid.dataset.group = g.id;
+            for (const f of visibleFiles) grid.appendChild(getGalleryCard(f, false));
+            section.appendChild(grid);
+        } else {
+            empty = document.createElement('div');
+            empty.className = 'gallery-group-empty';
+            empty.textContent = t('No results in this filter');
+            section.appendChild(empty);
+        }
+        if (collapsed) {
+            section.classList.add('collapsed');
+            if (grid) grid.hidden = true;
+            if (empty) empty.hidden = true;
+        }
+        toggle.addEventListener('click', () => {
+            if (galleryCollapsedGroups.has(g.id)) galleryCollapsedGroups.delete(g.id);
+            else galleryCollapsedGroups.add(g.id);
+            saveGalleryCollapsedGroups();
+            const nowCollapsed = galleryCollapsedGroups.has(g.id);
+            section.classList.toggle('collapsed', nowCollapsed);
+            if (grid) grid.hidden = nowCollapsed;
+            if (empty) empty.hidden = nowCollapsed;
+            toggle.setAttribute('aria-expanded', nowCollapsed ? 'false' : 'true');
+            toggle.title = t(nowCollapsed ? 'Expand' : 'Collapse');
+            toggle.setAttribute('aria-label', g.name + ' — ' + toggle.title);
+            if (!nowCollapsed && typeof layoutGalleryGrids === 'function') layoutGalleryGrids();
+        });
         host.appendChild(section);
+    }
+
+    // Missing captures: keep the labels so a renamed / reconnected folder can
+    // still match them. The reviewer can expand the list to see exactly which
+    // files are missing and remove labels individually or in bulk.
+    const invalidHost = document.getElementById('gallery-invalid-labels');
+    if (invalidHost) {
+        const inv = galleryMissingCaptureLabels();
+        invalidHost.hidden = inv.length === 0;
+        invalidHost.innerHTML = '';
+        if (inv.length) {
+            const details = document.createElement('details');
+            details.className = 'gallery-missing-details';
+            details.open = galleryMissingReviewOpen;
+            const summary = document.createElement('summary');
+            summary.textContent = t('{n} missing captures', { n: inv.length });
+            details.appendChild(summary);
+            details.addEventListener('toggle', () => { galleryMissingReviewOpen = details.open; });
+            const body = document.createElement('div');
+            body.className = 'gallery-missing-body';
+            const note = document.createElement('p');
+            note.className = 'gallery-missing-note';
+            note.textContent = t('These captures have saved language labels, but their files are no longer in the watched folders. Reconnect the source folder or remove their labels.');
+            body.appendChild(note);
+
+            const list = document.createElement('div');
+            list.className = 'gallery-missing-list';
+            for (const it of inv) {
+                const dir = (_galleryData?.dirs || []).find(d => d.sourceId === it.sourceId);
+                const src = gallerySources().find(s => s.id === it.sourceId);
+                const root = (dir && dir.path) || gallerySourceLocalPath(it.sourceId);
+                const row = document.createElement('div');
+                row.className = 'gallery-missing-row';
+                const srcEl = document.createElement('span');
+                srcEl.className = 'gallery-missing-source';
+                srcEl.textContent = src ? src.name : t('Unknown source');
+                const pathEl = document.createElement('span');
+                pathEl.className = 'gallery-missing-path';
+                pathEl.textContent = root ? galleryJoinRootPath(root, it.path) : it.path;
+                pathEl.title = pathEl.textContent;
+                const label = state.galleryLabels?.[it.sourceId]?.[it.path];
+                if (label && label.locale) {
+                    const lang = document.createElement('span');
+                    lang.className = 'gallery-missing-lang';
+                    lang.textContent = label.locale === GALLERY_SHARED_LOCALE ? t('Universal')
+                        : getLanguageDisplayName(label.locale);
+                    row.append(srcEl, pathEl, lang);
+                } else {
+                    row.append(srcEl, pathEl);
+                }
+                const rm = document.createElement('button');
+                rm.type = 'button'; rm.className = 'gallery-missing-remove';
+                rm.textContent = t('Remove label');
+                rm.addEventListener('click', () => galleryRemoveMissingCaptureEntries([it]));
+                row.appendChild(rm);
+                list.appendChild(row);
+            }
+            body.appendChild(list);
+
+            const actions = document.createElement('div');
+            actions.className = 'gallery-missing-actions';
+            const clean = document.createElement('button');
+            clean.type = 'button'; clean.className = 'gallery-btn ghost';
+            clean.textContent = t('Remove labels');
+            clean.addEventListener('click', async () => {
+                if (!confirm(t('Remove the saved language labels for these missing captures?'))) return;
+                await galleryRemoveMissingCaptureEntries(inv);
+            });
+            actions.appendChild(clean);
+            body.appendChild(actions);
+            details.appendChild(body);
+            invalidHost.appendChild(details);
+        }
+    }
+
+    layoutGalleryGrids();
+    updateGallerySelectionBar();
+}
+
+// Grid geometry for the orientation mosaic: a portrait capture spans
+// 1 column × 2 rows, a landscape one spans 2 columns × 1 row (same cell
+// area, so both orientations get the same visual weight). The cell sizes
+// are derived from the current Gallery width so the portrait card keeps
+// its former natural-height look. Spans are set in CSS; the grid uses the
+// default sparse ROW auto-flow. That is the alignment algorithm: when a
+// landscape span no longer fits in the remaining columns, auto-placement
+// starts the next row from column 1 again — so stacked landscapes keep
+// the same column pair (A/B then A/B) instead of drifting to B/C.
+function layoutGalleryGrids() {
+    const grids = document.querySelectorAll('#gallery-groups .gallery-grid');
+    for (const grid of grids) {
+        const width = grid.clientWidth;
+        if (!width || !grid.querySelector('.gallery-card')) continue;
+        const GAP = 8, MIN_CELL = 142, BAND_GAP = 8;
+        const cols = Math.max(2, Math.floor((width + GAP) / (MIN_CELL + GAP)));
+        const cellW = (width - GAP * (cols - 1)) / cols;
+        // iPad groups use square cells (row height = column width), so the
+        // 2×2 block — and therefore the shared corner radius — is square for
+        // both landscape and portrait captures. iPhone groups keep 1.156×.
+        const ipadGrid = !!grid.querySelector('.gallery-card[data-group^="ipad-"]');
+        const cellH = ipadGrid ? cellW : Math.max(70, Math.round(cellW * 1.156));
+        grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+        grid.style.gridAutoRows = cellH + 'px';
+
+        // "Others" (unclassified captures): every image is a 1×1-cell
+        // item. They flow normally in the same grid; the image is contained
+        // in the cell so its long side touches the edge (see CSS).
+        if (grid.dataset.group === 'other') {
+            for (const c of grid.querySelectorAll('.gallery-card')) {
+                c.style.gridColumn = 'span 1';
+                c.style.gridRow = 'span 1';
+            }
+            grid.style.gridAutoFlow = 'row';
+            grid.style.gridTemplateRows = '';
+            continue;
+        }
+
+        // ---- 2-row band packer -------------------------------------
+        // Bands are rows 1-2, 3-4, 5-6, … A portrait card is 1 column ×
+        // 2 rows, so it may only START at an odd row (the top of a band).
+        // A landscape card is 2 columns × 1 row and may only stack
+        // vertically: two landscapes share the same two columns, one in
+        // each row of the band. (Never place a landscape beside another
+        // landscape — that is what caused the staggered mix-up.)
+        const cards = Array.from(grid.querySelectorAll('.gallery-card'));
+        const isLandscape = c => c.dataset.landscape === '1' && c.dataset.tablet !== '1';
+        const isTablet = c => c.dataset.tablet === '1';
+        const remaining = cards.slice();
+        let bandTop = 0; // 0-based top row of the current band (rows 1,4,7,… incl. spacers)
+        let bandsDone = 0;
+        let safety = 0;
+        while (remaining.length && safety++ < cards.length * 4 + 50) {
+            let col = 0;
+            let placed = 0;
+            while (col < cols && remaining.length) {
+                const first = remaining[0];
+                if (!isLandscape(first) && !isTablet(first)) {
+                    first.style.gridColumn = (col + 1) + ' / span 1';
+                    first.style.gridRow = (bandTop + 1) + ' / span 2';
+                    remaining.shift();
+                    col += 1; placed += 1;
+                    continue;
+                }
+                if (col + 2 > cols) {
+                    // No 2-column span left in this band: a portrait needs
+                    // only one column, so use it to finish the band rather
+                    // than leaving a hole and pushing the wide card down.
+                    const pIdx = remaining.findIndex(c => !isLandscape(c) && !isTablet(c));
+                    if (pIdx >= 0) {
+                        const p = remaining[pIdx];
+                        p.style.gridColumn = (col + 1) + ' / span 1';
+                        p.style.gridRow = (bandTop + 1) + ' / span 2';
+                        remaining.splice(pIdx, 1);
+                        col += 1; placed += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if (isTablet(first)) {
+                    // iPad capture: one 2×2-cell block (same cell size as
+                    // the iPhone grid), so it fills the whole band height.
+                    // The image itself is object-fit: contain (see CSS) —
+                    // its long side tops out at the block edge.
+                    first.style.gridColumn = (col + 1) + ' / span 2';
+                    first.style.gridRow = (bandTop + 1) + ' / span 2';
+                    remaining.shift();
+                    col += 2; placed += 1;
+                    continue;
+                }
+                // Landscape: look for another landscape to put directly
+                // underneath in the same two columns.
+                let partnerAt = -1;
+                for (let i = 1; i < remaining.length; i++) {
+                    if (isLandscape(remaining[i])) { partnerAt = i; break; }
+                }
+                first.style.gridColumn = (col + 1) + ' / span 2';
+                first.style.gridRow = (bandTop + 1) + ' / span 1';
+                if (partnerAt >= 0) {
+                    const partner = remaining[partnerAt];
+                    partner.style.gridColumn = (col + 1) + ' / span 2';
+                    partner.style.gridRow = (bandTop + 2) + ' / span 1';
+                    remaining.splice(partnerAt, 1);
+                }
+                remaining.shift();
+                col += 2; placed += 1;
+            }
+            if (!placed) break;
+            bandsDone += 1;
+            bandTop += 3; // 2 content rows + one small separator row
+        }
+
+        // Explicit track heights: each band is two cell rows, with an
+        // extra small blank row BETWEEN bands (after rows 2, 4, 6, …).
+        if (bandsDone > 0) {
+            const tracks = [];
+            for (let b = 0; b < bandsDone; b++) {
+                tracks.push(cellH + 'px', cellH + 'px');
+                if (b < bandsDone - 1) tracks.push(BAND_GAP + 'px');
+            }
+            // If the final band's second (even) row has no card at all,
+            // drop that empty track. Otherwise it leaves a full cell-height
+            // hole before the next category's label.
+            const lastBandBottomRow = bandTop - 1;
+            const bottomOccupied = cards.some(card => {
+                const m = /^(\d+) \/ span (\d+)/.exec(card.style.gridRow || '');
+                if (!m) return false;
+                const start = Number(m[1]), span = Number(m[2]);
+                return start <= lastBandBottomRow && start + span - 1 >= lastBandBottomRow;
+            });
+            if (!bottomOccupied) tracks.pop();
+            grid.style.gridTemplateRows = tracks.join(' ');
+        }
+
+        // Landscape cards: shrink the whole card frame (not just the image
+        // inside it) to the capture's true aspect, then centre it in its
+        // two-column grid slot. The slot/row geometry is unchanged, so the
+        // column-pair alignment is preserved.
+        const infoH = grid.querySelector('.gallery-card-info')?.offsetHeight || 44;
+        const imageH = cellH - 2 - infoH;
+
+        // iPad thumbnail corners: the reference screenshot's screen corner
+        // is ~22.7px on a 1050px-wide display = 2.16% of the square 2×2
+        // block width. Same value for landscape and portrait now.
+        const ipadRadius = Math.round((2 * cellW + GAP) * 0.0216 * 100) / 100;
+        for (const card of grid.querySelectorAll('.gallery-card[data-group^="ipad-"]')) {
+            card.style.setProperty('--gallery-radius', ipadRadius + 'px');
+        }
+        for (const card of grid.querySelectorAll('.gallery-card[data-landscape="1"]:not([data-tablet="1"]):not([data-group="other"])')) {
+            const aspect = parseFloat(card.dataset.aspect) || 2;
+            const maxW = 2 * cellW + GAP;
+            // A little top/bottom cover crop is okay; don't leave the big
+            // side margin around the landscape frame. Target only ~3px
+            // of empty slot per side, then cap at the exact-aspect width
+            // when that is already wider.
+            const exactW = imageH * aspect + 2;
+            const widthPx = Math.min(maxW, Math.max(exactW, maxW - 6));
+            card.style.width = Math.round(widthPx * 100) / 100 + 'px';
+        }
     }
 }
 
@@ -3432,33 +5117,96 @@ function renderGallerySidebar() {
     }
     const summary = document.getElementById('gallery-side-summary');
     if (summary) {
-        const all = galleryAllFiles();
-        summary.textContent = t('{dirs} folders · {n} captures', { dirs: dirs.length, n: all.length });
+        const all = gallerySourceSizeFilteredFiles(galleryAllFiles());
+        summary.textContent = t('{dirs} folders · {n} images', { dirs: dirs.length, n: all.length });
     }
     // also mirror the footer counts onto the toolbar pill
     const pill = document.getElementById('gallery-toolbar-count');
-    if (pill) pill.textContent = t('{n} captures', { n: galleryAllFiles().length });
+    if (pill) pill.textContent = t('{n} images', { n: gallerySourceSizeFilteredFiles(galleryAllFiles()).length });
 }
 
 function renderGalleryAll() {
     renderGalleryDirList();
     renderGalleryGroups();
     renderGallerySidebar();
+    updateGalleryTreeEntryState();
     // The Screenshots workspace's Gallery (former Captures) sidebar reads
     // the same data / classification.
     if (typeof renderLibraryList === 'function') renderLibraryList();
 }
 
 function updateGalleryTreeEntryState() {
-    const entry = document.getElementById('gallery-tree-entry');
-    if (entry) entry.classList.toggle('active', !!galleryActive);
+    for (const name of ['sources', 'images']) {
+        const btn = document.getElementById('gallery-subnav-' + name);
+        if (btn) {
+            const active = !!galleryActive && gallerySubpage === name;
+            btn.classList.toggle('active', active);
+            if (active) btn.setAttribute('aria-current', 'page');
+            else btn.removeAttribute('aria-current');
+        }
+    }
+    for (const name of METADATA_SUBPAGES) {
+        const btn = document.getElementById('metadata-subnav-' + name);
+        if (btn) {
+            const active = !!galleryActive && gallerySubpage === name;
+            btn.classList.toggle('active', active);
+            if (active) btn.setAttribute('aria-current', 'page');
+            else btn.removeAttribute('aria-current');
+        }
+    }
+    const imagesPage = document.getElementById('gallery-images-page');
+    const sourcesPage = document.getElementById('gallery-sources-page');
+    const metadataPage = document.getElementById('metadata-page');
+    if (imagesPage) imagesPage.hidden = gallerySubpage !== 'images';
+    if (sourcesPage) sourcesPage.hidden = gallerySubpage !== 'sources';
+    if (metadataPage) metadataPage.hidden = !isMetadataSubpage(gallerySubpage);
+    document.body.classList.toggle('metadata-mode', !!galleryActive && isMetadataSubpage(gallerySubpage));
+    const imagesTitle = document.getElementById('gallery-images-title');
+    const sourcesTitle = document.getElementById('gallery-sources-title');
+    if (imagesTitle) imagesTitle.textContent = t('Images');
+    if (sourcesTitle) sourcesTitle.textContent = t('Sources');
+    const all = gallerySourceSizeFilteredFiles(galleryAllFiles()).length;
+    const subCount = document.getElementById('gallery-subnav-images-count');
+    if (subCount) subCount.textContent = String(all);
+    const sourceSubCount = document.getElementById('gallery-subnav-sources-count');
+    if (sourceSubCount) {
+        const cachedSourceCount = new Set((_galleryData?.dirs || []).map(d => d.sourceId).filter(Boolean)).size;
+        sourceSubCount.textContent = String(gallerySources().length || cachedSourceCount);
+    }
+    const imagesCount = document.getElementById('gallery-images-count');
+    if (imagesCount) imagesCount.textContent = t('{n} images', { n: all });
+    const sourcesCount = document.getElementById('gallery-sources-count');
+    if (sourcesCount) sourcesCount.textContent = t('{n} sources · {m} images found', { n: gallerySources().length, m: all.toLocaleString() });
+}
+
+// Switching between the two Gallery subpages hides/shows the already-rendered
+// pages (no re-render), so filters, expanded categories and DOM state survive.
+// The centre column is its own scroll container, so keep one scroll offset per
+// subpage and restore it when leaving/returning.
+function setGallerySubpage(subpage) {
+    if (subpage !== 'sources' && !isMetadataSubpage(subpage)) subpage = 'images';
+    if (subpage === gallerySubpage) return;
+    const scroller = document.querySelector('.canvas-area');
+    if (galleryActive && scroller) gallerySubpageScroll[gallerySubpage] = scroller.scrollTop;
+    gallerySubpage = subpage;
+    updateGalleryTreeEntryState();
+    if (isMetadataSubpage(subpage)) renderMetadataPage();
+    if (galleryActive) {
+        if (subpage === 'images' && typeof layoutGalleryGrids === 'function') layoutGalleryGrids();
+        if (scroller) scroller.scrollTop = gallerySubpageScroll[subpage] || 0;
+        if (typeof updatePanelHeader === 'function') updatePanelHeader(subpage);
+    }
 }
 
 function setGalleryMode(on) {
     on = !!on;
     if (on === galleryActive) {
-        if (on) refreshGallery();
+        if (on) { if (isMetadataSubpage(gallerySubpage)) renderMetadataPage(); else refreshGallery(); }
         return;
+    }
+    if (!on) {
+        const scroller = document.querySelector('.canvas-area');
+        if (scroller) gallerySubpageScroll[gallerySubpage] = scroller.scrollTop;
     }
     // Anchor the sidebar-resize pin while the canvas is still visible for
     // entering; for leaving, re-anchor after the layout is restored (the
@@ -3473,7 +5221,17 @@ function setGalleryMode(on) {
         const pv = document.getElementById('preview-popover');
         if (pv && pv.classList.contains('open')) document.getElementById('preview-popover-close')?.click();
         document.getElementById('zoom-preset-menu')?.classList.remove('open');
-        if (typeof updatePanelHeader === 'function') updatePanelHeader('gallery');
+        if (typeof updatePanelHeader === 'function') updatePanelHeader(gallerySubpage);
+        // The grid was rendered while hidden (clientWidth 0), so apply the
+        // cell geometry now that the page is visible.
+        if (typeof layoutGalleryGrids === 'function') layoutGalleryGrids();
+        // Show the gallery chrome (filter, folders, current cards) right
+        // away; refreshGallery() can take a while over many captures and
+        // must not leave a blank page until its scan resolves.
+        renderGalleryAll();
+        if (isMetadataSubpage(gallerySubpage)) renderMetadataPage();
+        const scroller = document.querySelector('.canvas-area');
+        if (scroller) scroller.scrollTop = gallerySubpageScroll[gallerySubpage] || 0;
         refreshGallery();
     } else {
         const activeTab = document.querySelector('.app-toolbar .tab.active')?.dataset.tab || 'background';
@@ -3497,45 +5255,206 @@ async function galleryAddDirs() {
     }
     const paths = (Array.isArray(picked) ? picked : picked ? [picked] : []).filter(Boolean);
     if (!paths.length) return;
-    const current = getGalleryDirs();
-    const seen = new Set(current.map(p => String(p).replace(/[\\/]+$/, '')));
+    const existing = new Set(gallerySources().map(s => String(gallerySourceLocalPath(s.id) || '').replace(/[\\/]+$/, '')));
     let added = 0;
     for (const p of paths) {
         const norm = String(p).replace(/[\\/]+$/, '');
-        if (seen.has(norm)) continue; // no duplicate folder in one project
-        seen.add(norm);
-        current.push(p);
+        if (existing.has(norm)) continue; // no duplicate Source path in one project
+        existing.add(norm);
+        const id = galleryGenUlid();
+        state.gallerySources.push({ id, name: galleryDirName(p), recursive: false, skipDirs: [] });
+        setGallerySourceLocalPath(id, p);
+        if (!state.galleryLabels[id]) state.galleryLabels[id] = {};
         added++;
     }
     if (added) {
-        saveGalleryDirs(current);
+        saveState();
+        if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave();
         await syncGalleryWatcher();
         await refreshGallery();
     }
 }
 
-function galleryRemoveDir(path) {
-    const next = getGalleryDirs().filter(p => p !== path);
-    saveGalleryDirs(next);
+async function galleryRelocateSource(sourceId) {
+    const src = gallerySources().find(s => s.id === sourceId);
+    if (!src || !window.__TAURI__?.dialog?.open) return;
+    let picked;
+    try {
+        picked = await window.__TAURI__.dialog.open({
+            multiple: false, directory: true, title: t('Locate source folder'),
+            defaultPath: gallerySourceLocalPath(sourceId) || undefined
+        });
+    } catch (e) { return; }
+    const path = Array.isArray(picked) ? picked[0] : picked;
+    if (!path) return;
+    setGallerySourceLocalPath(sourceId, path);
+    saveState();
+    if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave();
+    syncGalleryWatcher();
+    refreshGallery();
+}
+
+async function galleryRemoveSource(sourceId) {
+    if (!gallerySources().some(s => s.id === sourceId)) return;
+    // Removing a source from Gallery is an explicit user action: its label
+    // records must go too. Keep them only for externally missing folders so
+    // a reconnected drive can still match its labels again.
+    const prevLabels = JSON.parse(JSON.stringify(state.galleryLabels?.[sourceId] || {}));
+    const labelPaths = Object.keys(prevLabels);
+    if (labelPaths.length) {
+        state.galleryLabels = state.galleryLabels || {};
+        state.galleryLabels[sourceId] = {};
+        let result = { ok: true };
+        try {
+            result = await persistGalleryLabelOperations(
+                labelPaths.map(path => ({ sourceId, path, locale: null })),
+                { [sourceId]: prevLabels }
+            );
+        } catch (e) {
+            console.error('Gallery label removal failed:', e);
+            result = { ok: false };
+        }
+        if (!result.ok) {
+            state.galleryLabels[sourceId] = prevLabels;
+            saveState();
+            await showAppAlert(t('Gallery write conflict — the project labels changed externally. Reload the project and try again.'), 'error');
+            return;
+        }
+    }
+    state.gallerySources = gallerySources().filter(s => s.id !== sourceId);
+    setGallerySourceLocalPath(sourceId, '');
+    if (state.galleryLabels) delete state.galleryLabels[sourceId];
+    gallerySelectedKeys.clear();
+    saveState();
+    if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave();
+    syncGalleryWatcher();
+    refreshGallery();
+}
+function galleryRemoveDir() { /* superseded by galleryRemoveSource */ }
+
+function galleryRenameSource(sourceId) {
+    const src = gallerySources().find(s => s.id === sourceId);
+    if (!src) return;
+    const next = window.prompt(t('Source name'), src.name || '');
+    if (next === null) return;
+    const name = String(next).trim();
+    if (!name) return;
+    src.name = name;
+    saveState();
+    if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave();
+    renderGalleryAll();
+}
+
+async function galleryAddSkippedDirectory(sourceId) {
+    const src = gallerySources().find(s => s.id === sourceId);
+    if (!src || !src.recursive || !window.__TAURI__?.dialog?.open) return;
+    const base = String(gallerySourceLocalPath(sourceId) || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    let picked;
+    try {
+        picked = await window.__TAURI__.dialog.open({
+            multiple: false, directory: true, title: t('Choose a subdirectory to skip'),
+            defaultPath: gallerySourceLocalPath(sourceId) || undefined
+        });
+    } catch (e) { return; }
+    if (!picked) return;
+    let rawPath = String(Array.isArray(picked) ? picked[0] : picked).replace(/\\/g, '/').replace(/\/+$/, '');
+    if (base) {
+        if (rawPath === base) {
+            await showAppAlert(t('Select a subdirectory inside the source folder.'), 'error');
+            return;
+        }
+        if (rawPath.toLowerCase().startsWith(base.toLowerCase() + '/')) rawPath = rawPath.slice(base.length + 1);
+        else {
+            await showAppAlert(t('The skipped directory must be inside this source folder.'), 'error');
+            return;
+        }
+    }
+    let p = galleryNormalizeSkipDir(rawPath);
+    if (!p || p === '.') return;
+    const list = gallerySourceSkipDirs(src);
+    if (list.some(x => x.toLowerCase() === p.toLowerCase())) {
+        await showAppAlert(t('This subdirectory is already skipped.'), 'info');
+        return;
+    }
+    list.push(p);
+    src.skipDirs = list;
+    const scanned = _galleryData?.dirs?.find(d => d.sourceId === sourceId);
+    if (scanned) scanned.skipDirs = list.slice();
+    saveState();
+    if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave();
+    renderGalleryDirList();
+    refreshGallery();
+}
+function galleryRemoveSkippedDirectory(sourceId, path) {
+    const src = gallerySources().find(s => s.id === sourceId);
+    if (!src) return;
+    src.skipDirs = gallerySourceSkipDirs(src).filter(p => p !== path);
+    const scanned = _galleryData?.dirs?.find(d => d.sourceId === sourceId);
+    if (scanned) scanned.skipDirs = src.skipDirs.slice();
+    saveState();
+    if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave();
+    renderGalleryDirList();
+    refreshGallery();
+}
+
+function galleryToggleRecursive(sourceId) {
+    const src = gallerySources().find(s => s.id === sourceId);
+    if (!src) return;
+    src.recursive = !src.recursive;
+    // Keep the in-memory scan row in sync with the checkbox so the local
+    // source card can re-render immediately. Otherwise Skipped Directories
+    // would only appear after the potentially slow directory rescan.
+    const scanned = _galleryData?.dirs?.find(d => d.sourceId === sourceId);
+    if (scanned) scanned.recursive = !!src.recursive;
+    saveState();
+    if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave();
+    renderGalleryDirList();
     syncGalleryWatcher();
     refreshGallery();
 }
 
 async function syncGalleryWatcher() {
     if (!window.__TAURI__) return;
-    const dirs = getGalleryDirs();
+    const sources = gallerySources()
+        .map(s => ({ path: gallerySourceLocalPath(s.id), recursive: !!s.recursive }))
+        .filter(s => s.path);
     try {
-        await window.__TAURI__.core.invoke('set_gallery_watch_dirs', { dirs });
+        await window.__TAURI__.core.invoke('set_gallery_watch_dirs', { sources });
     } catch (e) {
         console.warn('Gallery watcher unavailable:', e);
     }
 }
 
 function initGalleryForCurrentProject() {
-    // Reload the data for the current project (its directory list is keyed
-    // by the project id and not part of the .deer file).
+    materializeDuoFoldStates();
     _galleryData = null;
+    gallerySelectedKeys.clear();
+    gallerySelectMode = false;
+    galleryGroupFilters.clear();
+    gallerySourceSettingsOpen.clear();
+    galleryLastScannedAt = 0;
+    _galleryMissingSeq++;
+    _galleryMissingCaptures = [];
+    libraryLanguageFilter = 'current';
+    gallerySubpage = 'images';
+    gallerySubpageScroll.images = 0;
+    gallerySubpageScroll.sources = 0;
+    gallerySubpageScroll['app-info'] = 0;
+    gallerySubpageScroll['store-listing'] = 0;
+    gallerySubpageScroll.release = 0;
+    metadataSelectedLocale = null;
+    migrateGalleryDirsToSources();
     _galleryScanSeq++;
+    // Show the previous scan immediately; the fresh scan replaces it when
+    // it completes. This avoids a blank "0 images" flash on every launch.
+    const cached = galleryReadScanCache();
+    if (cached) {
+        _galleryData = { dirs: cached.dirs };
+        galleryLastScannedAt = cached.scannedAt || 0;
+        _galleryMissingCaptures = cached.missing;
+        updateGalleryTreeEntryState();
+        renderGalleryAll();
+    }
     syncGalleryWatcher();
     refreshGallery();
     if (galleryActive && typeof updatePanelHeader === 'function') updatePanelHeader('gallery');
@@ -3552,7 +5471,7 @@ function openGalleryLightbox(f) {
     img.alt = f.name || '';
     title.textContent = f.name || '';
     meta.textContent = (f.w && f.h ? `${f.w}×${f.h}` + ' · ' : '') + (f.__dir || f.path || '');
-    if (galleryShowFrame && f.group !== 'other' && galleryFrameAssetFor(f)) {
+    if (galleryShowFrame && galleryFrameAssetFor(f)) {
         galleryFramedImage(f, 1400).then(u => {
             if (_galleryLightboxFile === f && box.classList.contains('open') && u) img.src = u;
         });
@@ -3570,17 +5489,53 @@ function closeGalleryLightbox() {
     if (img) img.removeAttribute('src');
 }
 
+function toggleGalleryShowFrame() {
+    galleryShowFrame = !galleryShowFrame;
+    try { localStorage.setItem('galleryShowDeviceFrame', galleryShowFrame ? '1' : '0'); } catch (e) { /* ignore */ }
+    // Card nodes are cached to avoid image reload flashes on language
+    // changes. The frame toggle changes the image itself, so rebuild these
+    // nodes instead of silently reusing unframed thumbnails.
+    _galleryCardCache.clear();
+    renderGalleryGroups();
+    if (_galleryLightboxFile) openGalleryLightbox(_galleryLightboxFile);
+}
+
 function setupGalleryUI() {
-    const frameToggle = document.getElementById('gallery-frame-toggle');
-    if (frameToggle) {
-        frameToggle.checked = galleryShowFrame;
-        frameToggle.addEventListener('change', () => {
-            galleryShowFrame = !!frameToggle.checked;
-            try { localStorage.setItem('galleryShowDeviceFrame', galleryShowFrame ? '1' : '0'); } catch (e) { /* ignore */ }
-            renderGalleryGroups();
-            if (_galleryLightboxFile) openGalleryLightbox(_galleryLightboxFile);
+    document.getElementById('gallery-folders-toggle')?.addEventListener('click', () => {
+        galleryFoldersCollapsed = !galleryFoldersCollapsed;
+        applyGalleryFoldersCollapsed();
+    });
+    applyGalleryFoldersCollapsed();
+    if (!window.__gallerySourceMenuCloseHandler) {
+        window.__gallerySourceMenuCloseHandler = true;
+        document.addEventListener('click', (e) => {
+            document.querySelectorAll('details.gallery-source-more[open]').forEach(d => {
+                if (!d.contains(e.target)) d.open = false;
+            });
         });
     }
+    document.getElementById('gallery-images-add-dir-btn')?.addEventListener('click', galleryAddDirs);
+    document.getElementById('library-language-filter')?.addEventListener('change', (e) => {
+        libraryLanguageFilter = e.target.value || 'current';
+        renderLibraryList();
+    });
+    document.getElementById('gallery-select-cancel-btn')?.addEventListener('click', () => setGallerySelectMode(false));
+    document.getElementById('gallery-select-all-btn')?.addEventListener('click', gallerySelectAllShown);
+    document.getElementById('gallery-set-lang-btn')?.addEventListener('click', (e) => {
+        const files = galleryAllFiles().filter(f => gallerySelectedKeys.has(galleryLabelKey(f)) && f.labelState !== 'pending');
+        if (!files.length) return;
+        showGalleryLabelMenu(files, e.currentTarget);
+    });
+    document.getElementById('gallery-clear-lang-btn')?.addEventListener('click', async () => {
+        const files = galleryAllFiles().filter(f => gallerySelectedKeys.has(galleryLabelKey(f)) && f.labelState !== 'pending');
+        if (!files.length) return;
+        await setGalleryLanguageForFiles(files, null);
+        gallerySelectedKeys.clear();
+        renderGalleryGroups();
+    });
+    document.addEventListener('pointerdown', (e) => {
+        if (!e.target.closest('.gallery-lang-menu') && !e.target.closest('.gallery-card-lang')) galleryCloseLabelMenu();
+    }, true);
     document.getElementById('gallery-add-dir-btn')?.addEventListener('click', galleryAddDirs);
     document.getElementById('gallery-side-add-btn')?.addEventListener('click', galleryAddDirs);
     document.getElementById('gallery-refresh-btn')?.addEventListener('click', () => refreshGallery());
@@ -3593,13 +5548,30 @@ function setupGalleryUI() {
         if (e.key === 'Escape') closeGalleryLightbox();
     });
     // Clicking anywhere else in the LEFT sidebar (a screenshot / the
-    // Screenshots section / etc.) leaves Gallery and shows the canvas
-    // again. The Gallery entry itself is excluded.
+    // Screenshots section / etc.) leaves an alternate workspace and shows
+    // the canvas again. The non-clickable Gallery/Metadata headings are
+    // excluded so they stay inert.
     document.querySelector('.sidebar:not(.sidebar-right)')?.addEventListener('click', (e) => {
         if (!galleryActive) return;
-        if (e.target.closest('#gallery-tree-entry')) return;
+        if (e.target.closest('#gallery-tree-entry, #metadata-tree-entry')) return;
         setGalleryMode(false);
     });
+
+    // Recompute the mosaic cell geometry when the Gallery column width
+    // changes (window resize / sidebar toggle). Skip no-op notifications.
+    if (typeof ResizeObserver !== 'undefined') {
+        let lastGalleryW = 0;
+        const host = document.getElementById('gallery-groups');
+        if (host) {
+            new ResizeObserver(() => {
+                if (!galleryActive) return;
+                const w = host.clientWidth;
+                if (w === lastGalleryW) return;
+                lastGalleryW = w;
+                layoutGalleryGrids();
+            }).observe(host);
+        }
+    }
 
     // Mouse drag scrolls the Gallery page (the wheel/trackpad path is native
     // once the canvas-area wheel handler bails out in gallery mode). A drag
@@ -3698,14 +5670,38 @@ function renderLibraryGroupHeader(name, count, isOther, groupId) {
     return header;
 }
 
+function galleryLibraryFilteredFiles() {
+    const all = gallerySourceSizeFilteredFiles(galleryAllFiles().filter(f => f.labelState !== 'pending'));
+    if (libraryLanguageFilter === 'all') return all;
+    if (libraryLanguageFilter === 'unassigned') return all.filter(f => f.labelState === 'unassigned');
+    if (libraryLanguageFilter === 'shared') return all.filter(f => f.labelState === 'ok' && f.locale === GALLERY_SHARED_LOCALE);
+    // default: current display language + unassigned + SHARED captures
+    return all.filter(f => f.labelState === 'unassigned' ||
+        (f.labelState === 'ok' && (f.locale === state.currentLanguage || f.locale === GALLERY_SHARED_LOCALE)));
+}
+
 function renderLibraryList() {
     const list = document.getElementById('library-list');
     const folderEl = document.getElementById('library-folder');
     if (!list) return;
-    // Same source as the Gallery workspace: the current project's Gallery
-    // folders + pixel-size classification (empty categories are not shown).
-    const dirs = getGalleryDirs();
-    const files = galleryAllFiles();
+    // Same source as the Gallery workspace, filtered independently for the
+    // canvas sidebar (current language + unassigned by default).
+    const dirs = gallerySources();
+    const allFiles = galleryAllFiles();
+    const files = galleryLibraryFilteredFiles();
+    const sel = document.getElementById('library-language-filter');
+    if (sel) {
+        sel.innerHTML = '';
+        const add = (value, label) => {
+            const o = document.createElement('option');
+            o.value = value; o.textContent = label; sel.appendChild(o);
+        };
+        add('current', t('Current language') + ' + ' + t('Unassigned'));
+        add('all', t('All'));
+        add('shared', t('Universal'));
+        add('unassigned', t('Unassigned'));
+        sel.value = libraryLanguageFilter;
+    }
     if (folderEl) {
         folderEl.textContent = dirs.length
             ? t('{dirs} folders · {n} captures', { dirs: dirs.length, n: files.length })
@@ -3717,8 +5713,12 @@ function renderLibraryList() {
         list.innerHTML = '<p class="library-empty">' + t('No screenshots folder configured.') + '</p>';
         return;
     }
-    if (!files.length) {
+    if (!allFiles.length) {
         list.innerHTML = '<p class="library-empty">' + t('No captures found') + '</p>';
+        return;
+    }
+    if (!files.length) {
+        list.innerHTML = '<p class="library-empty">' + t('No screenshots') + '</p>';
         return;
     }
 
@@ -3756,6 +5756,7 @@ function renderLibraryList() {
                     const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
                     url = URL.createObjectURL(new Blob([view]));
                     _libraryThumbCache.set(f.path, url);
+                    _libraryThumbStamp.set(f.path, f.modified + '|' + (f.size || 0));
                 }
                 thumb.src = url;
             } catch (e) {
@@ -3778,7 +5779,7 @@ function renderLibraryList() {
     };
 
     // Render non-empty groups in the Captures order, "other" last.
-    for (const g of galleryGroupsData().filter(g => g.files.length > 0)) {
+    for (const g of galleryGroupsData(files).filter(g => g.files.length > 0)) {
         const groupEl = document.createElement('div');
         groupEl.className = 'library-group' + (libraryCollapsedGroups.has(g.id) ? ' collapsed' : '');
         groupEl.dataset.group = g.id;
@@ -3857,20 +5858,104 @@ function isDuoFoldedThumbSize(w, h) {
     return Number(w) === 1398 && Number(h) === 2034;
 }
 
-function markDuoFoldedThumb(img) {
-    if (!img || img.tagName !== 'IMG') return;
-    const apply = () => {
-        if (isDuoFoldedThumbSize(img.naturalWidth, img.naturalHeight)) {
-            img.classList.add('duo-folded-thumb');
+function shotCaptureLooksFoldedDuo(shot) {
+    if (!shot) return false;
+    for (const d of (shot.devices || [])) {
+        if (d.deviceClass !== 'iphone-duo') continue;
+        for (const cid of Object.values(d.captures || {})) {
+            const cap = getCaptureById(cid);
+            const w = cap?.width || cap?.image?.width || 0;
+            const h = cap?.height || cap?.image?.height || 0;
+            if (isDuoFoldedThumbSize(w, h)) return true;
         }
-        if (img.naturalWidth && img.naturalHeight) {
-            img.classList.toggle('thumb-portrait', img.naturalHeight > img.naturalWidth);
-            img.classList.toggle('thumb-landscape', img.naturalWidth > img.naturalHeight);
-            img.classList.toggle('thumb-square', img.naturalWidth === img.naturalHeight);
+    }
+    // Legacy single-image screenshots (no device placements yet)
+    const imgs = shot.localizedImages ? Object.values(shot.localizedImages) : [];
+    for (const li of imgs) {
+        if (li?.image && isDuoFoldedThumbSize(li.image.naturalWidth, li.image.naturalHeight)) return true;
+    }
+    return !!shot.image && isDuoFoldedThumbSize(shot.image.naturalWidth, shot.image.naturalHeight);
+}
+
+function shotIsDuoShot(shot) {
+    if (!shot) return state.outputDevice === 'iphone-duo';
+    if ((shot.devices || []).length) return shot.devices.some(d => d.deviceClass === 'iphone-duo');
+    return shot.deviceType === 'iphone-duo' || shot.deviceType === 'iPhone Duo';
+}
+
+function getDuoFoldedForShot(shot) {
+    // Never let the global Duo group fallback bleed into iPhone/iPad/Mac
+    // shots — Duo thumbnails have their own asymmetric corners.
+    if (shot && !shotIsDuoShot(shot)) return false;
+    if (shot && typeof shot.duoFolded === 'boolean') return shot.duoFolded;
+    if (shot && shotCaptureLooksFoldedDuo(shot)) return true;
+    const grp = state.deviceGroups && state.deviceGroups['iphone-duo'];
+    return !!(grp && grp.duoFolded === true);
+}
+
+function materializeDuoFoldStates() {
+    for (const [dev, group] of Object.entries(state.deviceGroups || {})) {
+        if (dev !== 'iphone-duo') continue;
+        for (const shot of (group.screenshots || [])) {
+            if (typeof shot.duoFolded !== 'boolean') shot.duoFolded = getDuoFoldedForShot(shot);
+        }
+    }
+}
+
+function setDuoFolded(folded) {
+    if (state.outputDevice !== 'iphone-duo') return;
+    folded = !!folded;
+    const shot = getCurrentScreenshot();
+    const orientation = folded ? 'portrait' : 'landscape';
+    if (shot) {
+        shot.duoFolded = folded;
+        shot.orientation = orientation;
+    }
+    const group = state.deviceGroups['iphone-duo'];
+    if (group) {
+        // Also update the group default so a newly added screenshot (and
+        // other screenshots that inherit the group) get the right default.
+        group.duoFolded = folded;
+        group.orientation = orientation;
+    }
+    updateCanvasesAfterDuoFoldChange();
+}
+
+function updateCanvasesAfterDuoFoldChange() {
+    // Canvas dims change (1398×2034 <-> 2007×2853), so every dependent
+    // view needs a fresh layout: main canvas, wrappers, and all thumbs.
+    const shot = getCurrentScreenshot();
+    if (shot) _thumbCanvasCache.delete(shot);
+    syncUIWithState();
+    updateCanvas();
+    updateScreenshotList();
+    scheduleThumbnailRefresh(false);
+    saveState();
+}
+
+function markDuoFoldedThumb(el, shot) {
+    if (!el || (el.tagName !== 'IMG' && el.tagName !== 'CANVAS')) return;
+    const apply = () => {
+        el.classList.toggle('duo-thumb', !!shot && shotIsDuoShot(shot));
+        if (el.tagName === 'IMG') {
+            if (isDuoFoldedThumbSize(el.naturalWidth, el.naturalHeight)) el.classList.add('duo-folded-thumb');
+            if (el.naturalWidth && el.naturalHeight) {
+                el.classList.toggle('thumb-portrait', el.naturalHeight > el.naturalWidth);
+                el.classList.toggle('thumb-landscape', el.naturalWidth > el.naturalHeight);
+                el.classList.toggle('thumb-square', el.naturalWidth === el.naturalHeight);
+            }
+        } else {
+            // The live canvas thumbnail has the device canvas dims (e.g.
+            // 2007x2853), not the folded capture size. Ask the shot's
+            // capture pool which Duo state it actually is.
+            el.classList.toggle('duo-folded-thumb', !!shot && getDuoFoldedForShot(shot));
         }
     };
-    if (img.complete && img.naturalWidth) apply();
-    else img.addEventListener('load', apply, { once: true });
+    if (el.tagName === 'IMG' && !(el.complete && el.naturalWidth)) {
+        el.addEventListener('load', apply, { once: true });
+    } else {
+        apply();
+    }
 }
 
 function subsectionIsExpanded(key) {
@@ -3980,7 +6065,7 @@ const PLACEABLE_LABELS = {
 // Match a capture's pixel size to a placeable device. Exact match wins
 // (either orientation); otherwise the closest aspect ratio.
 function matchDeviceClassForCapture(width, height) {
-    if (!width || !height) return 'iphone-di-large';
+    if (!width || !height) return null;
 
     // Known capture sizes resolve explicitly FIRST. Aspect matching alone
     // misleads here: a folded Duo capture (1398 × 2034) is aspect-closer
@@ -3994,6 +6079,7 @@ function matchDeviceClassForCapture(width, height) {
         [1284, 2778, 'iphone-fid-large'], [2778, 1284, 'iphone-fid-large'],
         [2064, 2752, 'ipad-13'], [2752, 2064, 'ipad-13'],
         [1668, 2388, 'ipad-11'], [2388, 1668, 'ipad-11'],
+        [1668, 2420, 'ipad-11'], [2420, 1668, 'ipad-11'],
         [2560, 1600, 'macos-2560x1600'], [1600, 2560, 'macos-2560x1600'],
         [1280, 800, 'mac'], [800, 1280, 'mac'],
         [416, 496, 'apple-watch'], [496, 416, 'apple-watch']
@@ -4002,25 +6088,16 @@ function matchDeviceClassForCapture(width, height) {
         if (width === w && height === h) return cls;
     }
 
-    const exact = PLACEABLE_DEVICES.find(key => {
+    // Otherwise: EXACT known device dimensions only (either orientation).
+    // No aspect-ratio fallback — a resized / arbitrary capture must not be
+    // guessed onto a device. Callers treat null as "no device frame".
+    for (const key of Object.keys(deviceDimensions)) {
         const dd = deviceDimensions[key];
-        return dd && ((dd.width === width && dd.height === height) ||
-                      (dd.width === height && dd.height === width));
-    });
-    if (exact) return exact;
-    const targetAspect = width / height;
-    let best = 'iphone-di-large';
-    let bestDiff = Infinity;
-    PLACEABLE_DEVICES.forEach(key => {
-        const dd = deviceDimensions[key];
-        if (!dd) return;
-        const diff = Math.abs((dd.width / dd.height) - targetAspect);
-        if (diff < bestDiff) {
-            best = key;
-            bestDiff = diff;
-        }
-    });
-    return best;
+        if (!dd) continue;
+        if ((dd.width === width && dd.height === height) ||
+            (dd.width === height && dd.height === width)) return key;
+    }
+    return null;
 }
 
 function currentDeviceDisplayName() {
@@ -4043,11 +6120,6 @@ function buildInactiveGroupItem(device, shot, index) {
     const item = document.createElement('div');
     item.className = 'screenshot-item';
 
-    let langFlagsHtml = '';
-    if (state.projectLanguages.length > 1 && isScreenshotComplete(shot)) {
-        langFlagsHtml = '<span class="screenshot-lang-flags"><span class="screenshot-complete">✓</span></span>';
-    }
-
     // Live thumbnail: same composition pipeline, this group's shot list
     const thumbHtml = `<span class="screenshot-thumb-frame"><canvas class="screenshot-thumb screenshot-thumb-canvas" width="132" height="286"></canvas></span>`;
 
@@ -4062,8 +6134,7 @@ function buildInactiveGroupItem(device, shot, index) {
         ${thumbHtml}
         <div class="screenshot-info">
             <div class="screenshot-name" data-no-i18n>${shot.name || t('Blank Screen')}</div>
-            <div class="screenshot-device">${shot.deviceType}${langFlagsHtml}</div>
-        </div>
+                    </div>
         <div class="screenshot-menu-wrapper">
             <button class="screenshot-menu-btn" title="${t('More options')}">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
@@ -4081,17 +6152,18 @@ function buildInactiveGroupItem(device, shot, index) {
         thumbCanvas2._thumbSource = groupShots(device);
         const baseDims2 = device === 'custom'
             ? { width: state.customWidth || 1290, height: state.customHeight || 2796 }
-            : { ...(deviceDimensions[device] || { width: 1290, height: 2796 }) };
+            : { ...(baseDeviceDimensionsFor(device, shot) || deviceDimensions[device] || { width: 1290, height: 2796 }) };
         const shotOri = (shot.orientation === 'landscape' || shot.orientation === 'portrait')
             ? shot.orientation
             : (group.orientation || dimensionsOrientation(baseDims2));
         thumbCanvas2._thumbDims = orientedCanvasDimensions(baseDims2, shotOri);
+        thumbCanvas2._thumbDevice = device;
         paintCachedThumb(thumbCanvas2, shot);
         // Fresh launch: no in-memory cache — paint the persisted thumb
         // immediately, then the live render replaces it once assets load
         hydrateThumbFromIdb(thumbCanvas2, thumbCacheKey(shot));
     }
-    markDuoFoldedThumb(item.querySelector('.screenshot-thumb'));
+    markDuoFoldedThumb(item.querySelector('.screenshot-thumb'), shot);
 
     item.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -4121,7 +6193,12 @@ const GROUP_ICONS = {
     tablet: '<rect width="16" height="20" x="4" y="2" rx="2" ry="2"/><line x1="12" x2="12.01" y1="18" y2="18"/>',
     laptop: '<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9h16Z"/><path d="M2 19h20"/>',
     watch: '<circle cx="12" cy="12" r="6"/><polyline points="12 10 12 12 13 13"/><path d="m16.13 7.66-.81-4.05a2 2 0 0 0-2-1.61h-2.68a2 2 0 0 0-2 1.61l-.78 4.05"/><path d="m7.88 16.36.8 4a2 2 0 0 0 2 1.61h2.72a2 2 0 0 0 2-1.64l.78-4.05"/>',
-    folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'
+    folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+    folders: '<path d="M20 5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h2.5a1.5 1.5 0 0 1 1.2.6l.6.8a1.5 1.5 0 0 0 1.2.6z"/><path d="M3 8.268a2 2 0 0 0-1 1.738V19a2 2 0 0 0 2 2h11a2 2 0 0 0 1.732-1"/>',
+    images: '<path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16"/><path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2"/><circle cx="13" cy="7" r="1" fill="currentColor"/><rect x="8" y="2" width="14" height="14" rx="2"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    store: '<path d="M15 21v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5"/><path d="M17.774 10.31a1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.451 0 1.12 1.12 0 0 0-1.548 0 2.5 2.5 0 0 1-3.452 0 1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.77-3.248l2.889-4.184A2 2 0 0 1 7 2h10a2 2 0 0 1 1.653.873l2.895 4.192a2.5 2.5 0 0 1-3.774 3.244"/><path d="M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05"/>',
+    tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>'
 };
 
 function createTreeSection(wrap, title) {
@@ -4181,7 +6258,7 @@ function renderDeviceGroup(parent, device, names, sectionEl) {
     const expanded = subsectionIsExpanded(device);
     const name = names[device] || device;
 
-    const header = createGroupHeader(device, name, shots.length, expanded);
+    const header = createGroupHeader(device, name, sidebarDeviceCount(device), expanded);
     header.addEventListener('click', () => {
         // Clicking a device category selects it even when it has no
         // screenshots yet. Only an already-active category toggles.
@@ -4216,72 +6293,221 @@ function renderDeviceGroup(parent, device, names, sectionEl) {
     parent.appendChild(list);
 }
 
-function renderMetaFields(parent) {
-    const body = document.createElement('div');
-    body.className = 'subsection-meta';
-    body.innerHTML = `
-        <div class="meta-field">
-            <label>${t('Name')}</label>
-            <input type="text" data-meta="name" value="${escapeHtmlAttr(state.appMetadata.name)}" placeholder="${t('App name')}">
-        </div>
-        <div class="meta-field">
-            <label>${t('Subtitle')}</label>
-            <input type="text" data-meta="subtitle" value="${escapeHtmlAttr(state.appMetadata.subtitle)}" placeholder="${t('30 characters max')}">
-        </div>
-        <div class="meta-field">
-            <label>${t('Description')}</label>
-            <textarea data-meta="description" rows="4" placeholder="${t('App description')}">${escapeHtmlText(state.appMetadata.description)}</textarea>
-        </div>
-        <div class="meta-field">
-            <label>${t("What's new")}</label>
-            <textarea data-meta="whatsNew" rows="3" placeholder="${t('Release notes')}">${escapeHtmlText(state.appMetadata.whatsNew)}</textarea>
-        </div>
-        <div class="meta-field">
-            <label>${t('Keywords')}</label>
-            <input type="text" data-meta="keywords" value="${escapeHtmlAttr(state.appMetadata.keywords)}" placeholder="${t('keyword1,keyword2')}">
-        </div>
-        <div class="meta-field">
-            <label>${t('App Version')}</label>
-            <input type="text" data-meta="appVersion" value="${escapeHtmlAttr(state.appMetadata.appVersion)}" placeholder="1.0.0">
-        </div>`;
-    body.querySelectorAll('[data-meta]').forEach(input => {
-        input.addEventListener('input', () => {
-            state.appMetadata[input.dataset.meta] = input.value;
+function metadataLocaleForDisplay() {
+    const list = metadataLocaleList();
+    if (!metadataSelectedLocale || !list.includes(metadataSelectedLocale)) {
+        metadataSelectedLocale = list.includes(state.defaultLocale) ? state.defaultLocale : list[0];
+    }
+    return metadataSelectedLocale;
+}
+
+function metadataStoreListingFor(locale) {
+    const am = state.appMetadata;
+    if (!am.storeListings || typeof am.storeListings !== 'object') am.storeListings = {};
+    let sl = am.storeListings[locale];
+    if (!sl || typeof sl !== 'object') sl = am.storeListings[locale] = {};
+    for (const key of ['name', 'subtitle', 'description', 'keywords']) {
+        if (typeof sl[key] !== 'string') sl[key] = '';
+    }
+    return sl;
+}
+
+function metadataMakeField(control, labelText, id) {
+    if (id) control.id = id;
+    const field = document.createElement('div');
+    field.className = 'metadata-field';
+    const label = document.createElement('label');
+    label.className = 'metadata-field-label';
+    label.htmlFor = control.id;
+    label.textContent = labelText;
+    field.append(label, control);
+    return field;
+}
+
+function renderMetadataPage() {
+    if (!isMetadataSubpage(gallerySubpage)) return;
+    const page = document.getElementById('metadata-page');
+    if (!page) return;
+    const title = document.getElementById('metadata-page-title');
+    const titleKey = METADATA_SUBPAGE_TITLE_KEYS[gallerySubpage];
+    if (title) title.textContent = t(titleKey || '');
+
+    const am = state.appMetadata || (state.appMetadata = {});
+    const picker = document.getElementById('metadata-language-picker');
+    const localized = gallerySubpage !== 'app-info';
+    if (picker) picker.hidden = !localized;
+    const langLabel = document.getElementById('metadata-language-label');
+    if (langLabel) langLabel.textContent = t('Localization');
+    let locale = null;
+    if (localized) {
+        locale = metadataLocaleForDisplay();
+        const select = document.getElementById('metadata-language-select');
+        if (select) {
+            select.innerHTML = '';
+            for (const lang of metadataLocaleList()) {
+                const option = document.createElement('option');
+                option.value = lang;
+                option.textContent = getLanguageDisplayName(lang);
+                select.appendChild(option);
+            }
+            select.value = locale;
+            select.onchange = () => {
+                metadataSelectedLocale = select.value;
+                renderMetadataPage();
+            };
+        }
+    }
+
+    const host = document.getElementById('metadata-page-body');
+    if (!host) return;
+    host.innerHTML = '';
+    const form = document.createElement('div');
+    form.className = 'metadata-form';
+
+    if (gallerySubpage === 'app-info') {
+        const info = am.appInfo || (am.appInfo = {});
+        const defs = [
+            ['bundleId', 'Bundle ID', 'com.example.app'],
+            ['sku', 'SKU', ''],
+            ['category', 'App Category', '']
+        ];
+        for (const [key, labelKey, placeholder] of defs) {
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.autocomplete = 'off';
+            input.spellcheck = false;
+            input.value = typeof info[key] === 'string' ? info[key] : '';
+            if (placeholder) input.placeholder = placeholder;
+            input.addEventListener('input', () => { info[key] = input.value; saveState(); });
+            form.appendChild(metadataMakeField(input, t(labelKey), 'metadata-appinfo-' + key));
+        }
+    } else if (gallerySubpage === 'store-listing') {
+        const sl = metadataStoreListingFor(locale);
+        const defs = [
+            ['name', 'App Name', 'App name', 'input'],
+            ['subtitle', 'Subtitle', '30 characters max', 'input'],
+            ['description', 'Description', 'App description', 'textarea'],
+            ['keywords', 'Keywords', 'keyword1,keyword2', 'input']
+        ];
+        for (const [key, labelKey, placeholder, kind] of defs) {
+            const control = document.createElement(kind === 'textarea' ? 'textarea' : 'input');
+            if (kind === 'textarea') control.rows = 7;
+            else { control.type = 'text'; control.autocomplete = 'off'; control.spellcheck = false; }
+            control.value = typeof sl[key] === 'string' ? sl[key] : '';
+            control.placeholder = t(placeholder);
+            control.addEventListener('input', () => {
+                sl[key] = control.value;
+                syncLegacyAppMetadataMirror();
+                saveState();
+            });
+            form.appendChild(metadataMakeField(control, t(labelKey), 'metadata-store-' + key));
+        }
+    } else if (gallerySubpage === 'release') {
+        const rel = am.release || (am.release = { version: '', whatsNew: {} });
+        if (!rel.whatsNew || typeof rel.whatsNew !== 'object') rel.whatsNew = {};
+        if (typeof rel.version !== 'string') rel.version = typeof am.appVersion === 'string' ? am.appVersion : '';
+
+        const versionInput = document.createElement('input');
+        versionInput.type = 'text';
+        versionInput.autocomplete = 'off';
+        versionInput.spellcheck = false;
+        versionInput.value = rel.version;
+        versionInput.placeholder = '1.0.0';
+        versionInput.addEventListener('input', () => {
+            rel.version = versionInput.value;
+            syncLegacyAppMetadataMirror();
             saveState();
         });
-    });
-    parent.appendChild(body);
+        form.appendChild(metadataMakeField(versionInput, t('App Version'), 'metadata-release-version'));
+
+        const notes = document.createElement('textarea');
+        notes.rows = 7;
+        notes.value = typeof rel.whatsNew[locale] === 'string' ? rel.whatsNew[locale] : '';
+        notes.placeholder = t('Release notes');
+        notes.addEventListener('input', () => {
+            rel.whatsNew[locale] = notes.value;
+            syncLegacyAppMetadataMirror();
+            saveState();
+        });
+        form.appendChild(metadataMakeField(notes, t("What's new"), 'metadata-release-whatsnew'));
+    }
+
+    host.appendChild(form);
 }
 
 function renderSubsections(wrap, sectionEl) {
     const names = DEVICE_NAMES;
 
-    // --- Gallery (top-level): switches the centre column to the gallery
-    // workspace. Directory management lives on that page / the inspector. ---
-    const galleryEntry = document.createElement('button');
-    galleryEntry.type = 'button';
+    // --- Gallery heading: a non-selectable section label. Its child
+    // entries Sources and Images are the actual navigation targets. ---
+    const galleryEntry = document.createElement('div');
     galleryEntry.id = 'gallery-tree-entry';
-    galleryEntry.className = 'tree-section-title gallery-tree-entry' + (galleryActive ? ' active' : '');
+    galleryEntry.className = 'tree-section-title gallery-tree-entry';
     galleryEntry.innerHTML = '<span class="gallery-tree-label"></span>';
     galleryEntry.querySelector('.gallery-tree-label').textContent = t('Gallery');
-    galleryEntry.addEventListener('click', (e) => { e.stopPropagation(); setGalleryMode(true); });
     wrap.appendChild(galleryEntry);
 
-    // --- Previews (reserved for a later version) ---
-    const previewsBody = createTreeSection(wrap, t('Previews'));
+    const gallerySubnav = document.createElement('div');
+    gallerySubnav.className = 'gallery-subnav';
+    const makeSubnavIcon = (paths) => {
+        const icon = document.createElement('span');
+        icon.className = 'gallery-subnav-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
+        return icon;
+    };
+    const sourcesNav = document.createElement('button');
+    sourcesNav.type = 'button';
+    sourcesNav.id = 'gallery-subnav-sources';
+    sourcesNav.className = 'gallery-subnav-item';
+    const sourcesNavLabel = document.createElement('span');
+    sourcesNavLabel.className = 'gallery-subnav-label';
+    sourcesNavLabel.textContent = t('Sources');
+    const sourcesNavCount = document.createElement('span');
+    sourcesNavCount.className = 'gallery-subnav-count';
+    sourcesNavCount.id = 'gallery-subnav-sources-count';
+    sourcesNavCount.textContent = String(gallerySources().length);
+    sourcesNav.append(makeSubnavIcon(GROUP_ICONS.folders), sourcesNavLabel, sourcesNavCount);
+    sourcesNav.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (galleryActive) setGallerySubpage('sources');
+        else { gallerySubpage = 'sources'; setGalleryMode(true); }
+    });
+    const imagesNav = document.createElement('button');
+    imagesNav.type = 'button';
+    imagesNav.id = 'gallery-subnav-images';
+    imagesNav.className = 'gallery-subnav-item';
+    const imagesNavLabel = document.createElement('span');
+    imagesNavLabel.className = 'gallery-subnav-label';
+    imagesNavLabel.textContent = t('Images');
+    const imagesNavCount = document.createElement('span');
+    imagesNavCount.className = 'gallery-subnav-count';
+    imagesNavCount.id = 'gallery-subnav-images-count';
+    imagesNavCount.textContent = String(gallerySourceSizeFilteredFiles(galleryAllFiles()).length);
+    imagesNav.append(makeSubnavIcon(GROUP_ICONS.images), imagesNavLabel, imagesNavCount);
+    imagesNav.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (galleryActive) setGallerySubpage('images');
+        else { gallerySubpage = 'images'; setGalleryMode(true); }
+    });
+    gallerySubnav.appendChild(sourcesNav);
+    gallerySubnav.appendChild(imagesNav);
+    wrap.appendChild(gallerySubnav);
+
+    // --- Header & Search (reserved for a later version) ---
+    const previewsBody = createTreeSection(wrap, t('Header & Search'));
     const previewsEmpty = document.createElement('div');
     previewsEmpty.className = 'tree-empty';
     previewsEmpty.textContent = t('Coming soon');
     previewsBody.appendChild(previewsEmpty);
 
-    // --- Screenshots ---
-    const screenshotsBody = createTreeSection(wrap, t('Screenshots'));
+    // --- App Previews & Screenshots ---
+    const screenshotsBody = createTreeSection(wrap, t('App Previews & Screenshots'));
     // Clicking a top-level workspace title selects that workspace: the
     // Screenshots title brings the previous selection/canvas back from
     // another workspace (Gallery).
     const screenshotsTitleEl = screenshotsBody.previousElementSibling;
     if (screenshotsTitleEl) {
-        screenshotsTitleEl.classList.add('tree-section-clickable');
         screenshotsTitleEl.addEventListener('click', () => {
             if (galleryActive) setGalleryMode(false);
         });
@@ -4306,7 +6532,7 @@ function renderSubsections(wrap, sectionEl) {
             (bIndex === -1 ? Number.MAX_SAFE_INTEGER : bIndex);
     });
 
-    const otherCount = otherDevices.reduce((total, device) => total + groupShots(device).length, 0);
+    const otherCount = otherDevices.reduce((total, device) => total + sidebarDeviceCount(device), 0);
     const othersExpanded = subsectionIsExpanded('others');
     const othersHeader = createGroupHeader('others', t('User Defined'), otherCount, othersExpanded);
     othersHeader.addEventListener('click', () => toggleSubsection('others'));
@@ -4321,9 +6547,38 @@ function renderSubsections(wrap, sectionEl) {
         groupList.appendChild(othersList);
     }
 
-    // --- Meta Data (always visible; no accordion) ---
-    const metaBody = createTreeSection(wrap, t('Meta Data'));
-    renderMetaFields(metaBody);
+    // --- Metadata: independent workspace, after App Previews & Screenshots.
+    // Clicking the heading itself does nothing; the subitems are the
+    // navigation targets.
+    const metadataBody = createTreeSection(wrap, t('Metadata'));
+    const metadataTitleEl = metadataBody.previousElementSibling;
+    if (metadataTitleEl) metadataTitleEl.id = 'metadata-tree-entry';
+    const metadataSubnav = document.createElement('div');
+    metadataSubnav.className = 'gallery-subnav metadata-subnav';
+    const metadataNavDefs = [
+        ['app-info', 'App Information', GROUP_ICONS.info],
+        ['store-listing', 'Store Listing', GROUP_ICONS.store],
+        ['release', 'Release', GROUP_ICONS.tag]
+    ];
+    for (const [subpage, titleKey, iconPaths] of metadataNavDefs) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'metadata-subnav-' + subpage;
+        btn.className = 'gallery-subnav-item';
+        const label = document.createElement('span');
+        label.className = 'gallery-subnav-label';
+        label.textContent = t(titleKey);
+        btn.append(makeSubnavIcon(iconPaths), label);
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (galleryActive) setGallerySubpage(subpage);
+            else { gallerySubpage = subpage; setGalleryMode(true); }
+        });
+        metadataSubnav.appendChild(btn);
+    }
+    metadataBody.appendChild(metadataSubnav);
+    updateGalleryTreeEntryState();
+
 }
 
 // Project avatar fallback: first letter/number of the name, or a custom
@@ -4504,7 +6759,10 @@ async function init() {
         applySystemAccent();
         await openDatabase();
         await loadProjectsMeta();
+        primeSidebarStartupCache();
         await loadState();
+        _sidebarCountPreview = null;
+        updateProjectSelector();
         migrateLegacyDefaultGradients();
         syncUIWithState();
         updateCanvas();
@@ -4616,6 +6874,7 @@ function onUiLanguageChanged() {
     updatePopoutsList();
     updateLanguageMenu();
     renderLibraryList();
+    if (isMetadataSubpage(gallerySubpage)) renderMetadataPage();
     if (galleryActive && typeof refreshGallery === 'function') refreshGallery();
     updateSidebarToggleLabel();
 }
@@ -4666,6 +6925,7 @@ function saveState() {
             // shot flips back to the group default on every reload.
             orientation: (s.orientation === 'landscape' || s.orientation === 'portrait')
                 ? s.orientation : undefined,
+            duoFolded: (typeof s.duoFolded === 'boolean') ? s.duoFolded : undefined,
             devices: (s.devices || []).map(d => ({
                 id: d.id,
                 deviceClass: d.deviceClass,
@@ -4693,7 +6953,8 @@ function saveState() {
     Object.keys(state.deviceGroups).forEach(dev => {
         deviceGroupsToSave[dev] = {
             screenshots: serializeScreenshots(state.deviceGroups[dev].screenshots),
-            orientation: getGroupOrientation(dev)
+            orientation: getGroupOrientation(dev),
+            duoFolded: (typeof state.deviceGroups[dev].duoFolded === 'boolean') ? state.deviceGroups[dev].duoFolded : undefined
         };
     });
 
@@ -4712,7 +6973,10 @@ function saveState() {
         customHeight: state.customHeight,
         appMetadata: state.appMetadata || JSON.parse(JSON.stringify(DEFAULT_APP_METADATA)),
         currentLanguage: state.currentLanguage,
+        defaultLocale: state.defaultLocale || state.projectLanguages[0] || 'en-US',
         projectLanguages: state.projectLanguages,
+        gallerySources: state.gallerySources || [],
+        galleryLabels: state.galleryLabels || {},
         defaults: state.defaults,
         contractMap: state.contractMap || null
     };
@@ -4794,6 +7058,7 @@ function loadState() {
                         parsed.deviceGroups = { [dev]: { screenshots: parsed.screenshots } };
                         parsed.outputDevice = dev;
                     }
+                    migrateRecordLocalesToBCP47(parsed);
                     // v4: position values became symmetric (-100..100,
                     // 0 = centered); old values used 50 = centered
                     if ((parsed.formatVersion || 0) < 4) {
@@ -4876,6 +7141,7 @@ function loadState() {
                                     name: s.name || t('Blank Screen'),
                                     deviceType: s.deviceType,
                                     orientation: s.orientation || undefined,
+                                    duoFolded: (typeof s.duoFolded === 'boolean') ? s.duoFolded : undefined,
                                     devices: s.devices,
                                     localizedImages: {},
                                     background: s.background || JSON.parse(JSON.stringify(migratedBackground)),
@@ -4917,6 +7183,7 @@ function loadState() {
                                                     name: s.name,
                                                     deviceType: s.deviceType,
                                                     orientation: s.orientation || undefined,
+                                                    duoFolded: (typeof s.duoFolded === 'boolean') ? s.duoFolded : undefined,
                                                     devices: s.devices,
                                                     localizedImages: localizedImages,
                                                     background: s.background || JSON.parse(JSON.stringify(migratedBackground)),
@@ -4945,8 +7212,8 @@ function loadState() {
                                 img.onload = () => {
                                     // Detect language from filename, default to 'en'
                                     const detectedLang = typeof detectLanguageFromFilename === 'function'
-                                        ? detectLanguageFromFilename(s.name || '')
-                                        : 'en';
+                                        ? toBCP47Locale(detectLanguageFromFilename(s.name || ''))
+                                        : 'en-US';
 
                                     const localizedImages = {};
                                     localizedImages[detectedLang] = {
@@ -5011,8 +7278,11 @@ function loadState() {
                     state.customHeight = parsed.customHeight || 2868;
 
                     // Load global language settings
-                    state.currentLanguage = parsed.currentLanguage || 'en';
-                    state.projectLanguages = parsed.projectLanguages || ['en'];
+                    state.currentLanguage = parsed.currentLanguage || 'en-US';
+                    state.projectLanguages = parsed.projectLanguages || ['en-US'];
+                    state.defaultLocale = parsed.defaultLocale || state.projectLanguages[0] || 'en-US';
+                    state.gallerySources = Array.isArray(parsed.gallerySources) ? parsed.gallerySources : [];
+                    state.galleryLabels = (parsed.galleryLabels && typeof parsed.galleryLabels === 'object') ? parsed.galleryLabels : {};
 
                     // Contract package bookkeeping (stable ULIDs)
                     state.contractMap = parsed.contractMap || null;
@@ -5043,6 +7313,7 @@ function loadState() {
                         state.defaults.screenshot = migratedScreenshot;
                         state.defaults.text = migratedText;
                     }
+                    normalizeAppMetadataInState();
                     // Rebuild device placements + capture slots on whatever
                     // record shape arrived (v5 straight load or legacy adapt)
                     normalizeCaptureStructures();
@@ -5053,6 +7324,12 @@ function loadState() {
                     resetStateToDefaults();
                     updateScreenshotList();
                 }
+                // Startup race: the user may already have opened Gallery
+                // while the state/images were still loading. Rescan once
+                // the project state is ready instead of leaving the empty
+                // page up until another manual refresh.
+                if (galleryActive) setTimeout(() => { if (typeof refreshGallery === 'function') refreshGallery(); }, 0);
+                if (isMetadataSubpage(gallerySubpage)) setTimeout(() => renderMetadataPage(), 0);
                 resolve();
             };
 
@@ -5196,6 +7473,78 @@ const DEFAULT_APP_METADATA = {
     appVersion: '1.0.0'
 };
 
+function metadataLocaleList() {
+    const out = [];
+    const seen = new Set();
+    const add = (lang) => { if (typeof lang === 'string' && lang && !seen.has(lang)) { seen.add(lang); out.push(lang); } };
+    (Array.isArray(state.projectLanguages) ? state.projectLanguages : []).forEach(add);
+    if (state.defaultLocale) add(state.defaultLocale);
+    if (!out.length) add('en-US');
+    return out;
+}
+
+function normalizeAppMetadataInState() {
+    const prev = (state.appMetadata && typeof state.appMetadata === 'object') ? state.appMetadata : {};
+    const str = (v) => typeof v === 'string' ? v : (v == null ? '' : String(v));
+    const locales = metadataLocaleList();
+    const base = state.defaultLocale || locales[0] || 'en-US';
+
+    const rawStores = (prev.storeListings && typeof prev.storeListings === 'object') ? prev.storeListings : null;
+    const storeLocales = new Set(locales);
+    if (rawStores) Object.keys(rawStores).forEach(l => { if (l) storeLocales.add(l); });
+    const storeListings = {};
+    for (const loc of storeLocales) {
+        const cur = rawStores && rawStores[loc] && typeof rawStores[loc] === 'object' ? rawStores[loc] : null;
+        const legacy = (loc === base) ? prev : null;
+        storeListings[loc] = {
+            name: cur ? str(cur.name) : str(legacy?.name),
+            subtitle: cur ? str(cur.subtitle) : str(legacy?.subtitle),
+            description: cur ? str(cur.description) : str(legacy?.description),
+            keywords: cur ? str(cur.keywords) : str(legacy?.keywords)
+        };
+    }
+
+    const rawRelease = (prev.release && typeof prev.release === 'object') ? prev.release : null;
+    const rawNotes = rawRelease && rawRelease.whatsNew && typeof rawRelease.whatsNew === 'object' ? rawRelease.whatsNew : null;
+    const notesLocales = new Set(locales);
+    if (rawNotes) Object.keys(rawNotes).forEach(l => { if (l) notesLocales.add(l); });
+    const whatsNew = {};
+    for (const loc of notesLocales) {
+        if (rawNotes && typeof rawNotes[loc] === 'string') whatsNew[loc] = rawNotes[loc];
+        else if (loc === base && !rawNotes) whatsNew[loc] = str(prev.whatsNew);
+        else whatsNew[loc] = '';
+    }
+    const version = rawRelease && typeof rawRelease.version === 'string'
+        ? rawRelease.version : (typeof prev.appVersion === 'string' ? prev.appVersion : '1.0.0');
+
+    const rawInfo = (prev.appInfo && typeof prev.appInfo === 'object') ? prev.appInfo : null;
+    const appInfo = {
+        bundleId: str(rawInfo ? rawInfo.bundleId : prev.bundleId),
+        sku: str(rawInfo ? rawInfo.sku : prev.sku),
+        category: str(rawInfo ? rawInfo.category : prev.category)
+    };
+
+    state.appMetadata = Object.assign({}, prev, {
+        appInfo, storeListings,
+        release: Object.assign({}, rawRelease || {}, { version, whatsNew })
+    });
+    syncLegacyAppMetadataMirror();
+}
+
+function syncLegacyAppMetadataMirror() {
+    const am = state.appMetadata;
+    if (!am || typeof am !== 'object') return;
+    const base = state.defaultLocale || (state.projectLanguages && state.projectLanguages[0]) || 'en-US';
+    const sl = (am.storeListings && am.storeListings[base]) || {};
+    am.name = typeof sl.name === 'string' ? sl.name : '';
+    am.subtitle = typeof sl.subtitle === 'string' ? sl.subtitle : '';
+    am.description = typeof sl.description === 'string' ? sl.description : '';
+    am.keywords = typeof sl.keywords === 'string' ? sl.keywords : '';
+    const rel = am.release || {};
+    am.appVersion = typeof rel.version === 'string' ? rel.version : '1.0.0';
+    am.whatsNew = (rel.whatsNew && typeof rel.whatsNew[base] === 'string') ? rel.whatsNew[base] : '';
+}
+
 function resetStateToDefaults() {
     state.appMetadata = JSON.parse(JSON.stringify(DEFAULT_APP_METADATA));
     state.deviceGroups = { 'iphone-di-large': { screenshots: [], orientation: 'portrait' } };
@@ -5205,8 +7554,11 @@ function resetStateToDefaults() {
     state.outputDevice = 'iphone-di-large';
     state.customWidth = 1320;
     state.customHeight = 2868;
-    state.currentLanguage = 'en';
-    state.projectLanguages = ['en'];
+    state.currentLanguage = 'en-US';
+    state.projectLanguages = ['en-US'];
+    state.defaultLocale = 'en-US';
+    state.gallerySources = [];
+    state.galleryLabels = {};
     state.defaults = {
         background: {
             type: 'gradient',
@@ -5250,9 +7602,9 @@ function resetStateToDefaults() {
         },
         text: {
             headlineEnabled: true,
-            headlines: { en: '' },
-            headlineLanguages: ['en'],
-            currentHeadlineLang: 'en',
+            headlines: { 'en-US': '' },
+            headlineLanguages: ['en-US'],
+            currentHeadlineLang: 'en-US',
             headlineFont: "-apple-system, BlinkMacSystemFont, 'SF Pro Display'",
             headlineSize: 100,
             headlineWeight: '600',
@@ -5262,7 +7614,7 @@ function resetStateToDefaults() {
             headlineColor: '#ffffff',
             perLanguageLayout: false,
             languageSettings: {
-                en: {
+                'en-US': {
                     headlineSize: 100,
                     subheadlineSize: 50,
                     position: 'top',
@@ -5270,14 +7622,14 @@ function resetStateToDefaults() {
                     lineHeight: 110
                 }
             },
-            currentLayoutLang: 'en',
+            currentLayoutLang: 'en-US',
             position: 'top',
             offsetY: 12,
             lineHeight: 110,
             subheadlineEnabled: false,
-            subheadlines: { en: '' },
-            subheadlineLanguages: ['en'],
-            currentSubheadlineLang: 'en',
+            subheadlines: { 'en-US': '' },
+            subheadlineLanguages: ['en-US'],
+            currentSubheadlineLang: 'en-US',
             subheadlineFont: "-apple-system, BlinkMacSystemFont, 'SF Pro Display'",
             subheadlineSize: 50,
             subheadlineWeight: '400',
@@ -5288,6 +7640,7 @@ function resetStateToDefaults() {
             subheadlineOpacity: 70
         }
     };
+    normalizeAppMetadataInState();
 }
 
 // Switch to a different project
@@ -5441,7 +7794,8 @@ function duplicateScreenshot(index) {
         devices: original.devices, // capture slots keep the same pool ids
         screenshot: original.screenshot,
         text: original.text,
-        overrides: original.overrides
+        overrides: original.overrides,
+        duoFolded: original.duoFolded
     }));
 
     const nameParts = clone.name.split('.');
@@ -5609,8 +7963,8 @@ function syncUIWithState() {
     document.getElementById('frame-opacity-value').textContent = formatValue(ss.frame.opacity) + '%';
 
     // Text
-    const headlineLang = txt.currentHeadlineLang || 'en';
-    const subheadlineLang = txt.currentSubheadlineLang || 'en';
+    const headlineLang = txt.currentHeadlineLang || 'en-US';
+    const subheadlineLang = txt.currentSubheadlineLang || 'en-US';
     const layoutLang = getTextLayoutLanguage(txt);
     const headlineLayout = getEffectiveLayout(txt, headlineLang);
     const subheadlineLayout = getEffectiveLayout(txt, subheadlineLang);
@@ -6331,12 +8685,12 @@ function setupElementCanvasDrag() {
                 anchorY,
                 startCornerY: handle.includes('n') ? rect.y : rect.y + rect.h,
                 startSize: isHeadline
-                    ? getEffectiveLayout(text, text.currentHeadlineLang || 'en').headlineSize
-                    : getEffectiveLayout(text, text.currentSubheadlineLang || 'en').subheadlineSize,
+                    ? getEffectiveLayout(text, text.currentHeadlineLang || 'en-US').headlineSize
+                    : getEffectiveLayout(text, text.currentSubheadlineLang || 'en-US').subheadlineSize,
                 startH: rect.h,
                 lang: isHeadline
-                    ? (text.currentHeadlineLang || 'en')
-                    : (text.currentSubheadlineLang || 'en'),
+                    ? (text.currentHeadlineLang || 'en-US')
+                    : (text.currentSubheadlineLang || 'en-US'),
                 max: isHeadline ? 300 : 200
             };
         } else if (selectedPopoutId) {
@@ -7413,8 +9767,8 @@ function drawPlacementPlaceholder(context, dims, placement) {
 function computeTextBlockRects(text, dims) {
     const headlineEnabled = text.headlineEnabled !== false;
     const subheadlineEnabled = text.subheadlineEnabled || false;
-    const headlineLang = text.currentHeadlineLang || 'en';
-    const subheadlineLang = text.currentSubheadlineLang || 'en';
+    const headlineLang = text.currentHeadlineLang || 'en-US';
+    const subheadlineLang = text.currentSubheadlineLang || 'en-US';
     const layoutLang = getTextLayoutLanguage(text);
     const headlineLayout = getEffectiveLayout(text, headlineLang);
     const subheadlineLayout = getEffectiveLayout(text, subheadlineLang);
@@ -8433,12 +10787,21 @@ function setupEventListeners() {
     // File upload
     fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
 
-    // Add screenshots button
-    document.getElementById('add-screenshots-btn').addEventListener('click', () => fileInput.click());
-
-    // Add blank screen button (and the empty-group centred CTA)
+    // Add Screenshot button (and the empty-group centred CTA)
     const addBlank = () => {
         createNewScreenshot(null, null, t('Blank Screen'), null, state.outputDevice);
+        // New screenshots start with a portrait canvas, except Duo: folded
+        // defaults to portrait and unfolded to landscape.
+        const added = state.screenshots[state.screenshots.length - 1];
+        if (added) {
+            if (state.outputDevice === 'iphone-duo') {
+                const folded = getDuoFoldedForShot(added);
+                added.duoFolded = folded;
+                added.orientation = folded ? 'portrait' : 'landscape';
+            } else {
+                added.orientation = 'portrait';
+            }
+        }
         state.selectedIndex = state.screenshots.length - 1;
         updateScreenshotList();
         syncUIWithState();
@@ -8653,6 +11016,7 @@ function setupEventListeners() {
         // slides in from above instead of only its last few pixels.
         void previewPopover.offsetHeight;
         previewPopover.classList.add('open');
+        centerActivePreviewTile();
     }
 
     async function renderMissingPreviewThumb(miss) {
@@ -8693,9 +11057,17 @@ function setupEventListeners() {
             // selected screenshot's dims (shots in one group can differ).
             const dims = shotThumbCanvasDimensions(shot);
             const { width: pw, height: ph } = popoverTileCssSize(dims);
+            const duoRadii = state.outputDevice === 'iphone-duo'
+                ? canvasCornerRadii('iphone-duo', dims) : null;
 
             const tile = document.createElement('div');
             tile.className = 'preview-tile' + (i === state.selectedIndex ? ' active' : '');
+            if (duoRadii) {
+                // Same silhouette as the canvas mask, scaled to tile CSS px.
+                const f = pw / dims.width;
+                tile.style.setProperty('--preview-tile-radius',
+                    duoRadii.map(r => (r * f).toFixed(2) + 'px').join(' '));
+            }
             tile.title = `${i + 1} · ${shot.name || `Screenshot ${i + 1}`}`;
             tile.dataset.index = i;
             const c = document.createElement('canvas');
@@ -8752,10 +11124,25 @@ function setupEventListeners() {
                 previewStrip.querySelectorAll('.preview-tile').forEach((t, k) => {
                     t.classList.toggle('active', k === index);
                 });
+                centerActivePreviewTile();
             });
         });
 
         sizePreviewStripEdgePadding();
+    }
+
+    // Opening the preview window should put the CURRENT screenshot at the
+    // horizontal centre of the strip. The edge padding above guarantees
+    // every tile (even first/last) can reach the middle, so scroll by the
+    // measured centre delta rather than assuming fixed tile widths.
+    function centerActivePreviewTile() {
+        const active = previewStrip.querySelector('.preview-tile.active');
+        if (!active) return;
+        const stripRect = previewStrip.getBoundingClientRect();
+        const tileRect = active.getBoundingClientRect();
+        const delta = (tileRect.left + tileRect.width / 2) -
+            (stripRect.left + previewStrip.clientWidth / 2);
+        if (Math.abs(delta) > 0.5) previewStrip.scrollLeft += delta;
     }
 
     // Center-mode edge padding: pad both ends so the first/last tile can
@@ -8881,7 +11268,10 @@ function setupEventListeners() {
     // (sidebar resize / window resize).
     if (typeof ResizeObserver !== 'undefined') {
         new ResizeObserver(() => {
-            if (previewOpen) sizePreviewStripEdgePadding();
+            if (previewOpen) {
+                sizePreviewStripEdgePadding();
+                centerActivePreviewTile();
+            }
         }).observe(previewStrip);
     }
 
@@ -9578,6 +11968,11 @@ function setupEventListeners() {
         btn.addEventListener('click', () => setCanvasOrientation(btn.dataset.orientation));
     });
 
+    // iPhone Duo folded/unfolded canvas size (per screenshot)
+    document.querySelectorAll('#duo-fold-selector button').forEach(btn => {
+        btn.addEventListener('click', () => setDuoFolded(btn.dataset.duoFold === '1'));
+    });
+
     // Background type selector
     document.querySelectorAll('#bg-type-selector button').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -9961,7 +12356,7 @@ function setupEventListeners() {
         const text = getTextSettings();
         if (enabled && !text.perLanguageLayout) {
             // Seed all language settings from current global values
-            const languages = new Set([...(text.headlineLanguages || ['en']), ...(text.subheadlineLanguages || ['en'])]);
+            const languages = new Set([...(text.headlineLanguages || ['en-US']), ...(text.subheadlineLanguages || ['en-US'])]);
             if (!text.languageSettings) text.languageSettings = {};
             languages.forEach(lang => {
                 text.languageSettings[lang] = {
@@ -10014,8 +12409,8 @@ function setupEventListeners() {
     // Text settings
     document.getElementById('headline-text').addEventListener('input', (e) => {
         const text = getTextSettings();
-        if (!text.headlines) text.headlines = { en: '' };
-        text.headlines[text.currentHeadlineLang || 'en'] = e.target.value;
+        if (!text.headlines) text.headlines = { 'en-US': '' };
+        text.headlines[text.currentHeadlineLang || 'en-US'] = e.target.value;
         scheduleCanvasRender();
     });
 
@@ -10023,7 +12418,7 @@ function setupEventListeners() {
 
     document.getElementById('headline-size').addEventListener('input', (e) => {
         const text = getTextSettings();
-        const lang = text.currentHeadlineLang || 'en';
+        const lang = text.currentHeadlineLang || 'en-US';
         setTextLanguageValue('headlineSize', parseFloat(e.target.value) || 100, lang);
         updateCanvas();
     });
@@ -10074,14 +12469,14 @@ function setupEventListeners() {
 
     document.getElementById('subheadline-text').addEventListener('input', (e) => {
         const text = getTextSettings();
-        if (!text.subheadlines) text.subheadlines = { en: '' };
-        text.subheadlines[text.currentSubheadlineLang || 'en'] = e.target.value;
+        if (!text.subheadlines) text.subheadlines = { 'en-US': '' };
+        text.subheadlines[text.currentSubheadlineLang || 'en-US'] = e.target.value;
         scheduleCanvasRender();
     });
 
     document.getElementById('subheadline-size').addEventListener('input', (e) => {
         const text = getTextSettings();
-        const lang = text.currentSubheadlineLang || 'en';
+        const lang = text.currentSubheadlineLang || 'en-US';
         setTextLanguageValue('subheadlineSize', parseFloat(e.target.value) || 50, lang);
         updateCanvas();
     });
@@ -10202,6 +12597,7 @@ function switchGlobalLanguage(lang) {
     updateLanguageButton();
     syncUIWithState();
     updateCanvas();
+    if (typeof renderLibraryList === 'function') renderLibraryList();
     saveState();
 }
 
@@ -10210,9 +12606,20 @@ function switchGlobalLanguage(lang) {
 function openLanguagesModal() {
     document.getElementById('language-menu')?.classList.remove('visible');
     try {
+        // Count screenshots that actually have a localized image per language
+        // (used for the "3 screenshots / No screenshots" subtitle on cards).
+        const languageCounts = {};
+        for (const shot of (state.screenshots || [])) {
+            const imgs = shot.localizedImages || {};
+            for (const lang of Object.keys(imgs)) {
+                if (imgs[lang] && imgs[lang].image) languageCounts[lang] = (languageCounts[lang] || 0) + 1;
+            }
+        }
         localStorage.setItem('__languagesWindowInit', JSON.stringify({
             languages: state.projectLanguages.slice(),
-            current: state.currentLanguage
+            current: state.currentLanguage,
+            defaultLocale: state.defaultLocale || state.projectLanguages[0] || 'en-US',
+            languageCounts
         }));
     } catch (e) { /* ignore */ }
     if (window.__TAURI__) {
@@ -10220,7 +12627,7 @@ function openLanguagesModal() {
     } else {
         // Browser preview: plain page window
         window.open('languages.html', 'project-languages',
-            'width=520,height=520,resizable=no');
+            'width=580,height=780,resizable=no');
     }
 }
 
@@ -10243,6 +12650,15 @@ function applyLanguagesWindowResult(raw) {
     if (wanted && state.projectLanguages.includes(wanted) && wanted !== state.currentLanguage) {
         switchGlobalLanguage(wanted);
     }
+    if (typeof payload.defaultLocale === 'string') {
+        const dl = toBCP47Locale(payload.defaultLocale);
+        if (state.projectLanguages.includes(dl)) state.defaultLocale = dl;
+    }
+    if (!state.projectLanguages.includes(state.defaultLocale)) {
+        state.defaultLocale = state.projectLanguages[0] || 'en-US';
+    }
+    normalizeAppMetadataInState();
+    renderMetadataPage();
     updateLanguageMenu();
     saveState();
 }
@@ -10251,20 +12667,21 @@ function addProjectLanguage(lang) {
     if (!lang || state.projectLanguages.includes(lang)) return;
     // The merged "English" add-menu entry is a no-op when the legacy
     // English (UK) variant is already in the project
-    if (lang === 'en' && state.projectLanguages.includes('en-gb')) return;
+    if (lang === 'en-US' && state.projectLanguages.includes('en-GB')) return;
 
     state.projectLanguages.push(lang);
+    normalizeAppMetadataInState();
 
     // Add the language to all screenshots' text settings
     state.screenshots.forEach(screenshot => {
         if (!screenshot.text.headlineLanguages.includes(lang)) {
             screenshot.text.headlineLanguages.push(lang);
-            if (!screenshot.text.headlines) screenshot.text.headlines = { en: '' };
+            if (!screenshot.text.headlines) screenshot.text.headlines = { 'en-US': '' };
             screenshot.text.headlines[lang] = '';
         }
         if (!screenshot.text.subheadlineLanguages.includes(lang)) {
             screenshot.text.subheadlineLanguages.push(lang);
-            if (!screenshot.text.subheadlines) screenshot.text.subheadlines = { en: '' };
+            if (!screenshot.text.subheadlines) screenshot.text.subheadlines = { 'en-US': '' };
             screenshot.text.subheadlines[lang] = '';
         }
     });
@@ -10272,12 +12689,12 @@ function addProjectLanguage(lang) {
     // Also update defaults
     if (!state.defaults.text.headlineLanguages.includes(lang)) {
         state.defaults.text.headlineLanguages.push(lang);
-        if (!state.defaults.text.headlines) state.defaults.text.headlines = { en: '' };
+        if (!state.defaults.text.headlines) state.defaults.text.headlines = { 'en-US': '' };
         state.defaults.text.headlines[lang] = '';
     }
     if (!state.defaults.text.subheadlineLanguages.includes(lang)) {
         state.defaults.text.subheadlineLanguages.push(lang);
-        if (!state.defaults.text.subheadlines) state.defaults.text.subheadlines = { en: '' };
+        if (!state.defaults.text.subheadlines) state.defaults.text.subheadlines = { 'en-US': '' };
         state.defaults.text.subheadlines[lang] = '';
     }
 
@@ -10341,7 +12758,7 @@ function addHeadlineLanguage(lang, flag) {
     const text = getTextSettings();
     if (!text.headlineLanguages.includes(lang)) {
         text.headlineLanguages.push(lang);
-        if (!text.headlines) text.headlines = { en: '' };
+        if (!text.headlines) text.headlines = { 'en-US': '' };
         text.headlines[lang] = '';
         updateHeadlineLanguageUI();
         switchHeadlineLanguage(lang);
@@ -10353,7 +12770,7 @@ function addSubheadlineLanguage(lang, flag) {
     const text = getTextSettings();
     if (!text.subheadlineLanguages.includes(lang)) {
         text.subheadlineLanguages.push(lang);
-        if (!text.subheadlines) text.subheadlines = { en: '' };
+        if (!text.subheadlines) text.subheadlines = { 'en-US': '' };
         text.subheadlines[lang] = '';
         updateSubheadlineLanguageUI();
         switchSubheadlineLanguage(lang);
@@ -10363,7 +12780,7 @@ function addSubheadlineLanguage(lang, flag) {
 
 function removeHeadlineLanguage(lang) {
     const text = getTextSettings();
-    if (lang === 'en') return; // Can't remove default
+    if (lang === (state.defaultLocale || 'en-US')) return; // Can't remove default
 
     const index = text.headlineLanguages.indexOf(lang);
     if (index > -1) {
@@ -10371,7 +12788,7 @@ function removeHeadlineLanguage(lang) {
         delete text.headlines[lang];
 
         if (text.currentHeadlineLang === lang) {
-            text.currentHeadlineLang = 'en';
+            text.currentHeadlineLang = state.defaultLocale || text.headlineLanguages[0] || 'en-US';
         }
 
         updateHeadlineLanguageUI();
@@ -10382,7 +12799,7 @@ function removeHeadlineLanguage(lang) {
 
 function removeSubheadlineLanguage(lang) {
     const text = getTextSettings();
-    if (lang === 'en') return; // Can't remove default
+    if (lang === (state.defaultLocale || 'en-US')) return; // Can't remove default
 
     const index = text.subheadlineLanguages.indexOf(lang);
     if (index > -1) {
@@ -10390,7 +12807,7 @@ function removeSubheadlineLanguage(lang) {
         delete text.subheadlines[lang];
 
         if (text.currentSubheadlineLang === lang) {
-            text.currentSubheadlineLang = 'en';
+            text.currentSubheadlineLang = state.defaultLocale || text.subheadlineLanguages[0] || 'en-US';
         }
 
         updateSubheadlineLanguageUI();
@@ -10431,12 +12848,12 @@ function updateSubheadlineLanguageUI() {
 let currentTranslateTarget = null;
 
 const languageNames = {
-    'en': 'English (US)', 'en-gb': 'English (UK)', 'de': 'German', 'fr': 'French',
-    'es': 'Spanish', 'it': 'Italian', 'pt': 'Portuguese',
-    'nl': 'Dutch', 'ru': 'Russian', 'ja': 'Japanese', 'ko': 'Korean',
-    'zh': 'Chinese (Simplified)', 'zh-tw': 'Chinese (Traditional)', 'ar': 'Arabic',
-    'hi': 'Hindi', 'tr': 'Turkish', 'fi': 'Finnish', 'th': 'Thai',
-    'vi': 'Vietnamese', 'id': 'Indonesian'
+    'en-US': 'English (US)', 'en-GB': 'English (UK)', 'de-DE': 'German', 'fr-FR': 'French',
+    'es-ES': 'Spanish', 'it-IT': 'Italian', 'pt-BR': 'Portuguese',
+    'nl-NL': 'Dutch', 'ru-RU': 'Russian', 'ja-JP': 'Japanese', 'ko-KR': 'Korean',
+    'zh-Hans': 'Chinese (Simplified)', 'zh-Hant': 'Chinese (Traditional)', 'ar-SA': 'Arabic',
+    'hi-IN': 'Hindi', 'tr-TR': 'Turkish', 'fi-FI': 'Finnish', 'th-TH': 'Thai',
+    'vi-VN': 'Vietnamese', 'id-ID': 'Indonesian'
 };
 // Removed from the add menu (and the map above): Portuguese (BR), Polish,
 // Swedish, Danish, Norwegian, Ukrainian. en-gb stays for legacy projects
@@ -10445,7 +12862,8 @@ const languageNames = {
 // UI display name for a content language; zh-CN.js translates the English
 // names above. AI prompts keep using languageNames so the model gets English.
 function getLanguageDisplayName(lang) {
-    return t(languageNames[lang] || String(lang).toUpperCase());
+    const code = toBCP47Locale(lang);
+    return t(languageNames[code] || String(code).toUpperCase());
 }
 
 function openTranslateModal(target) {
@@ -10792,7 +13210,7 @@ function showTranslateConfirmDialog(providerName) {
         overlay.className = 'modal-overlay visible';
 
         // Default to first project language
-        const defaultLang = state.projectLanguages[0] || 'en';
+        const defaultLang = state.projectLanguages[0] || 'en-US';
 
         // Build language options
         const languageOptions = state.projectLanguages.map(lang => {
@@ -11385,7 +13803,12 @@ function applyTheme(preference) {
     // rely on prefers-color-scheme inside their WKWebView, so they read this
     const effective = document.documentElement.dataset.theme ||
         (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    document.documentElement.style.colorScheme = effective;
     localStorage.setItem('effectiveTheme', effective);
+    if (window.__TAURI__?.core?.invoke) {
+        try { window.__TAURI__.core.invoke('set_native_theme', { theme: effective }).catch(() => {}); }
+        catch (e) { /* ignore */ }
+    }
 }
 
 // ===== App-wide UI font scale =====================================
@@ -11459,8 +13882,8 @@ function loadTextUIFromGlobal() {
 
 // Update all text UI elements
 function updateTextUI(text) {
-    const headlineLang = text.currentHeadlineLang || 'en';
-    const subheadlineLang = text.currentSubheadlineLang || 'en';
+    const headlineLang = text.currentHeadlineLang || 'en-US';
+    const subheadlineLang = text.currentSubheadlineLang || 'en-US';
     const layoutLang = getTextLayoutLanguage(text);
     const headlineLayout = getEffectiveLayout(text, headlineLang);
     const subheadlineLayout = getEffectiveLayout(text, subheadlineLang);
@@ -11616,7 +14039,7 @@ async function processDesktopImageFile(fileData) {
             const deviceType = detectDeviceTypeFromDimensions(img.width, img.height);
 
             // Detect language from filename
-            const detectedLang = detectLanguageFromFilename(fileData.name);
+            const detectedLang = toBCP47Locale(detectLanguageFromFilename(fileData.name));
 
             // Check if this is a localized version of an existing screenshot
             const existingIndex = findScreenshotByBaseFilename(fileData.name);
@@ -11677,7 +14100,7 @@ async function processImageFile(file) {
                 const deviceType = detectDeviceTypeFromDimensions(img.width, img.height);
 
                 // Detect language from filename
-                const detectedLang = detectLanguageFromFilename(file.name);
+                const detectedLang = toBCP47Locale(detectLanguageFromFilename(file.name));
 
                 // Check if this is a localized version of an existing screenshot
                 const existingIndex = findScreenshotByBaseFilename(file.name);
@@ -11728,12 +14151,16 @@ async function processImageFile(file) {
 
 function createNewScreenshot(img, src, name, lang, deviceType) {
     const placement = createPlacement(state.outputDevice);
-    const shotOrientation = getGroupOrientation();
+    let shotOrientation = getGroupOrientation();
+    if (state.outputDevice === 'iphone-duo') {
+        // Duo defaults: folded capture -> portrait, unfolded capture -> landscape.
+        shotOrientation = (img && isDuoFoldedThumbSize(img.width, img.height)) ? 'portrait' : 'landscape';
+    }
     const localizedImages = {};
     if (img && src) {
-        const cap = ensureCapture(lang || 'en', src, name, img);
-        if (cap) placement.captures[lang || 'en'] = cap.id;
-        localizedImages[lang || 'en'] = {
+        const cap = ensureCapture(lang || 'en-US', src, name, img);
+        if (cap) placement.captures[lang || 'en-US'] = cap.id;
+        localizedImages[lang || 'en-US'] = {
             image: img,
             src: src,
             name: name
@@ -11896,7 +14323,7 @@ function thumbCacheKey(shot) {
         const s = d.screenshot || {};
         return `${caps}|${d.renderMode || 'model'}|${d.deviceClass || ''}|${s.orientation || ''}|${Math.round(s.scale || 0)}|${Math.round(s.rotation || 0)}`;
     });
-    return `v1|${shot.orientation || ''}|${shot.id || shot.name || 'shot'}|${parts.join(';')}`;
+    return `v1|${shot.orientation || ''}|duo:${getDuoFoldedForShot(shot) ? 'F' : 'U'}|${shot.id || shot.name || 'shot'}|${parts.join(';')}`;
 }
 
 function idbSaveThumb(key, dataUrl) {
@@ -11989,7 +14416,7 @@ function refreshScreenshotThumbnails(selectedOnly = false) {
             }
             if (selectedOnly === true && !isActive) return; // not this row
             // Full pipeline render (real content change on this row)
-            renderScreenshotToCanvas(idx, off, offCtx, dims, 1, src);
+            renderScreenshotToCanvas(idx, off, offCtx, dims, 1, src, cv._thumbDevice);
             stashPopoverThumb(key, off, dims);    // preview strip cache
             const cached = cachedThumbCanvas(shot, dims);
             const cc = cached.getContext('2d');
@@ -12127,10 +14554,6 @@ function updateScreenshotList(selectionOnlyRefresh = false) {
         `;
 
         // Live thumbnail: a canvas that mirrors the centre composition
-        let langFlagsHtml = '';
-        if (state.projectLanguages.length > 1 && isComplete) {
-            langFlagsHtml = '<span class="screenshot-lang-flags"><span class="screenshot-complete">✓</span></span>';
-        }
         const thumbHtml = `<span class="screenshot-thumb-frame"><canvas class="screenshot-thumb screenshot-thumb-canvas" width="132" height="286"></canvas></span>`;
 
         item.innerHTML = `
@@ -12144,7 +14567,6 @@ function updateScreenshotList(selectionOnlyRefresh = false) {
             ${thumbHtml}
             <div class="screenshot-info">
                 <div class="screenshot-name" data-no-i18n>${screenshot.name}</div>
-                <div class="screenshot-device">${isTransferTarget ? t('Click source to copy style') : screenshot.deviceType}${langFlagsHtml}</div>
             </div>
             ${buttonsHtml}
         `;
@@ -12154,10 +14576,11 @@ function updateScreenshotList(selectionOnlyRefresh = false) {
             thumbCanvas._thumbIndex = index;
             // Per-screenshot oriented dims (not the selected shot's!)
             thumbCanvas._thumbDims = shotThumbCanvasDimensions(screenshot);
+            thumbCanvas._thumbDevice = state.outputDevice;
             paintCachedThumb(thumbCanvas, screenshot);  // already per-shot oriented
             hydrateThumbFromIdb(thumbCanvas, thumbCacheKey(screenshot));
         }
-        markDuoFoldedThumb(item.querySelector('.screenshot-thumb'));
+        markDuoFoldedThumb(item.querySelector('.screenshot-thumb'), screenshot);
 
         // Drag and drop handlers
         item.addEventListener('dragstart', (e) => {
@@ -12423,6 +14846,7 @@ function updateScreenshotList(selectionOnlyRefresh = false) {
 
     // Update project selector to reflect current screenshot count
     updateProjectSelector();
+    gallerySaveSidebarCountsCache();
 }
 
 function cancelTransfer() {
@@ -12662,8 +15086,16 @@ function updateGradientStopsUI() {
     });
 }
 
-function baseDeviceDimensionsFor(device) {
+function baseDeviceDimensionsFor(device, shot) {
     if (device === 'custom') return { width: state.customWidth, height: state.customHeight };
+    if (device === 'iphone-duo') {
+        // Use the frame's outer aspect (not the screen-opening resolution):
+        // then the device fills the canvas in both states and the unfolded
+        // canvas is larger in both width and height.
+        return getDuoFoldedForShot(shot)
+            ? { width: 1574, height: 2194 }
+            : { width: 2247, height: 3093 };
+    }
     return deviceDimensions[device];
 }
 
@@ -12677,6 +15109,7 @@ function dimensionsOrientation(dims) {
 function getGroupOrientation(device = state.outputDevice) {
     const stored = state.deviceGroups?.[device]?.orientation;
     if (stored === 'portrait' || stored === 'landscape') return stored;
+    if (device === 'iphone-duo') return getDuoFoldedForShot(getCurrentScreenshot()) ? 'portrait' : 'landscape';
     const base = baseDeviceDimensionsFor(device) || deviceDimensions['iphone-di-large'];
     return dimensionsOrientation(base);
 }
@@ -12705,15 +15138,16 @@ function orientedCanvasDimensions(baseDims, orientation) {
 // drawing, so canvas view, thumbnails and exports share the shape.
 function canvasCornerRadii(device, dims) {
     if (device !== 'iphone-duo') return null;
-    // The two Duo canvases share a portrait aspect (0.687 folded vs 0.703
-    // unfolded) — tell them apart by width (1398 vs 2007).
-    if (dims.width >= 1500) {
-        // Unfolded: all four corners, big round.
-        const r = Math.round(dims.width * 0.115);
-        return [r, r, r, r];
-    }
-    // Folded: hinge edge (left) stays tight, free edge (right) is rounded.
-    const r = Math.round(dims.width * 0.115);
+    // Same absolute corner radius in both fold states (previously the
+    // unfolded canvas used 231px, visibly larger than folded's 161px).
+    const r = Math.round(1398 * 0.115);
+    // Folded outer dims are 1574×2194; unfolded is 2247×3093 (and after
+    // orientation rotation the same short-edge values stay: 1574 vs 2247).
+    // Threshold 1900 keeps folded's asymmetric hinge silhouette after the
+    // move from screen-opening dims to frame-outer dims.
+    const folded = Math.min(dims.width, dims.height) < 1900;
+    if (!folded) return [r, r, r, r];
+    if (dims.width > dims.height) return [24, 24, r, r]; // rotated folded
     return [24, r, r, 24];
 }
 
@@ -12730,14 +15164,14 @@ function applyCanvasCornerMask(ctx, device, dims) {
 }
 
 function getCanvasDimensions() {
-    return orientedCanvasDimensions(baseDeviceDimensionsFor(state.outputDevice), getCanvasOrientation());
+    return orientedCanvasDimensions(baseDeviceDimensionsFor(state.outputDevice, getCurrentScreenshot()), getCanvasOrientation());
 }
 
 // Per-shot canvas dims (its own orientation, not the selected shot's) used
 // by the sidebar rows and the preview-strip tiles alike, so both agree
 // with the thumbnail cache rendered for that shot.
 function shotThumbCanvasDimensions(shot) {
-    const base = baseDeviceDimensionsFor(state.outputDevice) ||
+    const base = baseDeviceDimensionsFor(state.outputDevice, shot) ||
         { width: 1290, height: 2796 };
     const ori = shot && (shot.orientation === 'portrait' || shot.orientation === 'landscape')
         ? shot.orientation
@@ -12775,6 +15209,20 @@ function updateCanvasOrientationUI() {
     const orientation = getCanvasOrientation();
     selector.querySelectorAll('button[data-orientation]').forEach(btn => {
         const active = btn.dataset.orientation === orientation;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+}
+
+function updateDuoFoldUI() {
+    const control = document.getElementById('duo-fold-control');
+    if (!control) return;
+    const isDuo = state.outputDevice === 'iphone-duo';
+    control.style.display = isDuo ? '' : 'none';
+    if (!isDuo) return;
+    const folded = getDuoFoldedForShot(getCurrentScreenshot());
+    document.querySelectorAll('#duo-fold-selector button').forEach(btn => {
+        const active = (btn.dataset.duoFold === '1') === folded;
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
@@ -12833,9 +15281,10 @@ function updateCanvas() {
     // the size dropdown moved into the export window)
     const statusDevice = document.getElementById('statusbar-device');
     if (statusDevice) {
-        statusDevice.textContent = currentDeviceDisplayName();
+        statusDevice.textContent = workspaceStatusLabel();
     }
     updateCanvasOrientationUI();
+    updateDuoFoldUI();
     updateMockupAddButton();
 
     // Scale for preview — fit the actually available canvas-area height
@@ -12865,9 +15314,28 @@ function updateCanvas() {
     // Still independent of the centre column width (sidebar drags must not
     // rescale the canvas). The only place allowed to look at the column
     // width is the explicit "Fit Window" zoom preset (canvasFitZoom).
-    const scale = maxPreviewHeight / Math.max(dims.width, dims.height);
+    // Duo fold/unfold share one 100% display scale: use the folded display's
+    // long edge (2034) as the basis for both states. Otherwise normalizing
+    // each canvas's own longest edge to 700 made unfolded the same *area*
+    // as folded despite its 2x source dimensions.
+    const scaleBasis = state.outputDevice === 'iphone-duo'
+        ? 2194
+        : Math.max(dims.width, dims.height);
+    // At 100%, Duo is shown at 80% of the previous fitted size. The same
+    // basis for folded/unfolded keeps their display area ratio at ~2×.
+    const scale = (maxPreviewHeight / scaleBasis) * (state.outputDevice === 'iphone-duo' ? 0.8 : 1);
     canvas.style.width = (dims.width * scale) + 'px';
     canvas.style.height = (dims.height * scale) + 'px';
+    // The wrapper paints the drop shadow, so its border-radius must follow
+    // the same per-corner silhouette as the bitmap mask. A fixed 8px
+    // radius leaves a small-corner shadow ghost behind Duo's cut corners.
+    if (canvasWrapper) {
+        const wr = canvasCornerRadii(state.outputDevice, dims);
+        canvasWrapper.classList.toggle('duo-canvas', !!wr);
+        canvasWrapper.style.borderRadius = wr
+            ? wr.map(r => (r * scale).toFixed(2) + 'px').join(' ')
+            : '';
+    }
     // A dims change (orientation / device / size) re-anchors the pin to
     // the new layout; sidebar drags don't change dims so the pin holds.
     const dimsPinKey = dims.width + 'x' + dims.height;
@@ -13033,7 +15501,7 @@ function currentGroupTypeLabel() {
     return DEVICE_NAMES[dev] || dev;
 }
 
-function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewScale, source) {
+function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewScale, source, device) {
     const screenshot = (source || state.screenshots)[index];
     if (!screenshot) return;
 
@@ -13110,7 +15578,7 @@ function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewS
     // Elements above text
     drawElementsToContext(targetCtx, dims, elements, 'above-text');
     // Duo canvas silhouette (alpha mask on everything drawn so far)
-    applyCanvasCornerMask(targetCtx, state.outputDevice, dims);
+    applyCanvasCornerMask(targetCtx, device || state.outputDevice, dims);
 }
 
 function drawBackgroundToContext(context, dims, bg) {
@@ -13376,8 +15844,8 @@ function drawTextToContext(context, dims, txt) {
     const headlineEnabled = txt.headlineEnabled !== false;
     const subheadlineEnabled = txt.subheadlineEnabled || false;
 
-    const headlineLang = txt.currentHeadlineLang || 'en';
-    const subheadlineLang = txt.currentSubheadlineLang || 'en';
+    const headlineLang = txt.currentHeadlineLang || 'en-US';
+    const subheadlineLang = txt.currentSubheadlineLang || 'en-US';
     const layoutLang = getTextLayoutLanguage(txt);
     const headlineLayout = getEffectiveLayout(txt, headlineLang);
     const subheadlineLayout = getEffectiveLayout(txt, subheadlineLang);
@@ -13954,7 +16422,8 @@ function switchDeviceGroup(device) {
         // portrait, Mac landscape) — the user can flip it per group after
         state.deviceGroups[device] = {
             screenshots: [],
-            orientation: dimensionsOrientation(baseDeviceDimensionsFor(device))
+            // Duo opens in its unfolded (landscape) canvas by default.
+            orientation: device === 'iphone-duo' ? 'landscape' : dimensionsOrientation(baseDeviceDimensionsFor(device))
         };
     }
     state.screenshots = state.deviceGroups[device].screenshots;

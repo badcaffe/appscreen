@@ -1,6 +1,19 @@
 <!DOCTYPE html>
 <html>
 <head>
+    <script>
+        // Resolve the theme before any styles paint. Child windows share the
+        // main window's localStorage but do not get the main preload script.
+        (function () {
+            var pref = 'auto', stored = '';
+            try { pref = localStorage.getItem('themePreference') || 'auto'; stored = localStorage.getItem('effectiveTheme') || ''; } catch (e) {}
+            var theme = (pref === 'light' || pref === 'dark') ? pref : stored;
+            if (theme !== 'light' && theme !== 'dark') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            document.documentElement.dataset.theme = theme;
+            document.documentElement.style.colorScheme = theme;
+        })();
+    </script>
+
     <meta charset="UTF-8">
     <title>About DeerWorks</title>
     <style>

@@ -26,6 +26,14 @@ function docExt(doc) {
     return (e && (e.deerworks || e.shotsuno)) || {};
 }
 
+function cleanGallerySizeFilter(sf) {
+    if (!sf || typeof sf !== 'object') return null;
+    const out = {};
+    for (const k of ['minWidth', 'maxWidth', 'minHeight', 'maxHeight']) {
+        if (Number.isInteger(sf[k]) && sf[k] >= 0) out[k] = sf[k];
+    }
+    return Object.keys(out).length ? out : null;
+}
 function deerWorksEngine() {
     const e = global.DeerWorksEngine || (typeof window !== 'undefined' && window.DeerWorksEngine);
     if (!e) throw new Error('DeerWorksEngine not loaded');
@@ -109,10 +117,21 @@ function languagesOf(record) {
     return [...langs].sort();
 }
 
-function baseReferenceDims(record, dev) {
+function baseReferenceDims(record, dev, shot) {
     const engine = deerWorksEngine();
     if (dev === 'custom') {
         return { width: record.customWidth || 1290, height: record.customHeight || 2796 };
+    }
+    if (dev === 'iphone-duo') {
+        let folded = shot && typeof shot.duoFolded === 'boolean' ? shot.duoFolded : null;
+        if (folded === null) {
+            const group = record.deviceGroups && record.deviceGroups[dev];
+            if (group && typeof group.duoFolded === 'boolean') folded = group.duoFolded;
+        }
+        // Frame outer aspect: keeps device and canvas geometry aligned.
+        return folded === true
+            ? { width: 1574, height: 2194 }
+            : { width: 2247, height: 3093 };
     }
     const dims = engine.DEVICE_REGISTRY[dev];
     if (dims && dims.width > 0) return { width: dims.width, height: dims.height };
@@ -148,7 +167,7 @@ function shotOrientation(record, dev, shot) {
 }
 
 function referenceDimsForShot(record, dev, shot) {
-    const base = baseReferenceDims(record, dev);
+    const base = baseReferenceDims(record, dev, shot);
     const orientation = shotOrientation(record, dev, shot);
     const natural = base.width > base.height ? 'landscape' : 'portrait';
     if (orientation !== natural) return { width: base.height, height: base.width };
@@ -173,6 +192,24 @@ function groupOrientations(record) {
     const out = {};
     for (const dev of Object.keys(record.deviceGroups || {})) {
         out[dev] = groupOrientation(record, dev);
+    }
+    return out;
+}
+
+function shotDuoFoldedMap(record) {
+    const out = {};
+    for (const dev of Object.keys(record.deviceGroups || {})) {
+        (record.deviceGroups[dev].screenshots || []).forEach((shot, i) => {
+            if (typeof shot.duoFolded === 'boolean') out[`${dev}/${i}`] = shot.duoFolded;
+        });
+    }
+    return out;
+}
+
+function groupDuoFoldedMap(record) {
+    const out = {};
+    for (const dev of Object.keys(record.deviceGroups || {})) {
+        if (typeof record.deviceGroups[dev].duoFolded === 'boolean') out[dev] = record.deviceGroups[dev].duoFolded;
     }
     return out;
 }
@@ -218,7 +255,7 @@ async function serializeProject(record, meta) {
         formatVersion: 1,
         projectId: map.projectId,
         createdAt: (meta && meta.fileCreatedAt) || map.createdAt || isoNow(),
-        defaultLocale: (record.projectLanguages && record.projectLanguages[0]) || 'en',
+        defaultLocale: record.defaultLocale || (record.projectLanguages && record.projectLanguages[0]) || 'en-US',
         extensions: {
             deerworks: {
                 legacyId: record.id || null,
@@ -226,12 +263,14 @@ async function serializeProject(record, meta) {
                 appMetadata: record.appMetadata || {},
                 defaults: record.defaults || {},
                 outputDevice: record.outputDevice || 'iphone-di-large',
-                currentLanguage: record.currentLanguage || 'en',
+                currentLanguage: record.currentLanguage || 'en-US',
                 selectedIndex: typeof record.selectedIndex === 'number' ? record.selectedIndex : 0,
                 customWidth: record.customWidth || null,
                 customHeight: record.customHeight || null,
                 canvasOrientations: groupOrientations(record),
-                shotOrientations: shotOrientations(record)
+                shotOrientations: shotOrientations(record),
+                shotDuoFolded: shotDuoFoldedMap(record),
+                groupDuoFolded: groupDuoFoldedMap(record)
             }
         }
     };
@@ -345,7 +384,7 @@ async function serializeProject(record, meta) {
 
             const text = shot.text || {};
             const layout = (text.perLanguageLayout && text.languageSettings &&
-                text.languageSettings[text.currentLayoutLang || 'en']) || text;
+                text.languageSettings[text.currentLayoutLang || 'en-US']) || text;
             const topOffset = typeof layout.offsetY === 'number' ? layout.offsetY : 12;
             const headlineH = Math.round(dims.height * 0.12);
             const subheadH = Math.round(dims.height * 0.08);
@@ -593,6 +632,30 @@ async function serializeProject(record, meta) {
         }
     }
 
+    // ---- Gallery sources + per-source language labels (optional) ----
+    const gSources = Array.isArray(record.gallerySources) ? record.gallerySources : [];
+    const gLabels = (record.galleryLabels && typeof record.galleryLabels === 'object') ? record.galleryLabels : {};
+    const gLabelSources = new Set([...gSources.map(s => s.id), ...Object.keys(gLabels)]);
+    if (gSources.length || gLabelSources.size) {
+        docs['Gallery/sources.json'] = {
+            sources: gSources
+                .map(s => { const out = { id: s.id, name: s.name || 'Source', recursive: !!s.recursive }; if (Array.isArray(s.skipDirs) && s.skipDirs.length) out.skipDirs = s.skipDirs.slice(); const sf = cleanGallerySizeFilter(s.sizeFilter); if (sf) out.sizeFilter = sf; return out; })
+                .sort((a, b) => a.id.localeCompare(b.id))
+        };
+        for (const sid of [...gLabelSources].sort()) {
+            const labels = gLabels[sid] || {};
+            const items = Object.entries(labels)
+                .filter(([, v]) => v && typeof v.locale === 'string')
+                .map(([path, v]) => {
+                    const item = { path, locale: v.locale };
+                    if (v.contentHash) item.contentHash = v.contentHash;
+                    return item;
+                })
+                .sort((a, b) => a.path.localeCompare(b.path));
+            docs[`Gallery/labels/${sid}.json`] = { sourceId: sid, items };
+        }
+    }
+
     return { docs, binaries, contractMap: map };
 }
 
@@ -675,7 +738,8 @@ function deserializePackage(project, binaries) {
         customWidth: mx.customWidth || 1290,
         customHeight: mx.customHeight || 2796,
         appMetadata: mx.appMetadata || {},
-        currentLanguage: mx.currentLanguage || (index.set[0] ? index.set[0].locale : 'en'),
+        currentLanguage: mx.currentLanguage || (index.set[0] ? index.set[0].locale : 'en-US'),
+        defaultLocale: manifest.defaultLocale || 'en-US',
         projectLanguages: Object.keys(index.strings).sort(),
         defaults: clone(defaults) || {},
         name: mx.name || 'Project'
@@ -845,6 +909,36 @@ function deserializePackage(project, binaries) {
             record.deviceGroups[dev] = { screenshots: [], orientation: ori };
         }
     }
+
+    // Restore per-shot / per-group Duo folded state.
+    const shotDuoFold = mx.shotDuoFolded || {};
+    for (const [dev, group] of Object.entries(record.deviceGroups || {})) {
+        (group.screenshots || []).forEach((shot, i) => {
+            const v = shotDuoFold[`${dev}/${i}`];
+            if (typeof v === 'boolean') shot.duoFolded = v;
+        });
+    }
+    const groupDuoFold = mx.groupDuoFolded || {};
+    for (const [dev, v] of Object.entries(groupDuoFold)) {
+        if (typeof v === 'boolean' && record.deviceGroups[dev]) record.deviceGroups[dev].duoFolded = v;
+    }
+
+    // Gallery sources/labels (v2.1) — optional for old packages.
+    record.gallerySources = project.gallerySources
+        ? (project.gallerySources.doc.sources || []).map(s => { const out = { id: s.id, name: s.name, recursive: !!s.recursive }; if (Array.isArray(s.skipDirs) && s.skipDirs.length) out.skipDirs = s.skipDirs.slice(); const sf = cleanGallerySizeFilter(s.sizeFilter); if (sf) out.sizeFilter = sf; return out; })
+        : [];
+    const labelMap = {};
+    for (const entry of (project.galleryLabels || [])) {
+        const srcId = entry.doc.sourceId;
+        if (!labelMap[srcId]) labelMap[srcId] = {};
+        for (const item of (entry.doc.items || [])) {
+            labelMap[srcId][item.path] = item.contentHash
+                ? { locale: item.locale, contentHash: item.contentHash }
+                : { locale: item.locale };
+        }
+    }
+    record.galleryLabels = labelMap;
+    record.defaultLocale = manifest.defaultLocale || record.defaultLocale || 'en-US';
 
     return { record, contractMap: map };
 }

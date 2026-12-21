@@ -258,20 +258,27 @@ fn set_watch_dir(
     Ok(())
 }
 
-// Watches every folder of the current project's Gallery (flat, non-
-// recursive — same as the list_directory_images scan). Any change emits
-// "gallery-changed" and the frontend re-scans the (small) list.
+// Watches every folder of the current project's Gallery (recursively only
+// when the Source asks for it). Any change emits "gallery-changed" and the
+// frontend re-scans the (small) list.
+#[derive(serde::Deserialize)]
+struct GalleryWatchSource {
+    path: String,
+    #[serde(default)]
+    recursive: bool,
+}
+
 #[tauri::command]
 fn set_gallery_watch_dirs(
     app: tauri::AppHandle,
     state: tauri::State<'_, WatchState>,
-    dirs: Vec<String>,
+    sources: Vec<GalleryWatchSource>,
 ) -> Result<(), String> {
     use notify::Watcher;
 
     // Stop the previous project's watcher, if any.
     *state.watcher.lock().unwrap() = None;
-    if dirs.is_empty() {
+    if sources.is_empty() {
         return Ok(());
     }
 
@@ -302,12 +309,13 @@ fn set_gallery_watch_dirs(
     })
     .map_err(|e| e.to_string())?;
 
-    for dir in &dirs {
-        let p = std::path::Path::new(dir);
+    for src in &sources {
+        let p = std::path::Path::new(&src.path);
         if p.is_dir() {
             // A single inaccessible folder must not kill the watcher for
             // the other folders; the frontend marks it as missing.
-            let _ = watcher.watch(p, notify::RecursiveMode::NonRecursive);
+            let mode = if src.recursive { notify::RecursiveMode::Recursive } else { notify::RecursiveMode::NonRecursive };
+            let _ = watcher.watch(p, mode);
         }
     }
 
@@ -332,45 +340,80 @@ fn save_project_file(path: String, contents: String) -> Result<(), String> {
 struct DirImage {
     name: String,
     path: String,
+    rel: String,
     modified: u64,
+    size: u64,
 }
 
-/// List image files in a directory (for the screenshot library tab),
-/// newest first.
+/// List image files in a directory (with optional recursive descent),
+/// newest first. `rel` is the path relative to the source root.
 #[tauri::command]
-fn list_directory_images(path: String) -> Result<Vec<DirImage>, String> {
-    let dir = std::fs::read_dir(&path).map_err(|e| e.to_string())?;
+fn list_directory_images(
+    path: String,
+    recursive: Option<bool>,
+    skip_dirs: Option<Vec<String>>,
+) -> Result<Vec<DirImage>, String> {
+    let recursive = recursive.unwrap_or(false);
+    // Source-relative directory paths to leave out of the recursive scan.
+    // A skipped directory also skips everything below it.
+    let skip_dirs: Vec<String> = skip_dirs
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| s.replace('\\', "/").trim_matches('/').to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut stack: Vec<(std::path::PathBuf, String)> = vec![(std::path::PathBuf::from(&path), String::new())];
     let mut items = Vec::new();
-    for entry in dir.flatten() {
-        // Hidden files (dotfiles) are ignored in gallery listings.
-        if entry.file_name().to_string_lossy().starts_with('.') {
-            continue;
+    while let Some((dir_path, prefix)) = stack.pop() {
+        let dir = match std::fs::read_dir(&dir_path) {
+            Ok(d) => d,
+            Err(e) => {
+                if prefix.is_empty() { return Err(e.to_string()); }
+                continue;
+            }
+        };
+        for entry in dir.flatten() {
+            // Hidden files / directories are ignored in gallery listings.
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') { continue; }
+            let p = entry.path();
+            let ft = match entry.file_type() { Ok(t) => t, Err(_) => continue };
+            let rel = if prefix.is_empty() { name.clone() } else { format!("{}/{}", prefix, name) };
+            if ft.is_dir() {
+                if recursive {
+                    let rel_lower = rel.to_lowercase();
+                    let is_skipped = skip_dirs.iter().any(|skip| {
+                        rel_lower == *skip || rel_lower.starts_with(&format!("{skip}/"))
+                    });
+                    if !is_skipped { stack.push((p, rel)); }
+                }
+                continue;
+            }
+            if !ft.is_file() && !p.is_file() { continue; }
+            let ext = p
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "bmp") {
+                continue;
+            }
+            let modified = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            items.push(DirImage {
+                name: p.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                path: p.to_string_lossy().into_owned(),
+                rel,
+                modified,
+                size: entry.metadata().map(|m| m.len()).unwrap_or(0),
+            });
         }
-        let p = entry.path();
-        if !p.is_file() {
-            continue;
-        }
-        let ext = p
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "bmp") {
-            continue;
-        }
-        let modified = entry
-            .metadata()
-            .ok()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        items.push(DirImage {
-            name: p.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            path: p.to_string_lossy().into_owned(),
-            modified,
-        });
     }
     items.sort_by(|a, b| b.modified.cmp(&a.modified));
     Ok(items)
@@ -800,6 +843,20 @@ fn show_modal_window(
         return;
     }
 
+    // Child sheets/dialogs must inherit the main window's current native
+    // theme. Otherwise a window opened from light mode gets a dark native
+    // frame + background until its web content paints.
+    let main_theme = app.get_webview_window("main")
+        .and_then(|w| w.theme().ok())
+        .unwrap_or(tauri::Theme::Dark);
+    let light_sheet = matches!(main_theme, tauri::Theme::Light);
+    let sheet_theme = if light_sheet { tauri::Theme::Light } else { tauri::Theme::Dark };
+    let sheet_bg = if light_sheet {
+        tauri::window::Color(0xf5, 0xf5, 0xf7, 0xff)
+    } else {
+        tauri::window::Color(0x1e, 0x1e, 0x20, 0xff)
+    };
+
     #[cfg(target_os = "macos")]
     {
         let built = tauri::WebviewWindowBuilder::new(
@@ -812,10 +869,8 @@ fn show_modal_window(
         .resizable(false)
         .minimizable(false)
         .maximizable(false)
-        // Dark theme is hard-coded app-wide; keep native chrome and the
-        // pre-first-paint background dark so sheets never flash light.
-        .theme(Some(tauri::Theme::Dark))
-        .background_color(tauri::window::Color(0x1e, 0x1e, 0x20, 0xff))
+        .theme(Some(sheet_theme))
+        .background_color(sheet_bg)
         // Hidden until AppKit presents it as a sheet, so it never flashes
         // as a normal centered window first
         .visible(false)
@@ -845,6 +900,8 @@ fn show_modal_window(
         .resizable(false)
         .minimizable(false)
         .maximizable(false)
+        .theme(Some(sheet_theme))
+        .background_color(sheet_bg)
         .always_on_top(true)
         .center();
 
@@ -921,8 +978,8 @@ fn show_languages_window(app: &tauri::AppHandle) {
         "languages",
         "languages.html",
         window_title(&locale, "languages"),
-        520.0,
-        520.0,
+        580.0,
+        780.0,
     );
 }
 
@@ -1060,6 +1117,75 @@ fn apply_app_menu_name(locale: &str) {
         let title = to_ns_string(name);
         let _: () = msg_send![first, setTitle: title];
     });
+    // CFBundleName only changes the app menu. The Dock hover tooltip and
+    // the app switcher read the LaunchServices registration, which keeps
+    // the launch-time name until updated through the same SPI macOS
+    // itself uses for this purpose.
+    set_launch_services_display_name(name);
+}
+
+/// Rename this process's LaunchServices display name (Dock tooltip / App
+/// switcher). Private but widely used SPI (Chromium/Firefox/WebKit use the
+/// same `_LSSetApplicationInformationItem` + `_LSDisplayNameKey` pair).
+#[cfg(target_os = "macos")]
+fn set_launch_services_display_name(name: &str) {
+    use objc2::msg_send;
+    use objc2::rc::autoreleasepool;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use std::ffi::{c_void, CString};
+
+    type GetAsnFn = unsafe extern "C" fn() -> *mut c_void;
+    type SetInfoFn = unsafe extern "C" fn(i32, *mut c_void, *mut c_void, *mut c_void, *mut *mut c_void) -> i32;
+    type GetProcessFn = unsafe extern "C" fn(*mut u8) -> i16;
+
+    unsafe {
+        extern "C" {
+            fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
+        }
+        let rtld_default = -2isize as *mut c_void;
+        let get_asn_sym = dlsym(rtld_default, c"_LSGetCurrentApplicationASN".as_ptr());
+        let set_info_sym = dlsym(rtld_default, c"_LSSetApplicationInformationItem".as_ptr());
+        if get_asn_sym.is_null() || set_info_sym.is_null() {
+            return;
+        }
+        let get_asn: GetAsnFn = std::mem::transmute(get_asn_sym);
+        let set_info: SetInfoFn = std::mem::transmute(set_info_sym);
+
+        // macOS needs the process registered with Process Manager before
+        // LaunchServices accepts an information-item update.
+        let get_process_sym = dlsym(rtld_default, c"GetCurrentProcess".as_ptr());
+        if !get_process_sym.is_null() {
+            let get_process: GetProcessFn = std::mem::transmute(get_process_sym);
+            let mut psn = [0u8; 8];
+            let _ = get_process(psn.as_mut_ptr());
+        }
+        let asn = get_asn();
+        if asn.is_null() {
+            return;
+        }
+        autoreleasepool(|_| {
+            let ns_cls = match AnyClass::get(c"NSString") {
+                Some(c) => c,
+                None => return,
+            };
+            let name_c = match CString::new(name) { Ok(v) => v, Err(_) => return };
+            let key_c = match CString::new("LSDisplayName") { Ok(v) => v, Err(_) => return };
+            let ns_name: *mut AnyObject = msg_send![ns_cls, stringWithUTF8String: name_c.as_ptr()];
+            let ns_key: *mut AnyObject = msg_send![ns_cls, stringWithUTF8String: key_c.as_ptr()];
+            if ns_name.is_null() || ns_key.is_null() {
+                return;
+            }
+            let _: i32 = set_info(-2, asn, ns_key as *mut c_void, ns_name as *mut c_void, std::ptr::null_mut());
+            // Also make Activity Monitor / process-facing tooling follow
+            // the UI language (not required for the Dock tooltip).
+            if let Some(pi_cls) = AnyClass::get(c"NSProcessInfo") {
+                let pi: *mut AnyObject = msg_send![pi_cls, processInfo];
+                if !pi.is_null() {
+                    let _: () = msg_send![pi, setProcessName: ns_name];
+                }
+            }
+        });
+    }
 }
 
 /// Build the full macOS menu bar with labels for the given UI locale.
@@ -1244,6 +1370,27 @@ fn build_app_menu(
         .build()
 }
 
+/// Apply the saved app theme to the native window before it is shown.
+/// The webview background is painted before CSS, so setting only the DOM
+/// theme is too late and produces a dark flash when the app is in light mode.
+#[tauri::command]
+fn set_native_theme(app: tauri::AppHandle, theme: String) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        let light = theme == "light";
+        let _ = window.set_theme(Some(if light {
+            tauri::Theme::Light
+        } else {
+            tauri::Theme::Dark
+        }));
+        let _ = window.set_background_color(Some(if light {
+            tauri::window::Color(0xf5, 0xf5, 0xf7, 0xff)
+        } else {
+            tauri::window::Color(0x1e, 0x1e, 0x20, 0xff)
+        }));
+    }
+    Ok(())
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(WatchState { watcher: std::sync::Mutex::new(None) })
@@ -1280,12 +1427,22 @@ pub fn run() {
             frontend_ready,
             take_pending_open_file,
             set_app_locale,
+            set_native_theme,
             is_dev_build,
             open_devtools_window
         ])
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::SIZE
+                        | tauri_plugin_window_state::StateFlags::POSITION
+                        | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+                )
+                .build(),
+        )
         .setup(|app| {
             let handle = app.handle();
 
@@ -1314,6 +1471,22 @@ pub fn run() {
             let menu = build_app_menu(handle, &initial_locale)?;
             app.set_menu(menu)?;
             apply_app_menu_name(&initial_locale);
+
+            // Persist the window geometry immediately when the main window is
+            // closed; the window-state plugin otherwise flushes on RunEvent::Exit.
+            if let Some(main_window) = app.get_webview_window("main") {
+                let save_handle = handle.clone();
+                main_window.on_window_event(move |event| {
+                    if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                        use tauri_plugin_window_state::AppHandleExt;
+                        let _ = save_handle.save_window_state(
+                            tauri_plugin_window_state::StateFlags::SIZE
+                                | tauri_plugin_window_state::StateFlags::POSITION
+                                | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+                        );
+                    }
+                });
+            }
 
             // Handle menu events
             app.on_menu_event(move |app_handle, event| {
@@ -1484,6 +1657,36 @@ mod save_location_tests {
         let pkg = dir.join("x.deer");
         fs::create_dir_all(&pkg).unwrap();
         assert!(find_app_icon_near(&pkg).is_none());
+    }
+
+    #[test]
+    fn gallery_scan_skips_configured_subdirectories() {
+        let dir = tmp_dir("gallery_skip");
+        fs::create_dir_all(dir.join("keep/nested")).unwrap();
+        fs::create_dir_all(dir.join("build/nested")).unwrap();
+        fs::create_dir_all(dir.join("assets/build")).unwrap();
+        fs::write(dir.join("keep/a.png"), PNG_1PX).unwrap();
+        fs::write(dir.join("keep/nested/b.png"), PNG_1PX).unwrap();
+        fs::write(dir.join("build/skip.png"), PNG_1PX).unwrap();
+        fs::write(dir.join("build/nested/skip2.png"), PNG_1PX).unwrap();
+        fs::write(dir.join("assets/build/keep.png"), PNG_1PX).unwrap();
+        let path = dir.to_string_lossy().into_owned();
+
+        let all = list_directory_images(path.clone(), Some(true), None).unwrap();
+        assert_eq!(all.len(), 5);
+
+        let skipped = list_directory_images(
+            path,
+            Some(true),
+            Some(vec!["BUILD".to_string(), "/keep/nested/".to_string()]),
+        ).unwrap();
+        let names: Vec<&str> = skipped.iter().map(|f| f.name.as_str()).collect();
+        assert!(names.contains(&"a.png"));
+        assert!(names.contains(&"keep.png"));
+        assert!(!names.contains(&"skip.png"));
+        assert!(!names.contains(&"skip2.png"));
+        assert!(!names.contains(&"b.png"));
+        assert_eq!(skipped.len(), 2);
     }
 
     #[test]

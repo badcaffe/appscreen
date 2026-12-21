@@ -1,6 +1,19 @@
 <!DOCTYPE html>
 <html>
 <head>
+    <script>
+        // Resolve the theme before any styles paint. Child windows share the
+        // main window's localStorage but do not get the main preload script.
+        (function () {
+            var pref = 'auto', stored = '';
+            try { pref = localStorage.getItem('themePreference') || 'auto'; stored = localStorage.getItem('effectiveTheme') || ''; } catch (e) {}
+            var theme = (pref === 'light' || pref === 'dark') ? pref : stored;
+            if (theme !== 'light' && theme !== 'dark') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            document.documentElement.dataset.theme = theme;
+            document.documentElement.style.colorScheme = theme;
+        })();
+    </script>
+
     <meta charset="UTF-8">
     <title>Project Languages</title>
     <style>
@@ -8,27 +21,41 @@
             color-scheme: light dark;
             --text-primary: #1d1d1f;
             --text-secondary: #6e6e73;
-            --separator: rgba(0, 0, 0, 0.1);
+            --separator: rgba(0, 0, 0, 0.12);
             --accent: #007aff;
             --field-bg: rgba(0, 0, 0, 0.045);
-            --card-bg: rgba(0, 0, 0, 0.045);
+            --panel-bg: #ffffff;
+            --card-border: rgba(0, 0, 0, 0.12);
+            --chip-bg: rgba(0, 0, 0, 0.055);
+            --chip-ink: #553f76;
+            --chip-selected: #1d1d1f;
+            --chip-selected-ink: #ffffff;
         }
         @media (prefers-color-scheme: dark) {
             :root {
                 --text-primary: #fff;
                 --text-secondary: #a1a1a6;
-                --separator: rgba(255, 255, 255, 0.12);
+                --separator: rgba(255, 255, 255, 0.14);
                 --accent: #0a84ff;
                 --field-bg: rgba(255, 255, 255, 0.08);
-                --card-bg: rgba(255, 255, 255, 0.07);
+                --panel-bg: rgba(255, 255, 255, 0.055);
+                --card-border: rgba(255, 255, 255, 0.15);
+                --chip-bg: rgba(255, 255, 255, 0.11);
+                --chip-ink: #d6c6ef;
+                --chip-selected: #ffffff;
+                --chip-selected-ink: #1d1d1f;
             }
         }
         html[data-theme="dark"] { --text-primary:#fff; --text-secondary:#a1a1a6;
-            --separator:rgba(255,255,255,0.12); --accent:#0a84ff; --field-bg:rgba(255,255,255,0.08);
-            --card-bg: rgba(255,255,255,0.07); }
+            --separator:rgba(255,255,255,0.14); --accent:#0a84ff; --field-bg:rgba(255,255,255,0.08);
+            --panel-bg: rgba(255,255,255,0.055); --card-border: rgba(255,255,255,0.15);
+            --chip-bg: rgba(255,255,255,0.11); --chip-ink: #d6c6ef;
+            --chip-selected: #ffffff; --chip-selected-ink: #1d1d1f; }
         html[data-theme="light"] { --text-primary:#1d1d1f; --text-secondary:#6e6e73;
-            --separator:rgba(0,0,0,0.1); --accent:#007aff; --field-bg:rgba(0,0,0,0.045);
-            --card-bg: rgba(0,0,0,0.045); }
+            --separator:rgba(0,0,0,0.12); --accent:#007aff; --field-bg:rgba(0,0,0,0.045);
+            --panel-bg: #ffffff; --card-border: rgba(0,0,0,0.12);
+            --chip-bg: rgba(0,0,0,0.055); --chip-ink: #553f76;
+            --chip-selected: #1d1d1f; --chip-selected-ink: #ffffff; }
         html[data-theme="dark"] body { background: #1e1e20; }
         html[data-theme="light"] body { background: #f6f6f8; }
         @media (prefers-color-scheme: dark) {
@@ -40,72 +67,94 @@
             color: var(--text-primary); height: calc(100vh / var(--ui-zoom, 1));
             display: flex; flex-direction: column;
             user-select: none; cursor: default; overflow: hidden;
-            padding: 22px 28px 20px;
+            padding: 18px 24px 16px;
         }
         .icon {
-            width: 52px; height: 52px; margin: 2px auto 12px; flex-shrink: 0;
+            width: 40px; height: 40px; margin: 0 auto 8px; flex-shrink: 0;
             border-radius: 50%; display: flex; align-items: center; justify-content: center;
             background: rgba(10, 132, 255, 0.12); color: var(--accent);
         }
-        .icon svg { width: 24px; height: 24px; }
-        h1 { font-size: 18px; font-weight: 700; text-align: center; margin-bottom: 6px; flex-shrink: 0; }
+        .icon svg { width: 20px; height: 20px; }
+        h1 { font-size: 17px; font-weight: 700; text-align: center; margin-bottom: 4px; flex-shrink: 0; }
         .desc {
-            font-size: 12px; color: var(--text-secondary); text-align: center;
-            line-height: 1.45; margin-bottom: 16px; flex-shrink: 0;
+            font-size: 11.5px; color: var(--text-secondary); text-align: center;
+            line-height: 1.4; margin-bottom: 12px; flex-shrink: 0;
         }
 
-        /* One card holding every selected language, rows split by a hairline */
+        .lang-scroll {
+            flex: 1; min-height: 0; overflow-y: auto;
+            background: var(--panel-bg);
+            border: 1px solid var(--separator);
+            border-radius: 18px;
+            padding: 12px;
+        }
+        .lang-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+        }
         .lang-card {
-            background: var(--card-bg);
-            border-radius: 10px;
-            overflow-y: auto;
-            flex: 1;
-            min-height: 0;
-            margin-bottom: 12px;
+            display: flex; flex-direction: column; align-items: flex-start;
+            width: 100%; min-height: 96px; padding: 10px 12px 11px;
+            color: var(--text-primary); background: transparent;
+            border: 1px solid var(--card-border); border-radius: 16px;
+            text-align: left; cursor: pointer; font: inherit;
+            transition: border-color .12s ease, background .12s ease;
         }
-        .lang-row {
-            display: flex; align-items: center; gap: 10px;
-            height: 44px; padding: 0 14px;
+        .lang-card:hover { border-color: var(--text-secondary); }
+        .lang-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+        .lang-card.selected { border-color: var(--card-border); }
+        .lang-card-top {
+            display: flex; align-items: center; gap: 9px;
+            width: 100%; margin-bottom: 6px;
         }
-        .lang-row + .lang-row { border-top: 1px solid var(--separator); }
-        .lang-row .name {
-            flex: 1; min-width: 0;
-            font-size: 13px; text-align: left;
-            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        .lang-code {
+            min-width: 29px; height: 29px; padding: 0 7px;
+            display: inline-flex; align-items: center; justify-content: center;
+            border-radius: 9px; background: var(--chip-bg); color: var(--chip-ink);
+            font-size: 10.5px; font-weight: 700; letter-spacing: .02em; line-height: 1;
         }
-        .lang-row .current-badge {
+        .lang-card.selected .lang-code { background: var(--chip-selected); color: var(--chip-selected-ink); }
+        .lang-check {
+            width: 21px; height: 21px; display: flex; align-items: center; justify-content: center;
+            border: 1.5px solid var(--card-border); border-radius: 50%;
+            color: transparent; font-size: 12px; font-weight: 700; line-height: 1;
             flex-shrink: 0;
-            font-size: 10px; font-weight: 600;
-            color: var(--accent);
-            background: rgba(10, 132, 255, 0.14);
-            border-radius: 4px; padding: 2px 6px;
         }
-        .lang-row .remove-btn {
-            flex-shrink: 0;
-            width: 22px; height: 22px;
-            display: flex; align-items: center; justify-content: center;
-            border: none; border-radius: 5px;
-            background: transparent; color: var(--text-secondary);
+        .lang-card.selected .lang-check {
+            border-color: var(--chip-selected); background: var(--chip-selected);
+            color: var(--chip-selected-ink);
+        }
+        .lang-name { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
+        .lang-card-top .lang-check { margin-left: auto; }
+        .lang-count { margin-top: 2px; font-size: 11px; color: var(--text-secondary); }
+        .lang-default-row { display: flex; align-items: center; min-height: 18px; margin-top: 4px; }
+        .lang-default-btn {
+            border: 0; background: transparent; padding: 0;
+            color: var(--text-secondary); font: inherit; font-size: 10.5px; font-weight: 500;
             cursor: pointer;
         }
-        .lang-row .remove-btn:hover { background: var(--field-bg); color: var(--text-primary); }
-        .lang-row .remove-btn:disabled { opacity: 0.3; cursor: default; }
-        .lang-row .remove-btn:disabled:hover { background: transparent; color: var(--text-secondary); }
-
-        select {
-            width: 100%; height: 36px; flex-shrink: 0;
-            padding: 0 10px;
-            font-size: 13px;
-            color: var(--text-primary);
-            background: var(--field-bg);
-            border: 1px solid var(--separator);
-            border-radius: 7px;
-            outline: none;
-            margin-bottom: 12px;
+        .lang-default-btn:hover { color: var(--accent); text-decoration: underline; }
+        .lang-default-badge {
+            display: inline-block; padding: 2px 6px; border-radius: 4px;
+            font-size: 10px; font-weight: 600; color: var(--accent);
+            background: rgba(10, 132, 255, 0.13);
         }
-        select:focus { border-color: var(--accent); }
 
-        .footer { flex-shrink: 0; display: flex; }
+        .more-toggle {
+            width: 100%; margin-top: 10px; padding: 9px 4px;
+            display: flex; align-items: center; justify-content: center; gap: 5px;
+            border: none; border-radius: 9px; background: transparent;
+            color: var(--text-secondary); font: inherit; font-size: 12px; font-weight: 600;
+            cursor: pointer;
+        }
+        .more-toggle:hover { color: var(--text-primary); background: var(--field-bg); }
+        .more-toggle svg { width: 14px; height: 14px; transition: transform .15s ease; }
+        .more-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+        .more-grid { margin-top: 4px; }
+        [hidden] { display: none !important; }
+
+        .footer { flex-shrink: 0; display: flex; margin-top: 10px; }
         .btn {
             width: 100%; height: 36px;
             border-radius: 8px; font-size: 13px; font-weight: 600;
@@ -124,13 +173,16 @@
     <h1>Project Languages</h1>
     <p class="desc">Manage the languages available for text in this project.</p>
 
-    <div class="lang-card" id="lang-card">
-        <!-- Rows rendered by JS -->
+    <div class="lang-scroll" id="lang-scroll">
+        <div class="lang-grid" id="common-grid"></div>
+        <button class="more-toggle" id="more-toggle" type="button" aria-expanded="false">
+            <span id="more-label">More</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                <path d="m6 9 6 6 6-6"/>
+            </svg>
+        </button>
+        <div class="lang-grid more-grid" id="more-grid" hidden></div>
     </div>
-
-    <select id="add-language-select">
-        <!-- Options rendered by JS -->
-    </select>
 
     <div class="footer">
         <button class="btn btn-done" id="done-btn">Done</button>
@@ -172,98 +224,181 @@
             window.close();
         }
 
-        // Same language table as the main window's (this window cannot load
-        // app.js). Keys match app.js `languageNames`; zh-CN.js translates them.
+        // Most common nine languages shown first; the rest live under "More".
+        // Row-major order for the 2-column grid: left EN / FR / ES / DE,
+        // right 中文 / 繁體中文 / 日本語 / 한국어.
+        const COMMON_LANGS = ['en-US', 'zh-Hans', 'fr-FR', 'zh-Hant', 'es-ES', 'ja-JP', 'de-DE', 'ko-KR'];
+        const MORE_LANGS = ['nl-NL', 'pt-BR', 'ru-RU', 'it-IT', 'ar-SA', 'hi-IN', 'tr-TR', 'fi-FI', 'th-TH', 'vi-VN', 'id-ID'];
+
+        // Native names (matching the language-picker style of screenshot 1).
         const LANGUAGE_NAMES = {
-            'en': 'English (US)', 'en-gb': 'English (UK)', 'de': 'German', 'fr': 'French',
-            'es': 'Spanish', 'it': 'Italian', 'pt': 'Portuguese',
-            'nl': 'Dutch', 'ru': 'Russian', 'ja': 'Japanese', 'ko': 'Korean',
-            'zh': 'Chinese (Simplified)', 'zh-tw': 'Chinese (Traditional)', 'ar': 'Arabic',
-            'hi': 'Hindi', 'tr': 'Turkish', 'fi': 'Finnish', 'th': 'Thai',
-            'vi': 'Vietnamese', 'id': 'Indonesian'
+            'en-US': 'English', 'en-GB': 'English (UK)', 'de-DE': 'Deutsch', 'fr-FR': 'Français',
+            'es-ES': 'Español', 'it-IT': 'Italiano', 'pt-BR': 'Português (Brasil)',
+            'nl-NL': 'Nederlands', 'ru-RU': 'Русский', 'ja-JP': '日本語', 'ko-KR': '한국어',
+            'zh-Hans': '中文', 'zh-Hant': '繁體中文', 'ar-SA': 'العربية',
+            'hi-IN': 'हिन्दी', 'tr-TR': 'Türkçe', 'fi-FI': 'Suomi', 'th-TH': 'ไทย',
+            'vi-VN': 'Tiếng Việt', 'id-ID': 'Bahasa Indonesia'
         };
-        const displayName = (lang) => lang === 'en' ? t('English') : t(LANGUAGE_NAMES[lang] || String(lang).toUpperCase());
+        const LANGUAGE_CODES = {
+            'en-US': 'EN', 'en-GB': 'EN', 'zh-Hans': '简', 'zh-Hant': '繁', 'ja-JP': 'あ', 'ko-KR': '한',
+            'fr-FR': 'FR', 'de-DE': 'DE', 'es-ES': 'ES', 'nl-NL': 'NL', 'pt-BR': 'PT', 'ru-RU': 'RU',
+            'it-IT': 'IT', 'ar-SA': 'AR', 'hi-IN': 'HI', 'tr-TR': 'TR', 'fi-FI': 'FI', 'th-TH': 'TH',
+            'vi-VN': 'VI', 'id-ID': 'ID'
+        };
+        const displayName = (lang) => LANGUAGE_NAMES[lang] || String(lang).toUpperCase();
 
         // --- State handed over by the main window -------------------------
-        let languages = ['en'];
-        let current = 'en';
+        let languages = ['en-US'];
+        let current = 'en-US';
+        let defaultLocale = 'en-US';
+        let languageCounts = {};
         try {
             const init = JSON.parse(localStorage.getItem('__languagesWindowInit') || 'null');
             if (init && Array.isArray(init.languages) && init.languages.length) {
                 languages = init.languages.slice();
                 current = init.current || languages[0];
+                defaultLocale = init.defaultLocale || languages[0];
+                if (init.languageCounts && typeof init.languageCounts === 'object') {
+                    languageCounts = init.languageCounts;
+                }
             }
         } catch (e) { /* fall back to defaults */ }
 
-        const card = document.getElementById('lang-card');
-        const select = document.getElementById('add-language-select');
+        const commonGrid = document.getElementById('common-grid');
+        const moreGrid = document.getElementById('more-grid');
+        const moreToggle = document.getElementById('more-toggle');
+        const moreLabel = document.getElementById('more-label');
+        const langScroll = document.getElementById('lang-scroll');
 
-        function renderList() {
-            card.innerHTML = '';
-            languages.forEach(lang => {
-                const row = document.createElement('div');
-                row.className = 'lang-row';
-                const isOnly = languages.length === 1;
-                row.innerHTML = `
-                    <span class="name">${displayName(lang)}</span>
-                    ${lang === current ? `<span class="current-badge">${t('Current')}</span>` : ''}
-                    <button class="remove-btn" ${isOnly ? 'disabled' : ''} title="${isOnly ? t('Cannot remove the only language') : t('Remove language')}">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M18 6L6 18M6 6l12 12"/>
-                        </svg>
-                    </button>
-                `;
-                const btn = row.querySelector('.remove-btn');
-                if (!isOnly) {
-                    btn.addEventListener('click', () => {
-                        languages = languages.filter(l => l !== lang);
-                        if (current === lang) current = languages[0];
-                        renderList();
-                        renderOptions();
-                    });
+        let moreOpen = false;
+
+        function isSelected(lang) {
+            if (lang === 'en-US') return languages.includes('en-US') || languages.includes('en-GB');
+            return languages.includes(lang);
+        }
+        function moreLangs() {
+            // Also surface any unusual legacy code that is already selected.
+            const extra = languages.filter(l => l !== 'en-GB' && !COMMON_LANGS.includes(l) && !MORE_LANGS.includes(l));
+            return MORE_LANGS.concat(extra);
+        }
+        function screenshotCount(lang) {
+            if (lang === 'en-US' && !languageCounts['en-US']) return Number(languageCounts['en-GB'] || 0);
+            return Number(languageCounts[lang] || 0);
+        }
+
+        function setDefaultLanguage(lang) {
+            // "Set as default language": also make sure the language is part
+            // of the project before making it the current/default one.
+            if (!languages.includes(lang)) languages.push(lang);
+            defaultLocale = lang;
+            renderAll();
+        }
+
+        function makeCard(lang) {
+            const selected = isSelected(lang);
+            const card = document.createElement('div');
+            card.className = 'lang-card' + (selected ? ' selected' : '');
+
+            card.dataset.lang = lang;
+            card.tabIndex = 0;
+            card.setAttribute('role', 'button');
+            card.setAttribute('aria-pressed', selected ? 'true' : 'false');
+
+            const name = document.createElement('span');
+            name.className = 'lang-name';
+            name.textContent = displayName(lang);
+
+            const top = document.createElement('span');
+            top.className = 'lang-card-top';
+            const code = document.createElement('span');
+            code.className = 'lang-code';
+            code.textContent = LANGUAGE_CODES[lang] || String(lang).slice(0, 2).toUpperCase();
+            const check = document.createElement('span');
+            check.className = 'lang-check';
+            check.setAttribute('aria-hidden', 'true');
+            check.textContent = '✓';
+            top.appendChild(code); top.appendChild(name); top.appendChild(check);
+
+            const count = document.createElement('span');
+            count.className = 'lang-count';
+            const n = screenshotCount(lang);
+            count.textContent = n > 0 ? t('{n} screenshots', { n }) : t('No screenshots');
+
+            const defRow = document.createElement('span');
+            defRow.className = 'lang-default-row';
+            if (lang === defaultLocale) {
+                const badge = document.createElement('span');
+                badge.className = 'lang-default-badge';
+                badge.textContent = t('Default language');
+                defRow.appendChild(badge);
+            } else {
+                const db = document.createElement('button');
+                db.type = 'button';
+                db.className = 'lang-default-btn';
+                db.textContent = t('Set as default language');
+                db.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    setDefaultLanguage(lang);
+                });
+                defRow.appendChild(db);
+            }
+
+            card.appendChild(top); card.appendChild(count); card.appendChild(defRow);
+            card.addEventListener('click', (e) => {
+                if (e.target.closest('.lang-default-btn')) return;
+                toggleLanguage(lang);
+            });
+            card.addEventListener('keydown', (e) => {
+                if (e.target !== card) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    toggleLanguage(lang);
                 }
-                card.appendChild(row);
             });
+            return card;
         }
 
-        function renderOptions() {
-            select.innerHTML = '<option value="">' + t('Add a language...') + '</option>';
-            // Text-only, alphabetical by the English name; English (UK)/(US)
-            // merge into one always-present "English" entry
-            const entries = [{ lang: 'en', sortKey: 'English' }];
-            Object.keys(LANGUAGE_NAMES).forEach(lang => {
-                if (lang === 'en' || lang === 'en-gb') return;
-                if (languages.includes(lang)) return;
-                entries.push({ lang, sortKey: LANGUAGE_NAMES[lang] });
-            });
-            entries.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-            entries.forEach(({ lang }) => {
-                const opt = document.createElement('option');
-                opt.value = lang;
-                opt.textContent = displayName(lang);
-                select.appendChild(opt);
-            });
-        }
-
-        select.addEventListener('change', () => {
-            const lang = select.value;
-            if (!lang) return;
-            // Selecting the merged "English" while English is present is a no-op
-            const alreadyEnglish = lang === 'en' && (languages.includes('en') || languages.includes('en-gb'));
-            if (!alreadyEnglish && !languages.includes(lang)) {
+        function toggleLanguage(lang) {
+            if (isSelected(lang)) {
+                if (languages.length <= 1) return; // keep at least one language
+                const drop = lang === 'en-US' ? ['en-US', 'en-GB'] : [lang];
+                languages = languages.filter(l => !drop.includes(l));
+                if (!languages.includes(current)) current = languages[0] || 'en-US';
+                if (!languages.includes(defaultLocale)) defaultLocale = languages[0] || 'en-US';
+            } else {
                 languages.push(lang);
             }
-            renderList();
-            renderOptions();
-            select.value = '';
+            renderAll();
+        }
+
+        function renderAll() {
+            const focusLang = document.activeElement && document.activeElement.dataset
+                ? document.activeElement.dataset.lang : null;
+
+            commonGrid.innerHTML = '';
+            COMMON_LANGS.forEach(lang => commonGrid.appendChild(makeCard(lang)));
+
+            moreGrid.innerHTML = '';
+            moreLangs().forEach(lang => moreGrid.appendChild(makeCard(lang)));
+            moreGrid.hidden = !moreOpen;
+            moreToggle.setAttribute('aria-expanded', moreOpen ? 'true' : 'false');
+            moreLabel.textContent = t('More');
+
+            if (focusLang) {
+                const again = document.querySelector('.lang-card[data-lang="' + CSS.escape(focusLang) + '"]');
+                if (again) again.focus();
+            }
+        }
+
+        moreToggle.addEventListener('click', () => {
+            moreOpen = !moreOpen;
+            moreGrid.hidden = !moreOpen;
+            moreToggle.setAttribute('aria-expanded', moreOpen ? 'true' : 'false');
         });
 
         document.getElementById('done-btn').addEventListener('click', () => {
             // Hand the result to the main window, which owns all project data
-            localStorage.setItem('__languagesWindowResult', JSON.stringify({
-                languages,
-                current
-            }));
+            localStorage.setItem('__languagesWindowResult', JSON.stringify({ languages, current, defaultLocale }));
             closeWindow();
         });
 
@@ -275,8 +410,9 @@
             }
         });
 
-        renderList();
-        renderOptions();
+        // If a selected language lives in the More section, show it right away.
+        moreOpen = moreLangs().some(lang => isSelected(lang));
+        renderAll();
     </script>
 </body>
 </html>

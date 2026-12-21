@@ -55,6 +55,11 @@ function classify(relPath) {
         return { kind: 'set' };
     }
 
+    if (relPath === 'Gallery/sources.json') return { kind: 'gallerySources' };
+    if (segments[0] === 'Gallery' && segments[1] === 'labels' && segments.length === 3 && name.endsWith('.json')) {
+        return { kind: 'galleryLabel', labelFileSourceId: name.slice(0, -5) };
+    }
+
     return { kind: 'unknown' };
 }
 
@@ -78,6 +83,8 @@ export async function loadProject(rootDir, adapter) {
         typographyOverrides: [], // { file, doc, localeDir }
         strings: [],   // { file, doc, localeDir }
         sets: [],      // { file, doc }
+        gallerySources: null, // { file, doc }
+        galleryLabels: [], // { file, doc, labelFileSourceId }
         unknownFiles: [],
         loadErrors: []
     };
@@ -113,6 +120,8 @@ export async function loadProject(rootDir, adapter) {
                 break;
             case 'strings': project.strings.push({ file: rel, doc, localeDir: info.localeDir }); break;
             case 'set': project.sets.push({ file: rel, doc }); break;
+            case 'gallerySources': project.gallerySources = { file: rel, doc }; break;
+            case 'galleryLabel': project.galleryLabels.push({ file: rel, doc, labelFileSourceId: info.labelFileSourceId }); break;
         }
     }
 

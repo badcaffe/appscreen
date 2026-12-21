@@ -37,7 +37,7 @@ const PROJECT_FILES = {
 
 test('all schemas compile under Ajv strict mode', () => {
     const files = listSchemaFiles();
-    assert.equal(files.length, 10);
+    assert.equal(files.length, 12);
     for (const file of files) {
         assert.doesNotThrow(() => getValidator(file), `${file} must compile`);
     }

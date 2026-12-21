@@ -467,6 +467,53 @@ export function validateProjectSemantics(project) {
         }
     }
 
+    // ------------------------------------------------------------------
+    // 10. Gallery sources / labels (v2.1 optional).
+    if (project.gallerySources) {
+        const seenSourceIds = new Set();
+        for (let i = 0; i < (project.gallerySources.doc.sources || []).length; i++) {
+            const src = project.gallerySources.doc.sources[i];
+            if (seenSourceIds.has(src.id)) {
+                addErr('GALLERY_SOURCE_ID_DUPLICATE',
+                    `Gallery source id "${src.id}" is duplicated`,
+                    project.gallerySources.file, `/sources/${i}/id`, { sourceId: src.id });
+            }
+            seenSourceIds.add(src.id);
+        }
+    }
+    const gallerySourceIds = new Set(
+        ((project.gallerySources && project.gallerySources.doc.sources) || []).map(s => s.id));
+    for (const { file, doc, labelFileSourceId } of (project.galleryLabels || [])) {
+        if (doc.sourceId !== labelFileSourceId) {
+            addErr('GALLERY_LABEL_SOURCE_MISMATCH',
+                `Gallery label file name "${labelFileSourceId}" does not match sourceId "${doc.sourceId}"`,
+                file, '/sourceId', { fileNameSourceId: labelFileSourceId, sourceId: doc.sourceId });
+        }
+        if (!gallerySourceIds.has(doc.sourceId)) {
+            addWarn('GALLERY_LABEL_SOURCE_MISSING',
+                `Gallery label references missing source "${doc.sourceId}"`,
+                file, '/sourceId', { sourceId: doc.sourceId });
+        }
+        const seenPaths = new Set();
+        for (let i = 0; i < (doc.items || []).length; i++) {
+            const item = doc.items[i];
+            const path = item.path;
+            const invalid = typeof path !== 'string' || path.length === 0 || path.startsWith('/') ||
+                path.includes('\\') || path !== path.normalize('NFC') ||
+                path.split('/').some(seg => seg === '' || seg === '.' || seg === '..');
+            if (invalid) {
+                addErr('GALLERY_LABEL_PATH_INVALID', `Gallery label path "${path}" is invalid`,
+                    file, `/items/${i}/path`, { path });
+                continue;
+            }
+            if (seenPaths.has(path)) {
+                addErr('GALLERY_LABEL_PATH_DUPLICATE', `Gallery label path "${path}" is duplicated in this source`,
+                    file, `/items/${i}/path`, { path });
+            }
+            seenPaths.add(path);
+        }
+    }
+
     return { errors, warnings };
 }
 

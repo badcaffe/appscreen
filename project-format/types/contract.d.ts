@@ -317,6 +317,44 @@ export interface ScreenshotSet {
     extensions?: Record<string, unknown>;
 }
 
+// ---------------------------------------------------------------- Gallery v2.1 (optional)
+
+export interface GallerySourceSizeFilter {
+    minWidth?: number;
+    maxWidth?: number;
+    minHeight?: number;
+    maxHeight?: number;
+}
+
+export interface GallerySource {
+    /** ULID, unique within the project. */
+    id: Ulid;
+    name: string;
+    /** Default false in the app; path scan depth follows this flag. */
+    recursive: boolean;
+    /** Optional image-dimension filter for this source. */
+    sizeFilter?: GallerySourceSizeFilter;
+    /** Optional source-relative directories excluded from recursive scans. */
+    skipDirs?: string[];
+}
+
+export interface GallerySourcesDocument {
+    sources: GallerySource[];
+}
+
+export interface GalleryLabelItem {
+    /** Source-relative, NFC-normalised logical path, "/" separators. */
+    path: string;
+    locale: Locale;
+    /** Lowercase hex SHA-256; absent means not verified yet. */
+    contentHash?: string;
+}
+
+export interface GalleryLabelDocument {
+    sourceId: Ulid;
+    items: GalleryLabelItem[];
+}
+
 // ---------------------------------------------------------------- resolved output
 
 /** Typography after project roles <- Locale Override merge (D2). */

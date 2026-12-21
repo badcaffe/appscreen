@@ -105,7 +105,11 @@ const ERROR_CODES = Object.freeze([
     'PATH_ESCAPES_PROJECT',
     'PATH_CASE_COLLISION',
     'PATH_NORMALIZATION_COLLISION',
-    'ASSET_SCREEN_OUT_OF_BOUNDS'
+    'ASSET_SCREEN_OUT_OF_BOUNDS',
+    'GALLERY_SOURCE_ID_DUPLICATE',
+    'GALLERY_LABEL_SOURCE_MISMATCH',
+    'GALLERY_LABEL_PATH_INVALID',
+    'GALLERY_LABEL_PATH_DUPLICATE'
 ]);
 
 const WARNING_CODES = Object.freeze([
@@ -114,7 +118,8 @@ const WARNING_CODES = Object.freeze([
     'CAPTURE_ASPECT_MISMATCH',
     'CAPTURE_DEVICE_MISMATCH',
     'SET_BACKGROUND_UNUSED',
-    'UNKNOWN_FILE'
+    'UNKNOWN_FILE',
+    'GALLERY_LABEL_SOURCE_MISSING'
 ]);
 
 /**
@@ -416,6 +421,11 @@ function classify(relPath) {
         return { kind: 'set' };
     }
 
+    if (relPath === 'Gallery/sources.json') return { kind: 'gallerySources' };
+    if (segments[0] === 'Gallery' && segments[1] === 'labels' && segments.length === 3 && name.endsWith('.json')) {
+        return { kind: 'galleryLabel', labelFileSourceId: name.slice(0, -5) };
+    }
+
     return { kind: 'unknown' };
 }
 
@@ -439,6 +449,8 @@ async function loadProject(rootDir, adapter) {
         typographyOverrides: [], // { file, doc, localeDir }
         strings: [],   // { file, doc, localeDir }
         sets: [],      // { file, doc }
+        gallerySources: null, // { file, doc }
+        galleryLabels: [], // { file, doc, labelFileSourceId }
         unknownFiles: [],
         loadErrors: []
     };
@@ -474,6 +486,8 @@ async function loadProject(rootDir, adapter) {
                 break;
             case 'strings': project.strings.push({ file: rel, doc, localeDir: info.localeDir }); break;
             case 'set': project.sets.push({ file: rel, doc }); break;
+            case 'gallerySources': project.gallerySources = { file: rel, doc }; break;
+            case 'galleryLabel': project.galleryLabels.push({ file: rel, doc, labelFileSourceId: info.labelFileSourceId }); break;
         }
     }
 
@@ -963,6 +977,53 @@ function validateProjectSemantics(project) {
             addWarn('STRINGS_LOCALE_MISMATCH',
                 `Set locale "${doc.locale}" differs from Strings locale "${strings.doc.locale}"; no fallback chain exists (D7)`,
                 file, '/stringsRef', { setLocale: doc.locale, stringsLocale: strings.doc.locale });
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 10. Gallery sources / labels (v2.1 optional).
+    if (project.gallerySources) {
+        const seenSourceIds = new Set();
+        for (let i = 0; i < (project.gallerySources.doc.sources || []).length; i++) {
+            const src = project.gallerySources.doc.sources[i];
+            if (seenSourceIds.has(src.id)) {
+                addErr('GALLERY_SOURCE_ID_DUPLICATE',
+                    `Gallery source id "${src.id}" is duplicated`,
+                    project.gallerySources.file, `/sources/${i}/id`, { sourceId: src.id });
+            }
+            seenSourceIds.add(src.id);
+        }
+    }
+    const gallerySourceIds = new Set(
+        ((project.gallerySources && project.gallerySources.doc.sources) || []).map(s => s.id));
+    for (const { file, doc, labelFileSourceId } of (project.galleryLabels || [])) {
+        if (doc.sourceId !== labelFileSourceId) {
+            addErr('GALLERY_LABEL_SOURCE_MISMATCH',
+                `Gallery label file name "${labelFileSourceId}" does not match sourceId "${doc.sourceId}"`,
+                file, '/sourceId', { fileNameSourceId: labelFileSourceId, sourceId: doc.sourceId });
+        }
+        if (!gallerySourceIds.has(doc.sourceId)) {
+            addWarn('GALLERY_LABEL_SOURCE_MISSING',
+                `Gallery label references missing source "${doc.sourceId}"`,
+                file, '/sourceId', { sourceId: doc.sourceId });
+        }
+        const seenPaths = new Set();
+        for (let i = 0; i < (doc.items || []).length; i++) {
+            const item = doc.items[i];
+            const path = item.path;
+            const invalid = typeof path !== 'string' || path.length === 0 || path.startsWith('/') ||
+                path.includes('\\') || path !== path.normalize('NFC') ||
+                path.split('/').some(seg => seg === '' || seg === '.' || seg === '..');
+            if (invalid) {
+                addErr('GALLERY_LABEL_PATH_INVALID', `Gallery label path "${path}" is invalid`,
+                    file, `/items/${i}/path`, { path });
+                continue;
+            }
+            if (seenPaths.has(path)) {
+                addErr('GALLERY_LABEL_PATH_DUPLICATE', `Gallery label path "${path}" is duplicated in this source`,
+                    file, `/items/${i}/path`, { path });
+            }
+            seenPaths.add(path);
         }
     }
 
@@ -1613,6 +1674,8 @@ function collectDocErrors(project) {
         for (const { file, doc } of project[collection]) check(file, doc, schemaFile);
     }
     if (project.typography) check(project.typographyFile, project.typography, 'typography.schema.json');
+    if (project.gallerySources) check(project.gallerySources.file, project.gallerySources.doc, 'gallery-sources.schema.json');
+    for (const { file, doc } of project.galleryLabels) check(file, doc, 'gallery-label.schema.json');
     return errors;
 }
 
@@ -2807,6 +2870,114 @@ var SCHEMA_DOCUMENTS = {
       },
       "extensions": {
         "type": "object"
+      }
+    }
+  },
+  "gallery-label.schema.json": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.deerworks.com/v1/gallery-label.schema.json",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "sourceId",
+      "items"
+    ],
+    "properties": {
+      "sourceId": {
+        "$ref": "common.schema.json#/$defs/ulid"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "locale"
+          ],
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "locale": {
+              "$ref": "common.schema.json#/$defs/locale"
+            },
+            "contentHash": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        }
+      }
+    }
+  },
+  "gallery-sources.schema.json": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://schemas.deerworks.com/v1/gallery-sources.schema.json",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "sources"
+    ],
+    "properties": {
+      "sources": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name",
+            "recursive"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "common.schema.json#/$defs/ulid"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "recursive": {
+              "type": "boolean"
+            },
+            "skipDirs": {
+              "type": "array",
+              "description": "Source-relative directories to leave out of recursive scans",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            "sizeFilter": {
+              "type": "object",
+              "description": "Optional image-dimension filter for this source",
+              "additionalProperties": false,
+              "properties": {
+                "minWidth": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "maxWidth": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minHeight": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "maxHeight": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
       }
     }
   },

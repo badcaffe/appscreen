@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.deerworks.com/v1/gallery-sources.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sources"],
+  "properties": {
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "recursive"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/ulid" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "recursive": { "type": "boolean" },
+          "skipDirs": {
+            "type": "array",
+            "description": "Source-relative directories to leave out of recursive scans",
+            "items": { "type": "string", "minLength": 1 },
+            "uniqueItems": true
+          },
+          "sizeFilter": {
+            "type": "object",
+            "description": "Optional image-dimension filter for this source",
+            "additionalProperties": false,
+            "properties": {
+              "minWidth": { "type": "integer", "minimum": 0 },
+              "maxWidth": { "type": "integer", "minimum": 0 },
+              "minHeight": { "type": "integer", "minimum": 0 },
+              "maxHeight": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    }
+  }
+}
