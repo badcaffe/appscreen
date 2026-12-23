@@ -75,14 +75,34 @@
         .row-control { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
         .appearance-block { padding: 10px 0; }
         .appearance-block .row-desc { display: block; margin-top: 2px; }
-        .theme-cards { display: flex; gap: 10px; margin-top: 10px; }
-        .theme-card { flex: 1; padding: 12px 8px; display: flex; flex-direction: column;
-                      align-items: center; gap: 7px; background: transparent;
-                      border: 1px solid var(--separator); border-radius: 10px;
-                      color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; }
-        .theme-card:hover { border-color: var(--accent); }
-        .theme-card.active { background: var(--bg-control); border-color: var(--separator); color: var(--text-primary); }
-        .theme-card svg { width: 20px; height: 20px; }
+        /* Theme picker: three miniature window previews (Auto = split
+           light/dark, Light, Dark) with the label below — same look as the
+           macOS appearance picker. */
+        .theme-cards { display: flex; gap: 16px; margin-top: 12px; }
+        .theme-card { flex: 1; padding: 4px 2px 0; display: flex; flex-direction: column;
+                      align-items: center; gap: 8px; background: transparent;
+                      border: none; border-radius: 12px;
+                      color: var(--text-secondary); font-size: calc(12.5px * var(--ui-font-scale, 1)); cursor: pointer; }
+        .theme-card .theme-preview { width: 100%; aspect-ratio: 1.5; border-radius: 11px;
+                      border: 1.5px solid var(--separator); overflow: hidden; display: flex;
+                      background: #fff; transition: border-color .12s, box-shadow .12s; }
+        .theme-card:hover .theme-preview { border-color: var(--accent); }
+        .theme-card.active .theme-preview { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
+        .theme-card.active .theme-card-label { color: var(--text-primary); font-weight: 600; }
+        .theme-preview .tp-half { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; background: #fff; }
+        .theme-preview .tp-half.tp-dark { background: #2c2c2e; }
+        .theme-preview .tp-bar { display: flex; align-items: center; gap: 4px; padding: 0 8px;
+                      height: 20px; background: #f5f5f7; border-bottom: 1px solid #e4e4e8; box-sizing: border-box; }
+        .theme-preview .tp-dark .tp-bar { background: #3a3a3d; border-bottom-color: #4a4a4d; }
+        .theme-preview .tp-bar b { display: block; width: 6px; height: 6px; border-radius: 50%; }
+        .theme-preview .tp-bar b:nth-child(1) { background: #ff5f57; }
+        .theme-preview .tp-bar b:nth-child(2) { background: #febc2e; }
+        .theme-preview .tp-bar b:nth-child(3) { background: #28c840; }
+        .theme-preview .tp-body { flex: 1; padding: 10px 10px 0; display: flex; flex-direction: column; gap: 5px; }
+        .theme-preview .tp-body i { display: block; height: 5px; border-radius: 3px; background: #d9d9de; }
+        .theme-preview .tp-dark .tp-body i { background: #545457; }
+        .theme-preview .tp-body i:nth-child(2) { width: 70%; }
+        .theme-preview .tp-body i:nth-child(3) { width: 55%; }
         .unit { font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); }
 
         .seg {
@@ -154,16 +174,35 @@
                     <span class="row-desc">System follows your macOS appearance.</span>
                     <div class="theme-cards" id="theme-selector">
                         <button data-theme="auto" class="theme-card">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-                            <span>System</span>
+                            <span class="theme-preview" aria-hidden="true">
+                                <span class="tp-half tp-light">
+                                    <span class="tp-bar"><b></b><b></b><b></b></span>
+                                    <span class="tp-body"><i></i><i></i><i></i></span>
+                                </span>
+                                <span class="tp-half tp-dark">
+                                    <span class="tp-bar"><b></b><b></b><b></b></span>
+                                    <span class="tp-body"><i></i><i></i><i></i></span>
+                                </span>
+                            </span>
+                            <span class="theme-card-label">Auto</span>
                         </button>
                         <button data-theme="light" class="theme-card">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
-                            <span>Light</span>
+                            <span class="theme-preview" aria-hidden="true">
+                                <span class="tp-half tp-light">
+                                    <span class="tp-bar"><b></b><b></b><b></b></span>
+                                    <span class="tp-body"><i></i><i></i><i></i></span>
+                                </span>
+                            </span>
+                            <span class="theme-card-label">Light</span>
                         </button>
                         <button data-theme="dark" class="theme-card">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
-                            <span>Dark</span>
+                            <span class="theme-preview" aria-hidden="true">
+                                <span class="tp-half tp-dark">
+                                    <span class="tp-bar"><b></b><b></b><b></b></span>
+                                    <span class="tp-body"><i></i><i></i><i></i></span>
+                                </span>
+                            </span>
+                            <span class="theme-card-label">Dark</span>
                         </button>
                     </div>
                 </div>

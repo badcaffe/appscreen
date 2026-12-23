@@ -433,6 +433,100 @@ fn read_project_file(path: String) -> Result<String, String> {
 }
 
 // ---------------------------------------------------------------------
+// App Store Connect account verification.
+//
+// The JWT (ES256) is signed in the webview with WebCrypto using the user's
+// .p8 key — the private key never leaves the app. This command only makes
+// the authenticated GET request (via the system curl binary, so no HTTP
+// client crate is needed) and returns { status, body }.
+// ---------------------------------------------------------------------
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppStoreConnectResponse {
+    status: u16,
+    body: String,
+}
+
+#[tauri::command]
+async fn appstore_connect_get(jwt: String, path: Option<String>) -> Result<AppStoreConnectResponse, String> {
+    // Async + spawn_blocking: a synchronous Tauri command runs on the main
+    // thread, so the blocking curl call would freeze the UI (paint delayed
+    // until the request finishes).
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = path.unwrap_or_else(|| "/v1/apps?limit=1".to_string());
+        if !path.starts_with("/v1/") || path.contains("..") {
+            return Err("invalid App Store Connect API path".to_string());
+        }
+        let target = format!("https://api.appstoreconnect.apple.com{}", path);
+        let auth = format!("Authorization: Bearer {}", jwt);
+        let out = std::process::Command::new("curl")
+            .args([
+                "-g", "-sS", "--max-time", "30", "-w", "\n%{http_code}",
+                "-H", &auth, &target,
+            ])
+            .output()
+            .map_err(|e| format!("curl failed: {e}"))?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let (body, status) = match text.rsplit_once('\n') {
+            Some((b, s)) => (b.to_string(), s.trim().parse::<u16>().unwrap_or(0)),
+            None => (text, 0),
+        };
+        if status == 0 {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if err.is_empty() { "network request failed".to_string() } else { err });
+        }
+        Ok(AppStoreConnectResponse { status, body })
+    }).await.map_err(|e| format!("task failed: {e}"))?
+}
+
+/// Only Apple's image/CDN hosts may be fetched with the asset commands.
+fn asc_asset_url_ok(url: &str) -> bool {
+    url.starts_with("https://") && (url.contains(".mzstatic.com/") || url.contains(".apple.com/"))
+}
+
+/// Download an App Store Connect image asset (app icon / screenshots)
+/// into memory. Used for thumbnails in the account page.
+#[tauri::command]
+async fn appstore_fetch_asset(url: String) -> Result<Vec<u8>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !asc_asset_url_ok(&url) {
+            return Err("unsupported asset url".to_string());
+        }
+        let out = std::process::Command::new("curl")
+            .args(["-g", "-sS", "-L", "--max-time", "120", &url])
+            .output()
+            .map_err(|e| format!("curl failed: {e}"))?;
+        if !out.status.success() || out.stdout.is_empty() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        Ok(out.stdout)
+    }).await.map_err(|e| format!("task failed: {e}"))?
+}
+
+/// Download an App Store Connect image asset straight to a local file
+/// (App Store screenshot artwork saved next to the project).
+#[tauri::command]
+async fn appstore_download_file(url: String, path: String) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !asc_asset_url_ok(&url) {
+            return Err("unsupported asset url".to_string());
+        }
+        if let Some(p) = std::path::Path::new(&path).parent() {
+            std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        }
+        let out = std::process::Command::new("curl")
+            .args(["-g", "-sS", "-L", "--max-time", "180", "-o", &path, &url])
+            .output()
+            .map_err(|e| format!("curl failed: {e}"))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        std::fs::metadata(&path).map(|m| m.len()).map_err(|e| e.to_string())
+    }).await.map_err(|e| format!("task failed: {e}"))?
+}
+
+// ---------------------------------------------------------------------
 // .deer directory package I/O (Data Contract v1).
 //
 // A package is a directory tree (manifest.json, Designs/, Captures/, ...).
@@ -660,7 +754,34 @@ fn probe_save_location(path: String) -> Result<SaveLocationProbe, String> {
             };
             (readable, kind.to_string(), None)
         }
-        Err(e) => (false, "missing".to_string(), Some(e.to_string())),
+        Err(e) => {
+            // A NEW project's .deer file does not exist yet — that is the
+            // normal save case. Check the PARENT directory instead: it must
+            // exist and be writable (probe by creating a temp file in it).
+            let parent = p.parent().filter(|d| !d.as_os_str().is_empty());
+            let mut writable = false;
+            if let Some(dir) = parent {
+                if std::fs::metadata(dir).map(|m| m.is_dir()).unwrap_or(false) {
+                    let nanos = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0);
+                    let probe = dir.join(format!(
+                        ".deerworks-write-probe-{}-{}", std::process::id(), nanos));
+                    if std::fs::OpenOptions::new()
+                        .write(true).create_new(true).open(&probe).is_ok()
+                    {
+                        let _ = std::fs::remove_file(&probe);
+                        writable = true;
+                    }
+                }
+            }
+            if writable {
+                (true, "new".to_string(), None)
+            } else {
+                (false, "missing".to_string(), Some(e.to_string()))
+            }
+        }
     };
     if !accessible {
         return Ok(SaveLocationProbe {
@@ -1406,6 +1527,9 @@ pub fn run() {
             get_storefront_country,
             save_project_file,
             read_project_file,
+            appstore_connect_get,
+            appstore_fetch_asset,
+            appstore_download_file,
             open_new_project_window,
             open_languages_window,
             open_export_window,
@@ -1695,5 +1819,16 @@ mod save_location_tests {
             .expect("probe ok");
         assert!(!res.accessible);
         assert!(res.icon_base64.is_none());
+    }
+
+    #[test]
+    fn probe_accepts_new_file_in_existing_dir() {
+        let dir = std::env::temp_dir().join(format!("deerworks-probe-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let new_file = dir.join("new-project.deer");
+        let res = probe_save_location(new_file.to_string_lossy().into_owned()).expect("probe ok");
+        assert!(res.accessible, "a not-yet-created .deer file in an existing dir must be accessible");
+        assert_eq!(res.kind, "new");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

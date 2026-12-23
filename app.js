@@ -12,6 +12,9 @@ const state = {
         name: '', subtitle: '', description: '', whatsNew: '',
         keywords: '', appVersion: '1.0.0'
     },
+    // App Store Connect app bound to this project (one-to-one, saved in
+    // the .deer package): { appId, bundleId, sku, name } | null
+    ascBinding: null,
     // Per-device-group screenshot sets. state.screenshots always refs the
     // active group's array, so the rest of the codebase stays untouched.
     deviceGroups: { 'iphone-di-large': { screenshots: [], orientation: 'portrait' } },
@@ -615,6 +618,9 @@ function drawPlacementSurface(context, dims, shot, placement, capImg, assetOverr
         // the rounded right corners.
         const FRAME_CORNER_RADII_PX = {
             'iphone-duo-closed.png': [25.5, 182, 182, 25.5],
+            // MacBook 2D screen: rounded TOP corners only — the bottom
+            // edge meets the hinge and is square (radius ~0).
+            'macbook-pro-16-2021.png': [35, 35, 2, 2],
         };
         const ar = FRAME_CORNER_RADII_PX[cornerKey]
             ? FRAME_CORNER_RADII_PX[cornerKey].map(r => r * px)
@@ -622,21 +628,16 @@ function drawPlacementSurface(context, dims, shot, placement, capImg, assetOverr
         const [scx, scy] = toScreen(apX + apW / 2, apY + apH / 2);
         const screenW = needRotate ? apH : apW;
         const screenH = needRotate ? apW : apH;
-        const capAspect = capImg.width / capImg.height;
-        const apAspect = screenW / screenH;
-        let dw = screenW, dh = screenH;
-        if (capAspect > apAspect) {
-            dh = screenW / capAspect;   // letterbox top/bottom
-        } else if (capAspect < apAspect) {
-            dw = screenH * capAspect;   // letterbox left/right
-        }
+        // Stretch the capture to the whole screen aperture regardless of
+        // its own aspect ratio (letterboxing left bars around the capture
+        // — e.g. the MacBook 2D screen). Match the device screen.
         context.save();
         context.translate(scx, scy);
         context.rotate(tiltRad);        // tilt rotates device + capture together
         context.beginPath();
-        context.roundRect(-dw / 2, -dh / 2, dw, dh, ar);
+        context.roundRect(-screenW / 2, -screenH / 2, screenW, screenH, ar);
         context.clip();
-        context.drawImage(capImg, -dw / 2, -dh / 2, dw, dh);
+        context.drawImage(capImg, -screenW / 2, -screenH / 2, screenW, screenH);
         context.restore();
     }
 
@@ -706,6 +707,7 @@ function renderDevicePlacementList() {
                         <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/>
                     </svg>
                 </button>
+                <button type="button" class="mc-fullscreen-btn" title="${t('Fill the whole canvas without a border')}">Full Screen</button>
                 <button class="mc-menu" title="${t('Mockup options')}">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                         <circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/>
@@ -759,6 +761,24 @@ function renderDevicePlacementList() {
 
         // 2D / 3D mode toggle (hidden for frameless placements)
         const isFramelessCard = placement.deviceClass === 'none';
+
+        // Full Screen — a Frameless-card option (fills the canvas borderless)
+        const fsBtn = row.querySelector('.mc-fullscreen-btn');
+        if (fsBtn) {
+            fsBtn.style.display = isFramelessCard ? '' : 'none';
+            fsBtn.classList.toggle('active', !!placement.fullscreen);
+            fsBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (placement.fullscreen) ascRestoreAfterFullscreen(placement);
+                else placement.fullscreen = true;
+                selectCanvasPlacement(placement);   // the card becomes the selected one
+                renderDevicePlacementList();
+                syncUIWithState();
+                updateCanvas();
+                saveState();
+            });
+        }
+
         const modeBtn = row.querySelector('.mc-mode');
         const mode = placement.renderMode || 'model';
         modeBtn.style.display = isFramelessCard ? 'none' : '';
@@ -900,7 +920,7 @@ function deviceNameFromFilename(name) {
 function formatDateTime(ms) {
     const d = new Date(Number(ms));
     if (isNaN(d.getTime())) return null;
-    return d.toLocaleString(undefined, {
+    return d.toLocaleString(ascDateLocale(), {
         year: 'numeric', month: 'short', day: 'numeric',
         hour: '2-digit', minute: '2-digit'
     });
@@ -950,7 +970,7 @@ function renderMockupPreviews() {
             } else if (pipeline === 'surface') {
                 drawPlacementSurface(octx, dims, shot, placement, capImg);
             } else if (capImg.complete) {
-                drawScreenshotToContext(octx, dims, capImg, placement.screenshot);
+                drawScreenshotToContext(octx, dims, capImg, placementEffectiveShotSettings(placement), { duoShape: placementCaptureDuoShape(placement, capImg) });
             } else {
                 drew = false; // nothing to show yet
             }
@@ -1171,6 +1191,9 @@ function changePlacementMode(placement, mode) {
 
 function changePlacementDeviceType(placement, newType) {
     if (!placement || placement.deviceClass === newType) return;
+    // Leaving a Full Screen Frameless placement: drop the locked full-bleed
+    // settings so a device type gets its normal scale/position again.
+    if (placement.deviceClass === 'none' && placement.fullscreen) ascRestoreAfterFullscreen(placement);
     placement.deviceClass = newType;
     // Explicit choice from the menu: Automatic keeps following captures,
     // any concrete type stops following
@@ -2902,7 +2925,7 @@ async function saveProjectNow() {
 }
 
 // Create a project bound to a .deer file
-async function createProjectFromFile(name, filePath, duplicateFromId, createdAt, projectIcon) {
+async function createProjectFromFile(name, filePath, duplicateFromId, createdAt, projectIcon, ascBinding) {
     let id;
     if (duplicateFromId) {
         await duplicateProject(duplicateFromId, name);
@@ -2920,7 +2943,12 @@ async function createProjectFromFile(name, filePath, duplicateFromId, createdAt,
         saveProjectsMeta();
     }
     updateProjectSelector();
+    if (ascBinding) {
+        state.ascBinding = ascBinding;
+        if (typeof ascClearOtherBindingsForApp === 'function') ascClearOtherBindingsForApp(ascBinding.appId, id);
+    }
     saveState(); // writes the initial file content
+    if (typeof setAccountPage === 'function') setAccountPage(false);
     return id;
 }
 
@@ -3125,7 +3153,11 @@ const TAB_TITLES = {
 
 let libraryView = localStorage.getItem('libraryView') || 'list';
 
+// Declared early: workspaceStatusLabel() reads it during startup.
+let accountPageActive = false;
+
 function workspaceStatusLabel() {
+    if (typeof accountPageActive !== 'undefined' && accountPageActive) return t('User');
     if (!galleryActive) return currentDeviceDisplayName();
     return isMetadataSubpage(gallerySubpage) ? t('Metadata') : t('Gallery');
 }
@@ -3269,6 +3301,8 @@ const METADATA_SUBPAGE_TITLE_KEYS = { 'app-info': 'App Information', 'store-list
 function isMetadataSubpage(subpage = gallerySubpage) { return METADATA_SUBPAGES.includes(subpage); }
 const gallerySubpageScroll = { images: 0, sources: 0, 'app-info': 0, 'store-listing': 0, 'release': 0 };
 let metadataSelectedLocale = null;
+let _languageWarning = { screenshots: false, metadata: false };
+let _languageWorkspace = 'screenshots';
 let galleryShowFrame = false;
 let galleryLastScannedAt = 0;
 const GALLERY_SCAN_CACHE_KEY = 'deerworks.galleryScanCache.v1';
@@ -3291,7 +3325,9 @@ function saveGalleryCollapsedGroups() {
     try { localStorage.setItem('galleryCollapsedGroups', JSON.stringify([...galleryCollapsedGroups])); } catch (e) { /* ignore */ }
 }
 let libraryLanguageFilter = 'current';    // current (currentLanguage + unassigned) | all | unassigned
-let gallerySelectMode = false;
+// Selection ("Select" mode) is per gallery category now: each category
+// shows its own selection bar, like its per-category language filter.
+const gallerySelectGroups = new Set();    // group ids in select mode
 const gallerySelectedKeys = new Set();    // sourceId + '|' + rel
 const _galleryCardCache = new Map();      // sourceId|rel -> live card element (keeps decoded <img> on re-filter)
 
@@ -3896,6 +3932,73 @@ function galleryImageMetaText(f) {
     return bits.join(' · ');
 }
 
+let _galleryCardTooltipEl = null;
+
+function galleryCardSourceName(f) {
+    const src = gallerySources().find(s => s.id === f.sourceId);
+    return (src && src.name) || galleryDirName(f.__dir || '') || '';
+}
+
+function galleryCardCategoryName(f) {
+    if (f.model) return f.model;
+    if (f.group === 'other') return t('Others');
+    return f.group || '';
+}
+
+function galleryCardTooltipParts(f) {
+    const source = galleryCardSourceName(f);
+    const category = galleryCardCategoryName(f);
+    const resolution = (f.w && f.h) ? `${f.w} × ${f.h}` : '';
+    return [f.name || '', source || '—', category || '—', resolution || '—'];
+}
+
+function hideGalleryCardTooltip() {
+    if (_galleryCardTooltipTimer) { clearTimeout(_galleryCardTooltipTimer); _galleryCardTooltipTimer = null; }
+    if (_galleryCardTooltipEl) _galleryCardTooltipEl.hidden = true;
+}
+
+let _galleryCardTooltipTimer = null;
+function showGalleryCardTooltip(card, f) {
+    // Hover delay: don't pop the tooltip the instant the pointer touches a
+    // card — wait a couple of seconds (cancelled on pointerleave / scroll).
+    if (_galleryCardTooltipTimer) clearTimeout(_galleryCardTooltipTimer);
+    _galleryCardTooltipTimer = setTimeout(() => {
+        _galleryCardTooltipTimer = null;
+        if (!card.isConnected) return;
+        showGalleryCardTooltipNow(card, f);
+    }, 2000);
+}
+
+function showGalleryCardTooltipNow(card, f) {
+    if (!_galleryCardTooltipEl) {
+        const tip = document.createElement('div');
+        tip.className = 'gallery-card-tooltip';
+        tip.setAttribute('role', 'tooltip');
+        tip.hidden = true;
+        document.body.appendChild(tip);
+        _galleryCardTooltipEl = tip;
+    }
+    const tip = _galleryCardTooltipEl;
+    tip.replaceChildren();
+    const parts = galleryCardTooltipParts(f);
+    for (let i = 0; i < parts.length; i++) {
+        const line = document.createElement('div');
+        line.className = i === 0 ? 'gallery-card-tooltip-name' : 'gallery-card-tooltip-line';
+        line.textContent = parts[i];
+        tip.appendChild(line);
+    }
+    tip.hidden = false;
+    const r = card.getBoundingClientRect();
+    const gap = 8;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    let left = r.left + (r.width - tw) / 2;
+    left = Math.max(gap, Math.min(window.innerWidth - tw - gap, left));
+    let top = r.top - th - gap;
+    if (top < gap) top = Math.min(window.innerHeight - th - gap, r.bottom + gap);
+    tip.style.left = Math.round(left) + 'px';
+    tip.style.top = Math.round(top) + 'px';
+}
+
 function galleryRowButton(label, action, onClick) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -4362,19 +4465,28 @@ function renderGalleryFilterBar(host, files, activeCode, onSelect) {
     host.appendChild(optionsWrap);
 }
 
-function updateGallerySelectionBar() {
-    const bar = document.getElementById('gallery-selection-bar');
-    document.querySelectorAll('.gallery-select-btn').forEach(btn => {
-        btn.textContent = gallerySelectMode ? t('Done') : t('Select');
-    });
-    if (bar) bar.hidden = !gallerySelectMode;
-    const cnt = document.getElementById('gallery-selection-count');
-    if (cnt) cnt.textContent = t('{n} selected', { n: gallerySelectedKeys.size });
+function galleryGroupSelectActive(groupId) {
+    return gallerySelectGroups.has(groupId);
+}
+function gallerySelectActiveForFile(f) {
+    return gallerySelectGroups.has((f && f.group) || 'other');
 }
 
-function setGallerySelectMode(on) {
-    gallerySelectMode = !!on;
-    if (!gallerySelectMode) gallerySelectedKeys.clear();
+function setGallerySelectMode(on, groupId) {
+    if (groupId == null) {
+        gallerySelectGroups.clear();
+        gallerySelectedKeys.clear();
+        renderGalleryGroups();
+        return;
+    }
+    if (on) {
+        gallerySelectGroups.add(groupId);
+    } else {
+        gallerySelectGroups.delete(groupId);
+        for (const f of galleryAllFiles()) {
+            if ((f.group || 'other') === groupId) gallerySelectedKeys.delete(galleryLabelKey(f));
+        }
+    }
     renderGalleryGroups();
 }
 
@@ -4384,8 +4496,8 @@ function toggleGallerySelection(f) {
     renderGalleryGroups();
 }
 
-function gallerySelectAllShown() {
-    for (const f of galleryVisibleFiles()) gallerySelectedKeys.add(galleryLabelKey(f));
+function gallerySelectAllShown(files) {
+    for (const f of (files || galleryVisibleFiles())) gallerySelectedKeys.add(galleryLabelKey(f));
     renderGalleryGroups();
 }
 
@@ -4482,12 +4594,34 @@ function showGalleryLabelMenu(files, anchor, opts) {
     menu.className = 'gallery-lang-menu';
     menu.addEventListener('click', (e) => e.stopPropagation());
 
+    const assignMode = !!(opts && opts.assign);
     const title = document.createElement('div');
     title.className = 'gallery-lang-menu-title';
-    if (files.length > 1) title.textContent = t('Set language');
+    if (assignMode) title.textContent = t('Assign language');
+    else if (files.length > 1) title.textContent = t('Set language');
     else if (f0.labelState === 'pending') title.textContent = t('Image changed — confirm language');
     else title.textContent = t('Set language');
     menu.appendChild(title);
+
+    if (assignMode) {
+        // Assign picker: Universal first (the "all languages" option),
+        // then each concrete language. Unassigned is reached via Clear
+        // assignment in the toolbar (no extra menu entry here).
+        const sharedFirst = document.createElement('button');
+        sharedFirst.type = 'button';
+        sharedFirst.className = 'gallery-lang-option gallery-lang-option-universal' +
+            ((files.length === 1 && f0.labelState === 'ok' && f0.locale === GALLERY_SHARED_LOCALE) ? ' current' : '');
+        const nm = document.createElement('span');
+        nm.className = 'gallery-lang-option-name';
+        nm.textContent = t('Universal');
+        const sub = document.createElement('span');
+        sub.className = 'gallery-lang-option-sub';
+        sub.textContent = t('All languages');
+        sharedFirst.appendChild(nm);
+        sharedFirst.appendChild(sub);
+        sharedFirst.addEventListener('click', () => setGalleryLanguageForFiles(files, GALLERY_SHARED_LOCALE));
+        menu.appendChild(sharedFirst);
+    }
 
     if (files.length === 1 && f0.labelState === 'pending') {
         const warn = document.createElement('div');
@@ -4509,20 +4643,22 @@ function showGalleryLabelMenu(files, anchor, opts) {
         b.addEventListener('click', () => setGalleryLanguageForFiles(files, loc));
         menu.appendChild(b);
     }
-    const sharedBtn = document.createElement('button');
-    sharedBtn.type = 'button';
-    sharedBtn.className = 'gallery-lang-option' +
-        ((files.length === 1 && f0.labelState === 'ok' && f0.locale === GALLERY_SHARED_LOCALE) ? ' current' : '');
-    sharedBtn.textContent = t('Universal');
-    sharedBtn.addEventListener('click', () => setGalleryLanguageForFiles(files, GALLERY_SHARED_LOCALE));
-    menu.appendChild(sharedBtn);
+    if (!assignMode) {
+        const sharedBtn = document.createElement('button');
+        sharedBtn.type = 'button';
+        sharedBtn.className = 'gallery-lang-option' +
+            ((files.length === 1 && f0.labelState === 'ok' && f0.locale === GALLERY_SHARED_LOCALE) ? ' current' : '');
+        sharedBtn.textContent = t('Universal');
+        sharedBtn.addEventListener('click', () => setGalleryLanguageForFiles(files, GALLERY_SHARED_LOCALE));
+        menu.appendChild(sharedBtn);
 
-    const clear = document.createElement('button');
-    clear.type = 'button';
-    clear.className = 'gallery-lang-option clear';
-    clear.textContent = t('Unassigned');
-    clear.addEventListener('click', () => setGalleryLanguageForFiles(files, null));
-    menu.appendChild(clear);
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = 'gallery-lang-option clear';
+        clear.textContent = t('Unassigned');
+        clear.addEventListener('click', () => setGalleryLanguageForFiles(files, null));
+        menu.appendChild(clear);
+    }
 
     document.body.appendChild(menu);
     const rect = anchor.getBoundingClientRect();
@@ -4546,15 +4682,15 @@ const GALLERY_LANGUAGE_OPTIONS_ICON_SVG = '<svg width="14" height="14" viewBox="
 const GALLERY_FRAME_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>';
 const GALLERY_EARTH_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.54 15H17a2 2 0 0 0-2 2v4.54"/><path d="M7 3.34V5a3 3 0 0 0 3 3 2 2 0 0 1 2 2 2 2 0 0 0 2 2 2 2 0 0 0 2-2 2 2 0 0 0 2-2h3.17"/><path d="M11 21.95V18a2 2 0 0 0-2-2 2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05"/><circle cx="12" cy="12" r="10"/></svg>';
 const GALLERY_LOCALE_GLYPHS = {
-    'en-US': 'EN', 'en-GB': 'EN', 'zh-Hans': '中', 'zh-Hant': '繁',
+    'en-US': 'EN', 'en-GB': 'EN', 'zh-Hans': '简', 'zh-Hant': '繁',
     'ja-JP': 'あ', 'ko-KR': '한', 'de-DE': 'DE', 'fr-FR': 'FR',
     'es-ES': 'ES', 'it-IT': 'IT', 'pt-BR': 'PT', 'nl-NL': 'NL',
     'ru-RU': 'RU', 'ar-SA': 'AR', 'hi-IN': 'HI', 'tr-TR': 'TR',
     'fi-FI': 'FI', 'th-TH': 'TH', 'vi-VN': 'VI', 'id-ID': 'ID'
 };
 const GALLERY_FILTER_SHORT_LABELS = {
-    'en-US': 'EN', 'en-GB': 'EN', 'zh-Hans': '简中', 'zh-Hant': '繁中',
-    'ja-JP': 'JA', 'ko-KR': 'KO', 'de-DE': 'DE', 'fr-FR': 'FR',
+    'en-US': 'EN', 'en-GB': 'EN', 'zh-Hans': '简', 'zh-Hant': '繁',
+    'ja-JP': 'あ', 'ko-KR': '한', 'de-DE': 'DE', 'fr-FR': 'FR',
     'es-ES': 'ES', 'it-IT': 'IT', 'pt-BR': 'PT', 'nl-NL': 'NL',
     'ru-RU': 'RU', 'ar-SA': 'AR', 'hi-IN': 'HI', 'tr-TR': 'TR',
     'fi-FI': 'FI', 'th-TH': 'TH', 'vi-VN': 'VI', 'id-ID': 'ID'
@@ -4562,7 +4698,7 @@ const GALLERY_FILTER_SHORT_LABELS = {
 function galleryFilterLanguageShortLabel(code) {
     if (GALLERY_FILTER_SHORT_LABELS[code]) return GALLERY_FILTER_SHORT_LABELS[code];
     const primary = String(code).split('-')[0].toLowerCase();
-    if (primary === 'zh') return /hant/i.test(code) ? '繁中' : '简中';
+    if (primary === 'zh') return /hant/i.test(code) ? '繁' : '简';
     return primary.slice(0, 2).toUpperCase();
 }
 function galleryLocaleGlyph(locale) {
@@ -4591,7 +4727,7 @@ function galleryCardLangName(f, pending) {
 function buildGalleryCard(f, pending) {
     const card = document.createElement('button');
     card.type = 'button';
-    card.className = 'gallery-card' + (pending ? ' is-pending' : '') + (gallerySelectMode && gallerySelectedKeys.has(galleryLabelKey(f)) ? ' selected' : '');
+    card.className = 'gallery-card' + (pending ? ' is-pending' : '') + (gallerySelectActiveForFile(f) && gallerySelectedKeys.has(galleryLabelKey(f)) ? ' selected' : '');
     card.dataset.landscape = f.w > f.h ? '1' : '0';
     card.dataset.aspect = String(f.w / f.h);
     card.dataset.tablet = (/^ipad-/.test(f.group || '') || f.group === 'iphone-duo') ? '1' : '0';
@@ -4599,7 +4735,7 @@ function buildGalleryCard(f, pending) {
     card.dataset.group = f.group || '';
     card.dataset.sourceId = f.sourceId || '';
     card.dataset.rel = f.rel || '';
-    card.title = f.name + (f.model ? ' · ' + f.model : '');
+    card.setAttribute('aria-label', galleryCardTooltipParts(f).join(' · '));
     card.setAttribute('data-no-i18n', '');
 
     const thumb = document.createElement('span');
@@ -4616,7 +4752,7 @@ function buildGalleryCard(f, pending) {
     if (f.w > f.h) thumb.classList.add('is-landscape');
     card.appendChild(thumb);
 
-    if (gallerySelectMode && !pending) {
+    if (gallerySelectActiveForFile(f) && !pending) {
         const chk = document.createElement('span');
         chk.className = 'gallery-card-check';
         chk.textContent = gallerySelectedKeys.has(galleryLabelKey(f)) ? '✓' : '';
@@ -4649,18 +4785,18 @@ function buildGalleryCard(f, pending) {
     const nm = document.createElement('span');
     nm.className = 'gallery-card-name';
     nm.textContent = f.name;
-    const mt = document.createElement('span');
-    mt.className = 'gallery-card-meta';
-    mt.textContent = galleryImageMetaText(f);
-    infoText.appendChild(nm); infoText.appendChild(mt);
+    infoText.appendChild(nm);
     info.appendChild(infoText);
     card.appendChild(info);
+    card.addEventListener('pointerenter', () => showGalleryCardTooltip(card, f));
+    card.addEventListener('pointerleave', hideGalleryCardTooltip);
 
     card.addEventListener('click', () => {
         // Look at the live state: a pending card can be confirmed in place,
         // and select mode can be toggled without rebuilding the card.
+        hideGalleryCardTooltip();
         if (card.classList.contains('is-pending')) showGalleryLabelMenu([f], card);
-        else if (gallerySelectMode) toggleGallerySelection(f);
+        else if (gallerySelectActiveForFile(f)) toggleGallerySelection(f);
         else openGalleryLightbox(f);
     });
     return card;
@@ -4678,7 +4814,7 @@ function getGalleryCard(f, pending) {
     // or changing a label. Only sync the small dynamic bits — never assign
     // img.src again, which was the cause of the whole grid flashing white.
     card.classList.toggle('is-pending', !!pending);
-    card.classList.toggle('selected', gallerySelectMode && gallerySelectedKeys.has(key));
+    card.classList.toggle('selected', gallerySelectActiveForFile(f) && gallerySelectedKeys.has(key));
     const tag = card.querySelector('.gallery-card-lang');
     if (tag) {
         tag.className = 'gallery-card-lang ' + (f.labelState === 'ok' ? '' : f.labelState === 'pending' ? 'pending' : 'unassigned');
@@ -4687,7 +4823,7 @@ function getGalleryCard(f, pending) {
         tag.setAttribute('aria-label', tag.title);
     }
     let chk = card.querySelector('.gallery-card-check');
-    if (gallerySelectMode && !pending) {
+    if (gallerySelectActiveForFile(f) && !pending) {
         if (!chk) {
             chk = document.createElement('span');
             chk.className = 'gallery-card-check';
@@ -4701,10 +4837,10 @@ function getGalleryCard(f, pending) {
 }
 
 function renderGalleryGroups() {
+    hideGalleryCardTooltip();
     const host = document.getElementById('gallery-groups');
     if (!host) return;
     host.innerHTML = '';
-    updateGallerySelectionBar();
 
     const sourceCount = gallerySources().length;
     const all = galleryAllFiles();
@@ -4799,14 +4935,58 @@ function renderGalleryGroups() {
         const selectBtn = document.createElement('button');
         selectBtn.type = 'button';
         selectBtn.className = 'gallery-btn ghost gallery-select-btn';
-        selectBtn.textContent = gallerySelectMode ? t('Done') : t('Select');
-        selectBtn.addEventListener('click', () => setGallerySelectMode(!gallerySelectMode));
+        selectBtn.textContent = galleryGroupSelectActive(g.id) ? t('Done') : t('Select');
+        selectBtn.addEventListener('click', () => setGallerySelectMode(!galleryGroupSelectActive(g.id), g.id));
         end.appendChild(selectBtn);
         toolbar.appendChild(end);
         head.appendChild(toolbar);
         section.appendChild(head);
 
         const visibleFiles = galleryNormalFilesFor(activeFilter, g.files);
+
+        // Per-category selection bar (the old global bar, moved into each
+        // category): shown while THIS category is in select mode.
+        if (galleryGroupSelectActive(g.id)) {
+            const selBar = document.createElement('div');
+            selBar.className = 'gallery-selection-bar gallery-group-selection-bar';
+            const groupKeys = new Set(g.files.map(f => galleryLabelKey(f)));
+            let nSel = 0;
+            for (const k of gallerySelectedKeys) if (groupKeys.has(k)) nSel++;
+            const cnt = document.createElement('span');
+            cnt.textContent = t('{n} selected', { n: nSel });
+            selBar.appendChild(cnt);
+            const addSelBtn = (label, fn, cls) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'gallery-btn ghost' + (cls ? ' ' + cls : '');
+                b.textContent = t(label);
+                b.addEventListener('click', fn);
+                selBar.appendChild(b);
+                return b;
+            };
+            const selFiles = g.files.filter(f => gallerySelectedKeys.has(galleryLabelKey(f)));
+            const assignable = selFiles.filter(f => f.labelState !== 'pending');
+            // Clear only makes sense when something actually has a label
+            // (Unassigned = never assigned -> nothing to clear).
+            const canClear = assignable.some(f => f.labelState !== 'unassigned');
+            addSelBtn('Select all', () => {
+                for (const f of visibleFiles) gallerySelectedKeys.add(galleryLabelKey(f));
+                renderGalleryGroups();
+            });
+            const assignBtn = addSelBtn('Assign language', (e) => {
+                if (!assignable.length) return;
+                showGalleryLabelMenu(assignable, e.currentTarget, { assign: true });
+            }, 'primary');
+            assignBtn.disabled = !assignable.length;
+            const clearBtn = addSelBtn('Clear assignment', async () => {
+                if (!canClear) return;
+                await setGalleryLanguageForFiles(assignable, null);
+                renderGalleryGroups();
+            });
+            clearBtn.disabled = !canClear;
+            addSelBtn('Done', () => setGallerySelectMode(false, g.id));
+            section.appendChild(selBar);
+        }
 
         // Collapsed category: quick look at up to 3 matching captures.
         // These live at the right end of the header row and are hidden in
@@ -4937,7 +5117,6 @@ function renderGalleryGroups() {
     }
 
     layoutGalleryGrids();
-    updateGallerySelectionBar();
 }
 
 // Grid geometry for the orientation mosaic: a portrait capture spans
@@ -5196,10 +5375,12 @@ function setGallerySubpage(subpage) {
         if (scroller) scroller.scrollTop = gallerySubpageScroll[subpage] || 0;
         if (typeof updatePanelHeader === 'function') updatePanelHeader(subpage);
     }
+    syncLanguageWorkspace();
 }
 
 function setGalleryMode(on) {
     on = !!on;
+    if (on && accountPageActive) setAccountPage(false);
     if (on === galleryActive) {
         if (on) { if (isMetadataSubpage(gallerySubpage)) renderMetadataPage(); else refreshGallery(); }
         return;
@@ -5243,6 +5424,7 @@ function setGalleryMode(on) {
         refreshGallery();
     }
     updateGalleryTreeEntryState();
+    syncLanguageWorkspace();
 }
 
 async function galleryAddDirs() {
@@ -5273,6 +5455,86 @@ async function galleryAddDirs() {
         await syncGalleryWatcher();
         await refreshGallery();
     }
+}
+
+// Auto-register the project's `<project>.asc` folder as a recursive Gallery
+// Source (ASC downloads land there). `dir` is the absolute .asc path.
+// Give the downloaded ASC screenshots the correct language label in
+// Gallery → Images: files under screenshots/<locale>/... get that locale.
+async function ascAssignGalleryLocalesForAscSource(dir) {
+    if (!dir || !window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) return 0;
+    const norm = (p) => String(p || '').replace(/[\\/]+$/, '');
+    const source = gallerySources().find(s => norm(gallerySourceLocalPath(s.id)) === norm(dir));
+    if (!source) return 0;
+    let files = [];
+    try {
+        files = await window.__TAURI__.core.invoke('list_directory_images', { path: dir, recursive: true, skipDirs: [] });
+    } catch (e) { return 0; }
+    if (!Array.isArray(files) || !files.length) return 0;
+    if (!state.galleryLabels || typeof state.galleryLabels !== 'object') state.galleryLabels = {};
+    if (!state.galleryLabels[source.id]) state.galleryLabels[source.id] = {};
+    const labels = state.galleryLabels[source.id];
+    let changed = 0;
+    for (const f of files) {
+        const rel = galleryNormalizeRel(dir, f);
+        if (!rel) continue;
+        const m = /^screenshots\/([^/]+)\/[^/]+\.(?:png|jpe?g|webp|gif)$/i.exec(rel);
+        if (!m) continue;
+        const locale = m[1];
+        const cur = labels[rel];
+        if (cur && cur.locale === locale) continue;
+        labels[rel] = { locale };
+        changed++;
+    }
+    if (changed) {
+        saveState();
+        if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave();
+    }
+    return changed;
+}
+
+async function ensureAscDirGallerySource(dir) {
+    if (!dir || !window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) return false;
+    let kind = 'missing';
+    try { kind = await window.__TAURI__.core.invoke('path_kind', { path: dir }); } catch (e) { return false; }
+    if (kind !== 'dir') return false;
+
+    const norm = (p) => String(p || '').replace(/[\\/]+$/, '');
+    const target = norm(dir);
+    if (!Array.isArray(state.gallerySources)) state.gallerySources = [];
+    const existing = gallerySources().find(s => norm(gallerySourceLocalPath(s.id)) === target);
+    let changed = false;
+    if (existing) {
+        if (existing.recursive !== true) { existing.recursive = true; changed = true; }
+    } else {
+        const id = galleryGenUlid();
+        state.gallerySources.push({ id, name: galleryDirName(dir), recursive: true, skipDirs: [] });
+        setGallerySourceLocalPath(id, dir);
+        if (!state.galleryLabels || typeof state.galleryLabels !== 'object') state.galleryLabels = {};
+        if (!state.galleryLabels[id]) state.galleryLabels[id] = {};
+        changed = true;
+    }
+    if (changed) {
+        saveState();
+        if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave();
+        try { await syncGalleryWatcher(); } catch (e) { /* watcher optional */ }
+    }
+    let labelsChanged = 0;
+    try { labelsChanged = await ascAssignGalleryLocalesForAscSource(dir); } catch (e) { /* ignore */ }
+    if (changed || labelsChanged) {
+        try { await refreshGallery(); } catch (e) { /* scan optional */ }
+    }
+    return !existing;
+}
+
+// On project load: if a sibling `<name>.asc` directory exists next to the
+// .deer file, add it to Gallery Sources (recursive).
+async function ensureAscDirGallerySourceForProject() {
+    const meta = (typeof getProjectMeta === 'function') ? getProjectMeta() : null;
+    if (!meta || !meta.filePath) return false;
+    const dir = ascAssetDirForFilePath(meta.filePath);
+    if (!dir) return false;
+    return ensureAscDirGallerySource(dir);
 }
 
 async function galleryRelocateSource(sourceId) {
@@ -5429,7 +5691,7 @@ function initGalleryForCurrentProject() {
     materializeDuoFoldStates();
     _galleryData = null;
     gallerySelectedKeys.clear();
-    gallerySelectMode = false;
+    gallerySelectGroups.clear();
     galleryGroupFilters.clear();
     gallerySourceSettingsOpen.clear();
     galleryLastScannedAt = 0;
@@ -5443,6 +5705,8 @@ function initGalleryForCurrentProject() {
     gallerySubpageScroll['store-listing'] = 0;
     gallerySubpageScroll.release = 0;
     metadataSelectedLocale = null;
+    _languageWarning = { screenshots: false, metadata: false };
+    _languageWorkspace = (typeof metadataWorkspaceActive === 'function' && metadataWorkspaceActive()) ? 'metadata' : 'screenshots';
     migrateGalleryDirsToSources();
     _galleryScanSeq++;
     // Show the previous scan immediately; the fresh scan replaces it when
@@ -5519,20 +5783,6 @@ function setupGalleryUI() {
         libraryLanguageFilter = e.target.value || 'current';
         renderLibraryList();
     });
-    document.getElementById('gallery-select-cancel-btn')?.addEventListener('click', () => setGallerySelectMode(false));
-    document.getElementById('gallery-select-all-btn')?.addEventListener('click', gallerySelectAllShown);
-    document.getElementById('gallery-set-lang-btn')?.addEventListener('click', (e) => {
-        const files = galleryAllFiles().filter(f => gallerySelectedKeys.has(galleryLabelKey(f)) && f.labelState !== 'pending');
-        if (!files.length) return;
-        showGalleryLabelMenu(files, e.currentTarget);
-    });
-    document.getElementById('gallery-clear-lang-btn')?.addEventListener('click', async () => {
-        const files = galleryAllFiles().filter(f => gallerySelectedKeys.has(galleryLabelKey(f)) && f.labelState !== 'pending');
-        if (!files.length) return;
-        await setGalleryLanguageForFiles(files, null);
-        gallerySelectedKeys.clear();
-        renderGalleryGroups();
-    });
     document.addEventListener('pointerdown', (e) => {
         if (!e.target.closest('.gallery-lang-menu') && !e.target.closest('.gallery-card-lang')) galleryCloseLabelMenu();
     }, true);
@@ -5540,6 +5790,8 @@ function setupGalleryUI() {
     document.getElementById('gallery-side-add-btn')?.addEventListener('click', galleryAddDirs);
     document.getElementById('gallery-refresh-btn')?.addEventListener('click', () => refreshGallery());
     document.getElementById('gallery-sidebar-refresh')?.addEventListener('click', () => refreshGallery());
+    window.addEventListener('scroll', hideGalleryCardTooltip, true);
+    window.addEventListener('resize', hideGalleryCardTooltip);
     document.getElementById('gallery-lightbox-close')?.addEventListener('click', closeGalleryLightbox);
     document.getElementById('gallery-lightbox')?.addEventListener('click', (e) => {
         if (e.target.id === 'gallery-lightbox' || e.target.classList.contains('gallery-lightbox-backdrop')) closeGalleryLightbox();
@@ -5879,8 +6131,13 @@ function shotCaptureLooksFoldedDuo(shot) {
 
 function shotIsDuoShot(shot) {
     if (!shot) return state.outputDevice === 'iphone-duo';
-    if ((shot.devices || []).length) return shot.devices.some(d => d.deviceClass === 'iphone-duo');
-    return shot.deviceType === 'iphone-duo' || shot.deviceType === 'iPhone Duo';
+    // The screenshot stays a Duo screenshot even when its (only) placement is
+    // switched to Frameless — otherwise the fold state is lost and the Duo
+    // canvas flips to the unfolded dimensions.
+    if (shot.deviceType === 'iphone-duo' || shot.deviceType === 'iPhone Duo') return true;
+    if ((shot.devices || []).some(d => d.deviceClass === 'iphone-duo')) return true;
+    const duoGroup = state.deviceGroups && state.deviceGroups['iphone-duo'];
+    return !!(duoGroup && Array.isArray(duoGroup.screenshots) && duoGroup.screenshots.includes(shot));
 }
 
 function getDuoFoldedForShot(shot) {
@@ -5993,6 +6250,7 @@ function resetSelectionContext() {
 }
 
 async function activateGroupAndSelect(device, index) {
+    if (accountPageActive) setAccountPage(false);
     if (device !== state.outputDevice) {
         await switchDeviceGroup(device);
     }
@@ -6226,6 +6484,170 @@ function deviceGroupIcon(device) {
     return GROUP_ICONS.folder;
 }
 
+function addBlankScreenshotToDeviceGroup(device) {
+    if (device && device !== state.outputDevice) switchDeviceGroup(device);
+    createNewScreenshot(null, null, t('Blank Screen'), null, device || state.outputDevice);
+    const added = state.screenshots[state.screenshots.length - 1];
+    if (added) {
+        if (state.outputDevice === 'iphone-duo') {
+            const folded = getDuoFoldedForShot(added);
+            added.duoFolded = folded;
+            added.orientation = folded ? 'portrait' : 'landscape';
+        } else {
+            added.orientation = 'portrait';
+        }
+    }
+    state.selectedIndex = state.screenshots.length - 1;
+    updateScreenshotList();
+    syncUIWithState();
+    updateGradientStopsUI();
+    updateCanvas();
+    if (accountPageActive) setAccountPage(false);
+}
+
+// "+" menu on a device group: Blank Screenshot / From Gallery / Import from File
+let _deviceAddMenuCleanup = null;
+function closeDeviceAddMenu() {
+    document.querySelectorAll('.device-add-menu').forEach(el => el.remove());
+    if (_deviceAddMenuCleanup) { _deviceAddMenuCleanup(); _deviceAddMenuCleanup = null; }
+}
+
+function openDeviceAddMenu(device, anchor, name) {
+    closeDeviceAddMenu();
+    const menu = document.createElement('div');
+    menu.className = 'device-add-menu';
+    menu.setAttribute('role', 'menu');
+
+    const addItem = (label, iconPath, action) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'device-add-menu-item';
+        b.setAttribute('role', 'menuitem');
+        b.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPath}</svg>`;
+        const s = document.createElement('span');
+        s.textContent = t(label);
+        b.appendChild(s);
+        b.addEventListener('click', action);
+        menu.appendChild(b);
+        return b;
+    };
+    addItem('Blank Screenshot', '<path d="M12 5v14"/><path d="M5 12h14"/>', () => {
+        closeDeviceAddMenu();
+        addBlankScreenshotToDeviceGroup(device);
+    });
+    addItem('From Gallery', '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>', () => {
+        closeDeviceAddMenu();
+        openGalleryPickModal(device);
+    });
+    addItem('Import from File', '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>', async () => {
+        closeDeviceAddMenu();
+        if (device !== state.outputDevice) switchDeviceGroup(device);
+        await importScreenshotsFromTauri();
+    });
+
+    document.body.appendChild(menu);
+    const r = anchor.getBoundingClientRect();
+    const mw = menu.offsetWidth, mh = menu.offsetHeight;
+    let left = Math.min(window.innerWidth - mw - 8, Math.max(8, r.right - mw + 4));
+    let top = r.bottom + 4;
+    if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 4);
+    menu.style.left = Math.round(left) + 'px';
+    menu.style.top = Math.round(top) + 'px';
+
+    const onDown = (e) => {
+        if (menu.contains(e.target) || anchor.contains(e.target)) return;
+        closeDeviceAddMenu();
+    };
+    const onKey = (e) => { if (e.key === 'Escape') closeDeviceAddMenu(); };
+    setTimeout(() => {
+        document.addEventListener('pointerdown', onDown, true);
+        document.addEventListener('keydown', onKey);
+        window.addEventListener('resize', closeDeviceAddMenu);
+        window.addEventListener('scroll', closeDeviceAddMenu, true);
+    }, 0);
+    _deviceAddMenuCleanup = () => {
+        document.removeEventListener('pointerdown', onDown, true);
+        document.removeEventListener('keydown', onKey);
+        window.removeEventListener('resize', closeDeviceAddMenu);
+        window.removeEventListener('scroll', closeDeviceAddMenu, true);
+    };
+}
+
+// "From Gallery" picker: choose a capture from the project's Gallery and
+// add it as a screenshot in the target device group.
+let _galleryPickDevice = null;
+function closeGalleryPickModal() {
+    const modal = document.getElementById('gallery-pick-modal');
+    if (modal) modal.classList.remove('visible');
+    _galleryPickDevice = null;
+}
+async function openGalleryPickModal(device) {
+    const modal = document.getElementById('gallery-pick-modal');
+    const grid = document.getElementById('gallery-pick-grid');
+    if (!modal || !grid) return;
+    _galleryPickDevice = device;
+    grid.innerHTML = '';
+    const files = galleryAllFiles().filter(f => f.labelState !== 'pending');
+    if (!files.length) {
+        const empty = document.createElement('div');
+        empty.className = 'gallery-pick-empty';
+        empty.textContent = t('No images in the Gallery yet');
+        grid.appendChild(empty);
+    }
+    for (const f of files) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'gallery-pick-item';
+        item.title = f.name || '';
+        const im = document.createElement('img');
+        im.alt = '';
+        im.loading = 'lazy';
+        const cached = galleryThumbUrl(f);
+        if (cached) im.src = cached;
+        else {
+            try {
+                const bytes = await galleryReadFileBytes(f);
+                const url = URL.createObjectURL(new Blob([bytes]));
+                _libraryThumbCache.set(f.path, url);
+                im.src = url;
+            } catch (e) { /* ignore */ }
+        }
+        const cap = document.createElement('span');
+        cap.className = 'gallery-pick-name';
+        cap.textContent = f.name || '';
+        item.append(im, cap);
+        item.addEventListener('click', async () => {
+            const target = _galleryPickDevice;
+            closeGalleryPickModal();
+            await addGalleryFileAsScreenshot(f, target);
+        });
+        grid.appendChild(item);
+    }
+    modal.classList.add('visible');
+}
+
+async function addGalleryFileAsScreenshot(f, device) {
+    try {
+        const bytes = await galleryReadFileBytes(f);
+        const dataUrl = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result);
+            reader.onerror = reject;
+            reader.readAsDataURL(new Blob([bytes]));
+        });
+        const img = await loadImageFromDataUrl(dataUrl);
+        if (device && device !== state.outputDevice) switchDeviceGroup(device);
+        createNewScreenshot(img, dataUrl, f.name, state.currentLanguage, state.outputDevice);
+        state.selectedIndex = state.screenshots.length - 1;
+        updateScreenshotList();
+        syncUIWithState();
+        updateGradientStopsUI();
+        updateCanvas();
+    } catch (e) {
+        console.error('From Gallery failed:', e);
+    }
+}
+
 function createGroupHeader(device, name, count, expanded) {
     const header = document.createElement('div');
     header.className = 'subsection-row' +
@@ -6238,7 +6660,17 @@ function createGroupHeader(device, name, count, expanded) {
         </svg>
         <svg class="subsection-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${deviceGroupIcon(device)}</svg>
         <span class="subsection-name"></span>
-        <span class="subsection-count">${count}</span>`;
+        <span class="subsection-count">${count}</span>${device === 'others' ? '' : `
+        <button type="button" class="subsection-add-btn" title="${escapeHtmlText(t('Add screenshot'))}" aria-label="${escapeHtmlText(t('Add screenshot'))}">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        </button>`}`;
+    const addBtn = header.querySelector('.subsection-add-btn');
+    if (addBtn) {
+        addBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openDeviceAddMenu(device, addBtn, name);
+        });
+    }
     const nameEl = header.querySelector('.subsection-name');
     const variant = name.match(/^(.*?)\s*(\([^)]*\))$/);
     if (variant) {
@@ -6260,6 +6692,12 @@ function renderDeviceGroup(parent, device, names, sectionEl) {
 
     const header = createGroupHeader(device, name, sidebarDeviceCount(device), expanded);
     header.addEventListener('click', () => {
+        // While the Account page is up, a device category card returns to
+        // the canvas: another group also switches to it; the already-active
+        // group just stops here (it would otherwise only collapse itself
+        // and leave the account page open).
+        const wasAccount = accountPageActive;
+        if (wasAccount) setAccountPage(false);
         // Clicking a device category selects it even when it has no
         // screenshots yet. Only an already-active category toggles.
         if (device !== state.outputDevice) {
@@ -6267,6 +6705,7 @@ function renderDeviceGroup(parent, device, names, sectionEl) {
             switchDeviceGroup(device);
             return;
         }
+        if (wasAccount) return;
         toggleSubsection(device);
     });
     parent.appendChild(header);
@@ -6293,12 +6732,73 @@ function renderDeviceGroup(parent, device, names, sectionEl) {
     parent.appendChild(list);
 }
 
+function metadataWorkspaceActive() {
+    return !!galleryActive && isMetadataSubpage(gallerySubpage);
+}
+
+// Locales that came from App Store Connect metadata (separate from the
+// screenshot projectLanguages list). Falls back to the project languages
+// before any metadata has been imported.
+function metadataAvailableLanguages() {
+    const am = state.appMetadata || {};
+    if (Array.isArray(am.ascLocales) && am.ascLocales.length) return am.ascLocales.slice();
+    const out = [];
+    const seen = new Set();
+    const add = (l) => { if (typeof l === 'string' && l && !seen.has(l)) { seen.add(l); out.push(l); } };
+    if (am.storeListings && typeof am.storeListings === 'object') Object.keys(am.storeListings).forEach(add);
+    if (am.release && am.release.whatsNew && typeof am.release.whatsNew === 'object') Object.keys(am.release.whatsNew).forEach(add);
+    return out.length ? out : metadataLocaleList();
+}
+
+function metadataDefaultLanguage(list) {
+    const def = state.defaultLocale;
+    if (list.includes(def)) return def;
+    return list[0] || def || 'en-US';
+}
+
 function metadataLocaleForDisplay() {
-    const list = metadataLocaleList();
+    const list = metadataAvailableLanguages();
     if (!metadataSelectedLocale || !list.includes(metadataSelectedLocale)) {
         metadataSelectedLocale = list.includes(state.defaultLocale) ? state.defaultLocale : list[0];
     }
     return metadataSelectedLocale;
+}
+
+// When switching between the Screenshots workspace and the Metadata
+// workspace, carry the selected language over when it exists in the target
+// workspace; otherwise fall back to the default language and flag it with
+// a warning colour.
+function syncLanguageWorkspace() {
+    const ws = metadataWorkspaceActive() ? 'metadata' : 'screenshots';
+    if (ws === _languageWorkspace) {
+        updateLanguageButton();
+        return;
+    }
+    _languageWorkspace = ws;
+    if (ws === 'metadata') {
+        const langs = metadataAvailableLanguages();
+        if (langs.includes(state.currentLanguage)) {
+            metadataSelectedLocale = state.currentLanguage;
+            _languageWarning.metadata = false;
+        } else {
+            metadataSelectedLocale = metadataDefaultLanguage(langs);
+            _languageWarning.metadata = true;
+        }
+        renderMetadataPage();
+    } else {
+        const langs = (Array.isArray(state.projectLanguages) && state.projectLanguages.length)
+            ? state.projectLanguages : ['en-US'];
+        if (metadataSelectedLocale && langs.includes(metadataSelectedLocale)) {
+            if (state.currentLanguage !== metadataSelectedLocale) switchGlobalLanguage(metadataSelectedLocale);
+            _languageWarning.screenshots = false;
+        } else {
+            const def = langs.includes(state.defaultLocale) ? state.defaultLocale : langs[0];
+            if (state.currentLanguage !== def) switchGlobalLanguage(def);
+            _languageWarning.screenshots = true;
+        }
+    }
+    updateLanguageMenu();
+    updateLanguageButton();
 }
 
 function metadataStoreListingFor(locale) {
@@ -6306,7 +6806,7 @@ function metadataStoreListingFor(locale) {
     if (!am.storeListings || typeof am.storeListings !== 'object') am.storeListings = {};
     let sl = am.storeListings[locale];
     if (!sl || typeof sl !== 'object') sl = am.storeListings[locale] = {};
-    for (const key of ['name', 'subtitle', 'description', 'keywords']) {
+    for (const key of ['name', 'subtitle', 'description', 'keywords', 'promotionalText', 'supportUrl', 'marketingUrl']) {
         if (typeof sl[key] !== 'string') sl[key] = '';
     }
     return sl;
@@ -6324,6 +6824,38 @@ function metadataMakeField(control, labelText, id) {
     return field;
 }
 
+function metadataAddCharCount(fieldEl, control, limit) {
+    const count = document.createElement('div');
+    count.className = 'metadata-char-count';
+    const upd = () => {
+        const n = control.value.length;
+        count.textContent = n + ' / ' + limit;
+        count.classList.toggle('over', n > limit);
+    };
+    control.addEventListener('input', upd);
+    upd();
+    fieldEl.appendChild(count);
+}
+
+function metadataFactsBlock(pairs) {
+    const box = document.createElement('div');
+    box.className = 'metadata-facts';
+    for (const [label, value] of pairs) {
+        if (!value) continue;
+        const row = document.createElement('div');
+        row.className = 'metadata-fact';
+        const l = document.createElement('span');
+        l.className = 'metadata-fact-label';
+        l.textContent = label;
+        const v = document.createElement('span');
+        v.className = 'metadata-fact-value';
+        v.textContent = value;
+        row.append(l, v);
+        box.appendChild(row);
+    }
+    return box;
+}
+
 function renderMetadataPage() {
     if (!isMetadataSubpage(gallerySubpage)) return;
     const page = document.getElementById('metadata-page');
@@ -6333,30 +6865,12 @@ function renderMetadataPage() {
     if (title) title.textContent = t(titleKey || '');
 
     const am = state.appMetadata || (state.appMetadata = {});
-    const picker = document.getElementById('metadata-language-picker');
     const localized = gallerySubpage !== 'app-info';
-    if (picker) picker.hidden = !localized;
-    const langLabel = document.getElementById('metadata-language-label');
-    if (langLabel) langLabel.textContent = t('Localization');
     let locale = null;
-    if (localized) {
-        locale = metadataLocaleForDisplay();
-        const select = document.getElementById('metadata-language-select');
-        if (select) {
-            select.innerHTML = '';
-            for (const lang of metadataLocaleList()) {
-                const option = document.createElement('option');
-                option.value = lang;
-                option.textContent = getLanguageDisplayName(lang);
-                select.appendChild(option);
-            }
-            select.value = locale;
-            select.onchange = () => {
-                metadataSelectedLocale = select.value;
-                renderMetadataPage();
-            };
-        }
-    }
+    if (localized) locale = metadataLocaleForDisplay();
+    // Language switching lives in the top toolbar — same picker as Screenshots.
+    updateLanguageButton();
+    updateLanguageMenu();
 
     const host = document.getElementById('metadata-page-body');
     if (!host) return;
@@ -6364,12 +6878,26 @@ function renderMetadataPage() {
     const form = document.createElement('div');
     form.className = 'metadata-form';
 
+    const ov = am.ascOverview || null;
+
     if (gallerySubpage === 'app-info') {
+        if (ov) {
+            const facts = metadataFactsBlock([
+                [t('App Name'), ov.name || ''],
+                [t('App Store ID'), ov.appId || ''],
+                [t('Primary Language'), ov.primaryLocale ? getLanguageDisplayName(ov.primaryLocale) : ''],
+                [t('Platforms'), (ov.platforms || []).map(p => ascAppPlatformLabel(p)).join(', ')],
+                [t('App Version'), ov.version || ''],
+                [t('App Store Status'), ov.state ? ascHumanState(ov.state) : '']
+            ]);
+            if (facts.children.length) form.appendChild(facts);
+        }
         const info = am.appInfo || (am.appInfo = {});
         const defs = [
             ['bundleId', 'Bundle ID', 'com.example.app'],
             ['sku', 'SKU', ''],
-            ['category', 'App Category', '']
+            ['category', 'App Category', ''],
+            ['secondaryCategory', 'Secondary Category', '']
         ];
         for (const [key, labelKey, placeholder] of defs) {
             const input = document.createElement('input');
@@ -6384,14 +6912,17 @@ function renderMetadataPage() {
     } else if (gallerySubpage === 'store-listing') {
         const sl = metadataStoreListingFor(locale);
         const defs = [
-            ['name', 'App Name', 'App name', 'input'],
-            ['subtitle', 'Subtitle', '30 characters max', 'input'],
-            ['description', 'Description', 'App description', 'textarea'],
-            ['keywords', 'Keywords', 'keyword1,keyword2', 'input']
+            ['name', 'App Name', 'App name', 'input', 30],
+            ['subtitle', 'Subtitle', '30 characters max', 'input', 30],
+            ['description', 'Description', 'App description', 'textarea', 4000],
+            ['keywords', 'Keywords', 'keyword1,keyword2', 'input', 100],
+            ['promotionalText', 'Promotional Text', 'Promotional text (170 characters max)', 'textarea', 170],
+            ['supportUrl', 'Support URL', 'https://', 'input', 0],
+            ['marketingUrl', 'Marketing URL', 'https://', 'input', 0]
         ];
-        for (const [key, labelKey, placeholder, kind] of defs) {
+        for (const [key, labelKey, placeholder, kind, limit] of defs) {
             const control = document.createElement(kind === 'textarea' ? 'textarea' : 'input');
-            if (kind === 'textarea') control.rows = 7;
+            if (kind === 'textarea') control.rows = key === 'promotionalText' ? 3 : 7;
             else { control.type = 'text'; control.autocomplete = 'off'; control.spellcheck = false; }
             control.value = typeof sl[key] === 'string' ? sl[key] : '';
             control.placeholder = t(placeholder);
@@ -6400,12 +6931,22 @@ function renderMetadataPage() {
                 syncLegacyAppMetadataMirror();
                 saveState();
             });
-            form.appendChild(metadataMakeField(control, t(labelKey), 'metadata-store-' + key));
+            const field = metadataMakeField(control, t(labelKey), 'metadata-store-' + key);
+            form.appendChild(field);
+            if (limit) metadataAddCharCount(field, control, limit);
         }
     } else if (gallerySubpage === 'release') {
         const rel = am.release || (am.release = { version: '', whatsNew: {} });
         if (!rel.whatsNew || typeof rel.whatsNew !== 'object') rel.whatsNew = {};
         if (typeof rel.version !== 'string') rel.version = typeof am.appVersion === 'string' ? am.appVersion : '';
+
+        if (ov) {
+            const facts = metadataFactsBlock([
+                [t('Platform'), ov.platform ? ascAppPlatformLabel(ov.platform) : ''],
+                [t('App Store Status'), ov.state ? ascHumanState(ov.state) : '']
+            ]);
+            if (facts.children.length) form.appendChild(facts);
+        }
 
         const versionInput = document.createElement('input');
         versionInput.type = 'text';
@@ -6429,7 +6970,9 @@ function renderMetadataPage() {
             syncLegacyAppMetadataMirror();
             saveState();
         });
-        form.appendChild(metadataMakeField(notes, t("What's new"), 'metadata-release-whatsnew'));
+        const notesField = metadataMakeField(notes, t("What's new"), 'metadata-release-whatsnew');
+        form.appendChild(notesField);
+        metadataAddCharCount(notesField, notes, 4000);
     }
 
     host.appendChild(form);
@@ -6510,6 +7053,7 @@ function renderSubsections(wrap, sectionEl) {
     if (screenshotsTitleEl) {
         screenshotsTitleEl.addEventListener('click', () => {
             if (galleryActive) setGalleryMode(false);
+            else if (accountPageActive) setAccountPage(false);
         });
     }
     const groupList = document.createElement('div');
@@ -6535,7 +7079,10 @@ function renderSubsections(wrap, sectionEl) {
     const otherCount = otherDevices.reduce((total, device) => total + sidebarDeviceCount(device), 0);
     const othersExpanded = subsectionIsExpanded('others');
     const othersHeader = createGroupHeader('others', t('User Defined'), otherCount, othersExpanded);
-    othersHeader.addEventListener('click', () => toggleSubsection('others'));
+    othersHeader.addEventListener('click', () => {
+        if (accountPageActive) { setAccountPage(false); return; }
+        toggleSubsection('others');
+    });
     groupList.appendChild(othersHeader);
 
     if (othersExpanded && otherDevices.length > 0) {
@@ -6665,7 +7212,7 @@ function updateProjectSelector() {
             <svg class="check lucide lucide-check" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M20 6 9 17l-5-5"/>
             </svg>`;
-        item.querySelector('.name').textContent = p.name;
+        item.querySelector('.name').textContent = p.id === current.id ? p.name + ' ' + t('(Current Project)') : p.name;
         if (p.id !== current.id) item.querySelector('.check').style.visibility = 'hidden';
         item.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -6793,6 +7340,7 @@ async function init() {
             }
         })();
         initGalleryForCurrentProject();
+        try { await ensureAscDirGallerySourceForProject(); } catch (e) { /* ignore */ }
     } catch (e) {
         console.error('Initialization error:', e);
         // Continue with defaults
@@ -6977,6 +7525,7 @@ function saveState() {
         projectLanguages: state.projectLanguages,
         gallerySources: state.gallerySources || [],
         galleryLabels: state.galleryLabels || {},
+        ascBinding: state.ascBinding || null,
         defaults: state.defaults,
         contractMap: state.contractMap || null
     };
@@ -7284,6 +7833,9 @@ function loadState() {
                     state.gallerySources = Array.isArray(parsed.gallerySources) ? parsed.gallerySources : [];
                     state.galleryLabels = (parsed.galleryLabels && typeof parsed.galleryLabels === 'object') ? parsed.galleryLabels : {};
 
+                    // App Store Connect binding (one-to-one, stored in the project file)
+                    state.ascBinding = parsed.ascBinding || null;
+
                     // Contract package bookkeeping (stable ULIDs)
                     state.contractMap = parsed.contractMap || null;
 
@@ -7376,6 +7928,10 @@ function normalizeCaptureStructures() {
             (shot.devices || []).forEach(d => {
                 d.renderMode = d.renderMode ||
                     (d.deviceClass === 'none' ? 'surface' : 'model');
+                // Heal placements that were switched away from Full Screen
+                // before the settings were restored: drop the locked
+                // full-bleed scale so a device type is not oversized.
+                if (d.fullscreen && d.deviceClass !== 'none') ascRestoreAfterFullscreen(d);
             });
             if (!Array.isArray(shot.devices) || shot.devices.length === 0) {
                 // Legacy shot: lift its settings/popouts into a placement
@@ -7500,7 +8056,10 @@ function normalizeAppMetadataInState() {
             name: cur ? str(cur.name) : str(legacy?.name),
             subtitle: cur ? str(cur.subtitle) : str(legacy?.subtitle),
             description: cur ? str(cur.description) : str(legacy?.description),
-            keywords: cur ? str(cur.keywords) : str(legacy?.keywords)
+            keywords: cur ? str(cur.keywords) : str(legacy?.keywords),
+            promotionalText: cur ? str(cur.promotionalText) : '',
+            supportUrl: cur ? str(cur.supportUrl) : '',
+            marketingUrl: cur ? str(cur.marketingUrl) : ''
         };
     }
 
@@ -7521,7 +8080,8 @@ function normalizeAppMetadataInState() {
     const appInfo = {
         bundleId: str(rawInfo ? rawInfo.bundleId : prev.bundleId),
         sku: str(rawInfo ? rawInfo.sku : prev.sku),
-        category: str(rawInfo ? rawInfo.category : prev.category)
+        category: str(rawInfo ? rawInfo.category : prev.category),
+        secondaryCategory: str(rawInfo ? rawInfo.secondaryCategory : '')
     };
 
     state.appMetadata = Object.assign({}, prev, {
@@ -7559,6 +8119,7 @@ function resetStateToDefaults() {
     state.defaultLocale = 'en-US';
     state.gallerySources = [];
     state.galleryLabels = {};
+    state.ascBinding = null;
     state.defaults = {
         background: {
             type: 'gradient',
@@ -7664,6 +8225,7 @@ async function switchProject(projectId) {
     updateCanvas();
     if (typeof window.__refreshCanvasZoomQuality === 'function') window.__refreshCanvasZoomQuality();
     if (typeof initGalleryForCurrentProject === 'function') initGalleryForCurrentProject();
+    try { await ensureAscDirGallerySourceForProject(); } catch (e) { /* ignore */ }
 }
 
 // Create a new project
@@ -9616,6 +10178,40 @@ function placementModelHas3D(shot, placement, pss) {
     return true;
 }
 
+// Full Screen = a fixed, borderless capture that fills the whole canvas.
+// Whatever is stored in placement.screenshot, these settings always win.
+function ascFullscreenSettings(pss) {
+    const s = Object.assign({}, pss || {});
+    s.scale = 100; s.x = 0; s.y = 0; s.rotation = 0; s.perspective = 0; s.cornerRadius = 0;
+    s.use3D = false; s.orientation = 'portrait';
+    s.shadow = Object.assign({}, s.shadow || {}, { enabled: false });
+    s.frame = Object.assign({}, s.frame || {}, { enabled: false });
+    return s;
+}
+
+// True when the stored settings are exactly what Full Screen locks in
+// (left behind by imports that saved the locked values).
+function ascLooksLikeFullscreenSettings(ss) {
+    return !!ss && ss.scale === 100 && !ss.x && !ss.y && !ss.rotation && !ss.perspective && !ss.cornerRadius &&
+        ss.shadow && ss.shadow.enabled === false && ss.frame && ss.frame.enabled === false;
+}
+
+// Leaving Full Screen (toggle off or switching to a device type): put back
+// normal editable settings if the stored values were the locked full-screen ones.
+function ascRestoreAfterFullscreen(placement) {
+    if (!placement) return;
+    placement.fullscreen = false;
+    if (ascLooksLikeFullscreenSettings(placement.screenshot)) {
+        placement.screenshot = JSON.parse(JSON.stringify(state.defaults.screenshot));
+    }
+}
+
+function placementEffectiveShotSettings(placement) {
+    const pss = placement.screenshot || {};
+    if (placement.deviceClass === 'none' && placement.fullscreen) return ascFullscreenSettings(pss);
+    return pss;
+}
+
 function placementRenderPipeline(shot, placement, pss) {
     if (placement.deviceClass === 'none' || placement.deviceClass === 'auto') return 'plain';
     const mode = placement.renderMode || 'model';
@@ -9631,7 +10227,7 @@ function placementRenderPipeline(shot, placement, pss) {
 function getDeviceRect(dims, placement) {
     placement = placement || getActivePlacement();
     if (!placement) return null;
-    const ss = placement.screenshot;
+    const ss = placementEffectiveShotSettings(placement);
     const shot = getCurrentScreenshot();
     const pipeline = placementRenderPipeline(shot, placement, ss);
     if (pipeline === 'model3d') {
@@ -9660,7 +10256,7 @@ function getDeviceRect(dims, placement) {
             ? meta.image.width / meta.image.height
             : (asset ? 0.6873 : null);
         if (!aspect) return null;
-        const scale = (ss.scale || 70) / 100;
+        const scale = Math.min(2, Math.max(0.05, (ss.scale || 80) / 100));
         // The frame is drawn in its NATURAL orientation, rotated ±90 only
         // when the requested orientation differs from the frame's natural
         // one — mirror drawPlacementSurface exactly.
@@ -9677,9 +10273,19 @@ function getDeviceRect(dims, placement) {
                 w = h * aspect;
             }
         } else {
-            // Rotated footprint: the frame's long side becomes the width
-            w = dims.height * scale;
-            h = w * aspect;
+            // Rotated footprint — mirror drawPlacementSurface: the natural
+            // (portrait) frame is rotated ±90°, so its natural height
+            // becomes the footprint width, then the whole footprint is
+            // fitted into the canvas. (The old dims.height-based math made
+            // the selection rect much smaller than the drawn iPad frame.)
+            let ph = dims.width * scale;   // natural-height side (becomes screen width)
+            let pw = ph * aspect;           // natural-width side (becomes screen height)
+            if (pw > dims.height * scale) {
+                pw = dims.height * scale;
+                ph = pw / aspect;
+            }
+            w = ph;
+            h = pw;
         }
         const moveX = (dims.width + w) / 2;
         const moveY = (dims.height + h) / 2;
@@ -9864,6 +10470,8 @@ function getSelectionHandles() {
     // rotation3D — no rotate handle on their frame.
     if (selectedPopoutId) return ['nw', 'ne', 'sw', 'se', 'rotate'];
     const placement = getActivePlacement();
+    // Frameless + Full Screen: no control points — only the blue frame.
+    if (selectedDevice && placement && placement.deviceClass === 'none' && placement.fullscreen) return [];
     if (selectedDevice && placementRenderPipeline(getCurrentScreenshot(), placement, placement.screenshot) !== 'model3d') {
         return ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w', 'rotate'];
     }
@@ -10788,27 +11396,7 @@ function setupEventListeners() {
     fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
 
     // Add Screenshot button (and the empty-group centred CTA)
-    const addBlank = () => {
-        createNewScreenshot(null, null, t('Blank Screen'), null, state.outputDevice);
-        // New screenshots start with a portrait canvas, except Duo: folded
-        // defaults to portrait and unfolded to landscape.
-        const added = state.screenshots[state.screenshots.length - 1];
-        if (added) {
-            if (state.outputDevice === 'iphone-duo') {
-                const folded = getDuoFoldedForShot(added);
-                added.duoFolded = folded;
-                added.orientation = folded ? 'portrait' : 'landscape';
-            } else {
-                added.orientation = 'portrait';
-            }
-        }
-        state.selectedIndex = state.screenshots.length - 1;
-        updateScreenshotList();
-        syncUIWithState();
-        updateGradientStopsUI();
-        updateCanvas();
-    };
-    document.getElementById('add-blank-btn').addEventListener('click', addBlank);
+    const addBlank = () => addBlankScreenshotToDeviceGroup(state.outputDevice);
     document.getElementById('empty-create-btn')?.addEventListener('click', addBlank);
 
     // External file drags must never reach WKWebView's default handling
@@ -11058,7 +11646,7 @@ function setupEventListeners() {
             const dims = shotThumbCanvasDimensions(shot);
             const { width: pw, height: ph } = popoverTileCssSize(dims);
             const duoRadii = state.outputDevice === 'iphone-duo'
-                ? canvasCornerRadii('iphone-duo', dims) : null;
+                ? canvasCornerRadii('iphone-duo', dims, getDuoFoldedForShot(shot)) : null;
 
             const tile = document.createElement('div');
             tile.className = 'preview-tile' + (i === state.selectedIndex ? ' active' : '');
@@ -11404,7 +11992,7 @@ function setupEventListeners() {
         localStorage.removeItem('pendingNewProject');
         try {
             const req = JSON.parse(raw);
-            await createProjectFromFile(req.name, req.filePath, req.duplicateFrom, req.createdAt, req.projectIcon);
+            await createProjectFromFile(req.name, req.filePath, req.duplicateFrom, req.createdAt, req.projectIcon, req.ascBinding);
         } catch (e) {
             console.error('Pending new project failed:', e);
             await showAppAlert(t('Could not create the project: {msg}', { msg: e.message }), 'error');
@@ -11605,7 +12193,7 @@ function setupEventListeners() {
                 // active the canvas rect is 0×0; treating the area resize as
                 // a centre change would throw canvasPan far off-screen (the
                 // canvas then looked blank until Fit Window reset the pan).
-                if (galleryActive) return;
+                if (galleryActive || accountPageActive) return;
                 const r = canvas.getBoundingClientRect();
                 if (!r.width || !r.height) return;
                 const cur = canvasCentre();
@@ -11726,8 +12314,8 @@ function setupEventListeners() {
     let _areaPanPos = null;
     areaEl?.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return;
-        // Gallery has its own drag-to-scroll handler on #gallery-page.
-        if (galleryActive) return;
+        // Gallery / Account have their own drag-to-scroll handlers.
+        if (galleryActive || accountPageActive) return;
         if (e.target.closest('#canvas-wrapper, #canvas-zoom-pill, #zoom-preset-menu, #preview-popover')) return;
         _areaPanPos = { x: e.clientX, y: e.clientY };
         // The global `cursor: auto !important` swallows inline cursor
@@ -11748,8 +12336,8 @@ function setupEventListeners() {
     const canvasWheel = (e) => {
         // In Gallery the centre column is a normal scroll container: let the
         // wheel / trackpad two-finger gesture scroll it natively instead of
-        // zooming/panning the (hidden) canvas.
-        if (galleryActive) return;
+        // zooming/panning the (hidden) canvas. Same for the Account page.
+        if (galleryActive || accountPageActive) return;
         // The popover's own wheel handler scrolls its thumbnail row.
         if (e.target.closest('#preview-popover')) return;
         // Ctrl/⌘ + wheel: zoom the canvas view. Bound on the whole canvas
@@ -11938,6 +12526,9 @@ function setupEventListeners() {
     // Tabs
     document.querySelectorAll('.tab').forEach(tab => {
         tab.addEventListener('click', () => {
+            // A toolbar tab (Canvas / Mockups / Text …) always brings the
+            // canvas workspace back from the Account page.
+            if (accountPageActive) setAccountPage(false);
             document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
             document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
             tab.classList.add('active');
@@ -12565,14 +13156,28 @@ function isPerScreenshotTextMode() {
 function updateLanguageMenu() {
     const container = document.getElementById('language-menu-items');
     container.innerHTML = '';
+    const meta = metadataWorkspaceActive();
+    const langs = meta ? metadataAvailableLanguages() : state.projectLanguages;
+    const current = meta ? (metadataSelectedLocale || metadataLocaleForDisplay()) : state.currentLanguage;
 
-    state.projectLanguages.forEach(lang => {
+    langs.forEach(lang => {
         const btn = document.createElement('button');
-        btn.className = 'language-menu-item' + (lang === state.currentLanguage ? ' active' : '');
+        btn.className = 'language-menu-item' + (lang === current ? ' active' : '');
         btn.innerHTML = `<span class="name">${getLanguageDisplayName(lang)}</span>`;
         btn.onclick = () => {
-            switchGlobalLanguage(lang);
             document.getElementById('language-menu').classList.remove('visible');
+            if (meta) {
+                metadataSelectedLocale = lang;
+                _languageWarning.metadata = false;
+                updateLanguageButton();
+                updateLanguageMenu();
+                renderMetadataPage();
+                saveState();
+            } else {
+                _languageWarning.screenshots = false;
+                switchGlobalLanguage(lang);
+                updateLanguageButton();
+            }
         };
         container.appendChild(btn);
     });
@@ -12581,11 +13186,22 @@ function updateLanguageMenu() {
 function updateLanguageButton() {
     // Text-only label (no flag), shown in the toolbar next to the tab pills
     const label = document.getElementById('language-btn-label');
-    if (label) label.textContent = getLanguageDisplayName(state.currentLanguage);
+    const meta = metadataWorkspaceActive();
+    const lang = meta ? (metadataSelectedLocale || metadataLocaleForDisplay()) : state.currentLanguage;
+    if (label) label.textContent = getLanguageDisplayName(lang);
+    const btn = document.getElementById('language-btn');
+    if (btn) {
+        const warn = meta ? !!_languageWarning.metadata : !!_languageWarning.screenshots;
+        btn.classList.toggle('language-warning', warn);
+        btn.title = warn
+            ? t('Not available here — showing the default language.')
+            : t('Language');
+    }
 }
 
 function switchGlobalLanguage(lang) {
     state.currentLanguage = lang;
+    _languageWarning.screenshots = false;
 
     // Update all screenshots to use this language for display
     state.screenshots.forEach(screenshot => {
@@ -14688,7 +15304,9 @@ function updateScreenshotList(selectionOnlyRefresh = false) {
                 return;
             }
 
-            // Normal selection
+            // Normal selection — also leaves the Account page (a screenshot
+            // card click should show that screenshot on the canvas).
+            if (accountPageActive) setAccountPage(false);
             state.selectedIndex = index;
             resetSelectionContext();
             updateScreenshotList(true);
@@ -15089,12 +15707,13 @@ function updateGradientStopsUI() {
 function baseDeviceDimensionsFor(device, shot) {
     if (device === 'custom') return { width: state.customWidth, height: state.customHeight };
     if (device === 'iphone-duo') {
-        // Use the frame's outer aspect (not the screen-opening resolution):
-        // then the device fills the canvas in both states and the unfolded
-        // canvas is larger in both width and height.
+        // The canvas must equal the App Store screenshot size for the Duo
+        // screen (ASC upload is validated against it): 1398×2034 folded,
+        // 2853×2007 unfolded. (Was the frame's outer 1574×2194 / 2247×3093
+        // which is NOT an accepted upload size.)
         return getDuoFoldedForShot(shot)
-            ? { width: 1574, height: 2194 }
-            : { width: 2247, height: 3093 };
+            ? { width: 1398, height: 2034 }
+            : { width: 2853, height: 2007 };
     }
     return deviceDimensions[device];
 }
@@ -15136,23 +15755,35 @@ function orientedCanvasDimensions(baseDims, orientation) {
 // (left) nearly square with a heavily rounded free edge (right); the
 // unfolded canvas rounds all four corners. Applied as an alpha mask after
 // drawing, so canvas view, thumbnails and exports share the shape.
-function canvasCornerRadii(device, dims) {
+function canvasCornerRadii(device, dims, foldedOverride) {
     if (device !== 'iphone-duo') return null;
-    // Same absolute corner radius in both fold states (previously the
-    // unfolded canvas used 231px, visibly larger than folded's 161px).
-    const r = Math.round(1398 * 0.115);
-    // Folded outer dims are 1574×2194; unfolded is 2247×3093 (and after
-    // orientation rotation the same short-edge values stay: 1574 vs 2247).
-    // Threshold 1900 keeps folded's asymmetric hinge silhouette after the
-    // move from screen-opening dims to frame-outer dims.
-    const folded = Math.min(dims.width, dims.height) < 1900;
-    if (!folded) return [r, r, r, r];
-    if (dims.width > dims.height) return [24, 24, r, r]; // rotated folded
-    return [24, r, r, 24];
+    // Radii measured from Apple's iPhone Duo product-bezel screen aperture:
+    //   folded:   hinge corner 24px + free-edge corner 176px @ 1398px short edge
+    //   unfolded: 162px all four @ 2007px short edge
+    // They scale with the canvas SHORT edge so the silhouette stays physically
+    // correct at any canvas size (the old fixed 161px was tuned for the
+    // 1574px frame-outer canvas and became too small on the 1398px screen-size
+    // canvas).
+    const short = Math.min(dims.width, dims.height);
+    // Prefer the shot's own Duo fold state when the caller has it — the
+    // dims heuristic was the fragile part (it flipped back to the symmetric
+    // "unfolded" silhouette after the canvas moved to 1398×2034).
+    // Fallback (exports/thumbnails without a shot): folded is the small one.
+    const folded = (typeof foldedOverride === 'boolean')
+        ? foldedOverride
+        : short < 1900;
+    if (!folded) {
+        const r = Math.round(short * 0.0807);
+        return [r, r, r, r];
+    }
+    const r = Math.round(short * 0.1259);
+    const small = Math.round(short * 0.0172);
+    if (dims.width > dims.height) return [small, small, r, r]; // rotated folded
+    return [small, r, r, small];
 }
 
-function applyCanvasCornerMask(ctx, device, dims) {
-    const radii = canvasCornerRadii(device, dims);
+function applyCanvasCornerMask(ctx, device, dims, foldedOverride) {
+    const radii = canvasCornerRadii(device, dims, foldedOverride);
     if (!radii) return;
     ctx.save();
     ctx.globalCompositeOperation = 'destination-in';
@@ -15329,8 +15960,10 @@ function updateCanvas() {
     // The wrapper paints the drop shadow, so its border-radius must follow
     // the same per-corner silhouette as the bitmap mask. A fixed 8px
     // radius leaves a small-corner shadow ghost behind Duo's cut corners.
+    const duoFoldedForCanvas = state.outputDevice === 'iphone-duo'
+        ? getDuoFoldedForShot(getCurrentScreenshot()) : undefined;
     if (canvasWrapper) {
-        const wr = canvasCornerRadii(state.outputDevice, dims);
+        const wr = canvasCornerRadii(state.outputDevice, dims, duoFoldedForCanvas);
         canvasWrapper.classList.toggle('duo-canvas', !!wr);
         canvasWrapper.style.borderRadius = wr
             ? wr.map(r => (r * scale).toFixed(2) + 'px').join(' ')
@@ -15436,7 +16069,7 @@ function updateCanvas() {
                 // so the device and its selection frame always agree)
                 drawPlacementSurface(ctx, dims, canvasShot, placement, cap.image);
             } else if (cap?.image?.complete) {
-                drawScreenshotToContext(ctx, dims, cap.image, pss);
+                drawScreenshotToContext(ctx, dims, cap.image, placementEffectiveShotSettings(placement), { duoShape: placementCaptureDuoShape(placement, cap.image) });
             } else {
                 drawPlacementPlaceholder(ctx, dims, placement);
             }
@@ -15458,7 +16091,7 @@ function updateCanvas() {
     updateCanvasEmptyState();
 
     // Duo canvas silhouette (alpha mask on everything drawn so far)
-    applyCanvasCornerMask(ctx, state.outputDevice, dims);
+    applyCanvasCornerMask(ctx, state.outputDevice, dims, duoFoldedForCanvas);
 
     // Selection frame + handles (preview only, never exported)
     drawSelectionOverlay();
@@ -15556,7 +16189,7 @@ function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewS
             // Surface: capture stretched into the 2D frame PNG
             drawPlacementSurface(targetCtx, dims, screenshot, placement, cap.image);
         } else if (cap?.image?.complete) {
-            drawScreenshotToContext(targetCtx, dims, cap.image, pss);
+            drawScreenshotToContext(targetCtx, dims, cap.image, placementEffectiveShotSettings(placement), { duoShape: placementCaptureDuoShape(placement, cap.image) });
         } else {
             drawPlacementPlaceholder(targetCtx, dims, placement);
         }
@@ -15578,7 +16211,8 @@ function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewS
     // Elements above text
     drawElementsToContext(targetCtx, dims, elements, 'above-text');
     // Duo canvas silhouette (alpha mask on everything drawn so far)
-    applyCanvasCornerMask(targetCtx, device || state.outputDevice, dims);
+    applyCanvasCornerMask(targetCtx, device || state.outputDevice, dims,
+        (device || state.outputDevice) === 'iphone-duo' ? getDuoFoldedForShot(screenshot) : undefined);
 }
 
 function drawBackgroundToContext(context, dims, bg) {
@@ -15708,7 +16342,22 @@ function drawPerspectiveSlices(ctx, img, x, y, w, h, k, farTop) {
     }
 }
 
-function drawScreenshotToContext(context, dims, img, settings) {
+// Physical iPhone Duo screen silhouette for a frameless capture:
+//  - folded (1398×2034): two small hinge corners + two large free-edge corners
+//  - unfolded (2853×2007): all four corners equally rounded (like the tablet
+//    screen of the real open Duo; measured from the frame's aperture)
+// The placement's own cornerRadius setting must NOT reshape this — the Duo
+// screen's real outline wins.
+function placementCaptureDuoShape(placement, img) {
+    if (!placement || placement.deviceClass !== 'none') return null;
+    const w = (img && (img.naturalWidth || img.width)) || 0;
+    const h = (img && (img.naturalHeight || img.height)) || 0;
+    if ((w === 1398 && h === 2034) || (w === 2034 && h === 1398)) return 'folded';
+    if ((w === 2853 && h === 2007) || (w === 2007 && h === 2853)) return 'unfolded';
+    return null;
+}
+
+function drawScreenshotToContext(context, dims, img, settings, opts) {
     if (!img) return;
 
     const scale = settings.scale / 100;
@@ -15749,7 +16398,17 @@ function drawScreenshotToContext(context, dims, img, settings) {
     context.translate(-centerX, -centerY);
 
     // Scale corner radius with image size
-    const radius = (settings.cornerRadius || 0) * (imgWidth / 400);
+    let radius = (settings.cornerRadius || 0) * (imgWidth / 400);
+    // A frameless placement holding a Duo capture takes the real Duo screen
+    // silhouette (same radii as the Duo canvas mask) instead of the user's
+    // cornerRadius setting: folded = two small hinge corners + two large
+    // free-edge corners; unfolded = four equal corners.
+    if (opts && opts.duoShape) {
+        const folded = opts.duoShape === 'folded';
+        // canvasCornerRadii already scales with the image's short edge.
+        const rr = canvasCornerRadii('iphone-duo', { width: imgWidth, height: imgHeight }, folded);
+        if (rr) radius = rr;
+    }
 
     // Draw shadow first (needs a filled shape, not clipped)
     if (settings.shadow && settings.shadow.enabled) {
@@ -16413,6 +17072,7 @@ function hexToRgba(hex, alpha) {
 // the output device switches the set; state.screenshots always refs the
 // active set so the rest of the code keeps working unchanged.
 function switchDeviceGroup(device) {
+    if (accountPageActive) setAccountPage(false);
     if (!device || device === state.outputDevice) return;
     resetSelectionContext();
     saveState();
@@ -16982,3 +17642,2127 @@ function wireIconClicks(grid) {
 
 // Initialize the app
 initSync();
+
+// ===== App Store Connect account (bottom-left login button) =====
+// Stores the API key credentials locally (localStorage) and verifies them
+// with a client-signed ES256 JWT (WebCrypto, the .p8 key never leaves the
+// app) against the App Store Connect API.
+function initAppStoreConnect() {
+    const STORE_KEY = 'deerworks.appStoreConnect';
+    const btn = document.getElementById('sidebar-account-btn');
+    const modal = document.getElementById('asc-modal');
+    if (!btn || !modal) return;
+    const labelEl = document.getElementById('sidebar-account-label');
+    const fileLabel = document.getElementById('asc-file-label');
+    const apiKeyNameInput = document.getElementById('asc-api-key-name');
+    const afterFileEl = document.getElementById('asc-after-file');
+    const issuerHint = document.getElementById('asc-issuer-hint');
+    const issuerRow = document.getElementById('asc-issuer-row');
+    const issuerInput = document.getElementById('asc-issuer-id');
+    const typeCards = Array.from(modal.querySelectorAll('.asc-seg-btn'));
+    const stepVisit = document.getElementById('asc-step-visit');
+    const stepIssuer = document.getElementById('asc-step-issuer');
+    const statusEl = document.getElementById('asc-status');
+    const verifyBtn = document.getElementById('asc-verify-btn');
+    const selectBtn = document.getElementById('asc-select-file-btn');
+    const closeBtn = document.getElementById('asc-close-btn');
+    if (!issuerInput || !verifyBtn) return;
+
+    let asc = {};
+    try { asc = JSON.parse(localStorage.getItem(STORE_KEY) || 'null') || {}; }
+    catch (e) { asc = {}; }
+    if (typeof asc !== 'object') asc = {};
+    // Older records were all Team keys (they carried an Issuer ID).
+    if (asc.keyType !== 'individual') asc.keyType = 'team';
+    // Two distinct concepts: `apiKeyName` is the (local, user-entered) name
+    // you gave the key in App Store Connect — Account Holder is a separate
+    // ASC account fact shown on the account page. The legacy `accountName`
+    // conflated the two; drop it.
+    let ascMigrated = false;
+    if (typeof asc.apiKeyName !== 'string') { asc.apiKeyName = ''; ascMigrated = true; }
+    if ('accountName' in asc) { delete asc.accountName; ascMigrated = true; }
+
+    function persist() {
+        try { localStorage.setItem(STORE_KEY, JSON.stringify(asc)); } catch (e) { /* ignore */ }
+    }
+    function paintButton() {
+        if (asc.verified) {
+            const keyName = String(asc.apiKeyName || '').trim();
+            labelEl.textContent = keyName || 'App Store Connect';
+            btn.classList.add('verified');
+            btn.title = keyName
+                ? t('App Store Connect account') + ': ' + keyName
+                : t('App Store Connect account');
+        } else {
+            labelEl.textContent = t('Sign in');
+            btn.classList.remove('verified');
+            btn.title = t('Sign in with an App Store Connect API key');
+        }
+    }
+    function setStatus(text, cls) {
+        statusEl.textContent = text;
+        statusEl.className = 'asc-status' + (cls ? ' ' + cls : '');
+    }
+
+    // Anchored on the AuthKey_<KEYID>.p8 file name Apple uses on download.
+    function detectKeyIdFromName(name) {
+        const base = String(name || '').split(/[\\/]/).pop().replace(/\.p8$/i, '');
+        let m = base.match(/^AuthKey[_-](.+)$/i);
+        if (m && m[1]) return m[1];
+        m = base.match(/[_-]([A-Za-z0-9]{6,})$/);
+        if (m) return m[1];
+        return '';
+    }
+
+    function ascIssuerValid(v) {
+        return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(String(v || '').trim());
+    }
+    function updateConnectEnabled() {
+        const keyOk = !!asc.privateKey && !!asc.keyId;
+        const issuerOk = asc.keyType === 'individual' || ascIssuerValid(asc.issuerId);
+        verifyBtn.disabled = !(keyOk && issuerOk);
+    }
+    function updateIssuerHint() {
+        if (!issuerHint) return;
+        issuerHint.hidden = !(asc.keyType !== 'individual' && asc.issuerId && !ascIssuerValid(asc.issuerId));
+    }
+
+    function paintForm() {
+        const hasKey = !!asc.privateKey;
+        // Everything except the file picker only appears once a key file
+        // has been chosen.
+        if (afterFileEl) afterFileEl.hidden = !hasKey;
+        fileLabel.textContent = hasKey
+            ? t('Loaded {name}', { name: asc.privateKeyName || 'AuthKey.p8' })
+            : t('Load the downloaded AuthKey file.');
+        if (stepVisit) stepVisit.hidden = hasKey;
+        if (stepIssuer) stepIssuer.hidden = !hasKey || asc.keyType === 'individual';
+        if (apiKeyNameInput) apiKeyNameInput.value = asc.apiKeyName || '';
+        if (asc.keyType !== 'individual') asc.keyType = 'team';
+        // The Connect button lives in the footer and only shows once a key
+        // file has been chosen.
+        verifyBtn.hidden = !hasKey;
+        for (const c of typeCards) c.classList.toggle('active', c.dataset.keytype === asc.keyType);
+        issuerRow.hidden = asc.keyType === 'individual';
+        issuerInput.value = asc.issuerId || '';
+        updateIssuerHint();
+        if (asc.verified) setStatus(t('Connected'), 'ok');
+        else setStatus('');
+        updateConnectEnabled();
+    }
+
+    // --- ES256 signing without WebKit's strict PKCS#8 import ---------------
+    // An App Store Connect .p8 is a PKCS#8 EC key that carries BOTH the
+    // optional ECParameters and the public key. WebKit's SubtleCrypto
+    // rejects exactly that shape with "Data provided to an operation does
+    // not meet requirements". So parse the EC private scalar ourselves,
+    // derive the public point Q = d*G and import via JWK (accepted by
+    // WebKit, Chromium and Node alike).
+    const P256_P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn;
+    const P256_GX = 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n;
+    const P256_GY = 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n;
+    const p256mod = (v) => ((v % P256_P) + P256_P) % P256_P;
+    function p256Inv(a) {
+        let t = 0n, nt = 1n, r = P256_P, nr = a;
+        while (nr !== 0n) {
+            const q = r / nr;
+            [t, nt] = [nt, t - q * nt];
+            [r, nr] = [nr, r - q * nr];
+        }
+        return t < 0n ? t + P256_P : t;
+    }
+    function p256Add(a, b) {
+        if (!a) return b;
+        if (!b) return a;
+        if (a[0] === b[0]) {
+            if ((a[1] + b[1]) % P256_P === 0n) return null;
+            const l = p256mod((3n * a[0] * a[0] - 3n) * p256Inv(2n * a[1]));
+            const x = p256mod(l * l - 2n * a[0]);
+            return [x, p256mod(l * (a[0] - x) - a[1])];
+        }
+        const l = p256mod((b[1] - a[1]) * p256Inv(p256mod(b[0] - a[0])));
+        const x = p256mod(l * l - a[0] - b[0]);
+        return [x, p256mod(l * (a[0] - x) - a[1])];
+    }
+    function p256Mul(k, pt) {
+        let r = null, a = pt;
+        while (k > 0n) {
+            if (k & 1n) r = p256Add(r, a);
+            a = p256Add(a, a);
+            k >>= 1n;
+        }
+        return r;
+    }
+    function p256Bytes(v) {
+        const out = new Uint8Array(32);
+        for (let i = 31; i >= 0; i--) { out[i] = Number(v & 255n); v >>= 8n; }
+        return out;
+    }
+    function p256ScalarFromP8(pem) {
+        const b64 = String(pem).replace(/-----BEGIN [^-]+-----/g, '')
+            .replace(/-----END [^-]+-----/g, '').replace(/\s+/g, '');
+        const der = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+        const read = (pos) => {
+            const tag = der[pos++];
+            let len = der[pos++];
+            if (len & 0x80) { const n = len & 0x7f; len = 0; for (let i = 0; i < n; i++) len = (len << 8) | der[pos++]; }
+            return { tag, start: pos, len, end: pos + len };
+        };
+        const top = read(0);                       // PrivateKeyInfo SEQUENCE
+        let p = top.start;
+        p = read(p).end;                           // version
+        p = read(p).end;                           // AlgorithmIdentifier
+        const oct = read(p);                       // privateKey OCTET STRING
+        const ec = read(oct.start);                // ECPrivateKey SEQUENCE
+        let q = ec.start;
+        q = read(q).end;                           // version
+        const priv = read(q);                      // privateKey OCTET STRING
+        return der.subarray(priv.start, priv.end);
+    }
+    const b64u = (buf) => {
+        const bytes = new Uint8Array(buf);
+        let s = '';
+        for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+        return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    };
+
+    async function buildJwt(creds) {
+        const c = creds || asc;
+        const d = p256ScalarFromP8(c.privateKey);
+        let dB = 0n;
+        for (const byte of d) dB = (dB << 8n) + BigInt(byte);
+        const Q = p256Mul(dB, [P256_GX, P256_GY]);
+        const jwk = {
+            kty: 'EC', crv: 'P-256',
+            d: b64u(p256Bytes(dB)),
+            x: b64u(p256Bytes(Q[0])),
+            y: b64u(p256Bytes(Q[1]))
+        };
+        const key = await crypto.subtle.importKey('jwk', jwk,
+            { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+        const enc = new TextEncoder();
+        const now = Math.floor(Date.now() / 1000);
+        const h = b64u(enc.encode(JSON.stringify({ alg: 'ES256', kid: c.keyId, typ: 'JWT' })));
+        // Apple: Team API keys sign with `iss` (the Issuer ID); Individual
+        // API keys have no issuer — their payload uses sub: "user".
+        const claims = c.keyType === 'individual'
+            ? { sub: 'user', iat: now, exp: now + 900, aud: 'appstoreconnect-v1' }
+            : { iss: c.issuerId, iat: now, exp: now + 900, aud: 'appstoreconnect-v1' };
+        const p = b64u(enc.encode(JSON.stringify(claims)));
+        const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(h + '.' + p));
+        return h + '.' + p + '.' + b64u(sig);
+    }
+
+    let pickingKeyFile = false;
+    async function pickKeyFile() {
+        // Guard against double-invocation (fast double click / click while
+        // the native panel is still opening) — a second dialog request could
+        // be dropped, making Choose feel unresponsive.
+        if (pickingKeyFile) return;
+        pickingKeyFile = true;
+        selectBtn.disabled = true;
+        try {
+            let text = '', name = '';
+            if (window.__TAURI__?.dialog?.open) {
+                const f = await window.__TAURI__.dialog.open({
+                    multiple: false,
+                    title: t('Select the .p8 private key file'),
+                    filters: [{ name: 'Private Key', extensions: ['p8'] }]
+                });
+                if (!f) return;
+                const path = Array.isArray(f) ? f[0] : f;
+                text = await window.__TAURI__.core.invoke('read_project_file', { path });
+                name = String(path).split(/[\\/]/).pop();
+            } else {
+                // Plain-browser fallback (no Tauri).
+                await new Promise((resolve) => {
+                    const inp = document.createElement('input');
+                    inp.type = 'file';
+                    inp.accept = '.p8';
+                    inp.onchange = () => {
+                        const file = inp.files && inp.files[0];
+                        if (!file) { resolve(); return; }
+                        const rd = new FileReader();
+                        rd.onload = () => { text = String(rd.result || ''); name = file.name; resolve(); };
+                        rd.readAsText(file);
+                    };
+                    inp.click();
+                });
+                if (!name) return;
+            }
+            asc.privateKey = text;
+            asc.privateKeyName = name;
+            const detected = detectKeyIdFromName(name);
+            if (detected) asc.keyId = detected;
+            asc.verified = false;
+            // A previously saved Team Issuer ID is kept (and reused for a new
+            // key of the same account) — the user does not need to retype it.
+            persist();
+            paintForm();
+            setStatus('');
+        } catch (e) {
+            setStatus(t('Could not read the key file: {msg}', { msg: e.message || e }), 'err');
+        } finally {
+            pickingKeyFile = false;
+            selectBtn.disabled = false;
+        }
+    }
+
+    apiKeyNameInput?.addEventListener('input', () => {
+        asc.apiKeyName = apiKeyNameInput.value.trim();
+        persist();
+        paintButton();
+    });
+
+    async function verify() {
+        if (apiKeyNameInput) asc.apiKeyName = apiKeyNameInput.value.trim() || 'DeerWorksUser';
+        if (asc.keyType !== 'individual') asc.issuerId = issuerInput.value.trim();
+        persist();
+        if (!asc.privateKey) { setStatus(t('Import a .p8 private key file first.'), 'err'); return; }
+        if (!asc.keyId) {
+            setStatus(t('Could not detect the Key ID from the file name. Rename the file to AuthKey_<Key ID>.p8.'), 'err');
+            return;
+        }
+        if (asc.keyType !== 'individual' && !asc.issuerId) {
+            setStatus(t('Enter the Issuer ID for a Team API Key.'), 'err');
+            return;
+        }
+        verifyBtn.disabled = true;
+        setStatus(t('Connecting…'), '');
+        try {
+            const jwt = await buildJwt(asc);
+            const res = await window.__TAURI__.core.invoke('appstore_connect_get', { jwt, path: '/v1/apps?limit=1' });
+            if (res && res.status === 200) {
+                asc.verified = true;
+                asc.verifiedAt = new Date().toISOString();
+                persist();
+                paintButton();
+                setStatus(t('Connected'), 'ok');
+                setTimeout(() => {
+                    closeModal();
+                    // After signing in, go straight to the account/user page.
+                    if (typeof setAccountPage === 'function' && !accountPageActive) setAccountPage(true);
+                }, 500);
+            } else {
+                asc.verified = false;
+                persist();
+                paintButton();
+                let detail = '';
+                try { detail = JSON.parse(res.body).errors[0].detail || ''; } catch (e) { /* ignore */ }
+                setStatus(t('Verification failed (HTTP {code})', { code: res ? res.status : 0 }) +
+                    (detail ? ' — ' + detail : ''), 'err');
+            }
+        } catch (e) {
+            asc.verified = false;
+            persist();
+            paintButton();
+            setStatus(t('Verification failed: {msg}', { msg: e.message || e }), 'err');
+        }
+        updateConnectEnabled();
+    }
+
+    function openModal() { paintForm(); modal.classList.add('visible'); }
+    function closeModal() { modal.classList.remove('visible'); }
+    function cancelLogin() {
+        // Cancel discards the .p8 chosen in this attempt: the next sign-in
+        // starts over and asks to select the key file again.
+        asc.privateKey = '';
+        asc.privateKeyName = '';
+        asc.keyId = '';
+        asc.verified = false;
+        persist();
+        setStatus('');
+        paintForm();
+        paintButton();
+        closeModal();
+    }
+
+    btn.addEventListener('click', () => {
+        // Signed in -> the account page; otherwise the API key login dialog.
+        if (asc.verified && typeof setAccountPage === 'function') setAccountPage(true);
+        else openModal();
+    });
+    closeBtn?.addEventListener('click', cancelLogin);
+    modal.addEventListener('click', (e) => { if (e.target === modal) cancelLogin(); });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && modal.classList.contains('visible')) cancelLogin();
+    });
+
+    for (const card of typeCards) {
+        card.addEventListener('click', () => {
+            asc.keyType = card.dataset.keytype === 'individual' ? 'individual' : 'team';
+            asc.verified = false;
+            persist();
+            paintForm();
+            setStatus('');
+        });
+    }
+    issuerInput.addEventListener('input', () => {
+        asc.issuerId = issuerInput.value.trim();
+        asc.verified = false;
+        persist();
+        updateIssuerHint();
+        updateConnectEnabled();
+    });
+    selectBtn?.addEventListener('click', pickKeyFile);
+    verifyBtn.addEventListener('click', verify);
+
+    if (ascMigrated) persist();
+    paintButton();
+    paintForm();
+
+    // Expose the signing helpers for the account page (ASC API client).
+    window.DeerWorksASC = {
+        getCreds() {
+            try {
+                const c = JSON.parse(localStorage.getItem(STORE_KEY) || 'null') || {};
+                if (c.keyType !== 'individual') c.keyType = 'team';
+                return c;
+            } catch (e) { return {}; }
+        },
+        buildJwt,
+        setApiKeyName(name) {
+            asc.apiKeyName = String(name || '').trim();
+            persist();
+            paintButton();
+            if (typeof accountPageActive !== 'undefined' && accountPageActive) renderAccountPage();
+        },
+        signOut() {
+            asc = {};
+            try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(ASC_ACCOUNT_CACHE_KEY); } catch (e) { /* ignore */ }
+            _ascAccount = null;
+            paintForm();
+            paintButton();
+            closeModal();
+            if (typeof setAccountPage === 'function') setAccountPage(false);
+        },
+        refresh() { try { asc = JSON.parse(localStorage.getItem(STORE_KEY) || 'null') || {}; } catch (e) { asc = {}; } paintButton(); paintForm(); }
+    };
+}
+initAppStoreConnect();
+
+// ---- App Store Connect API client used by the account page ----
+let _ascJwtCache = null;
+async function ascGetJwt() {
+    const api = window.DeerWorksASC;
+    if (!api) throw new Error('App Store Connect is not initialised');
+    const creds = api.getCreds();
+    const key = (creds.keyId || '') + '|' + (creds.issuerId || '');
+    const now = Date.now();
+    if (_ascJwtCache && _ascJwtCache.key === key && _ascJwtCache.exp > now + 60000) return _ascJwtCache.jwt;
+    const jwt = await api.buildJwt(creds);
+    _ascJwtCache = { jwt, key, exp: now + 8 * 60 * 1000 };
+    return jwt;
+}
+async function ascApiGet(path) {
+    // Optional progress observer for the ASC import dialog (one tick per
+    // actual HTTP request, incl. every pagination page).
+    const tr = _ascImportTracker;
+    if (tr) tr.begin(path);
+    try {
+        const jwt = await ascGetJwt();
+        const res = await window.__TAURI__.core.invoke('appstore_connect_get', { jwt, path });
+        let json = null;
+        try { json = JSON.parse(res.body || 'null'); } catch (e) { json = null; }
+        if (!res || res.status >= 400) {
+            const first = json && json.errors && json.errors[0];
+            const detail = first ? (first.detail || first.title || '') : '';
+            const err = new Error(detail || ('HTTP ' + (res ? res.status : 0)));
+            err.status = res ? res.status : 0;
+            throw err;
+        }
+        if (tr) tr.end(path, true);
+        return json || {};
+    } catch (e) {
+        if (tr) tr.end(path, false);
+        throw e;
+    }
+}
+
+function ascPathFromLink(link) {
+    try {
+        const u = new URL(String(link), 'https://api.appstoreconnect.apple.com');
+        return u.pathname + u.search;
+    } catch (e) { return null; }
+}
+
+// GET a list endpoint, following links.next pagination. Every page is a
+// real request (counted by the import progress observer).
+async function ascApiGetPaged(path) {
+    const out = { data: [], included: [], meta: {} };
+    let next = path, pages = 0;
+    while (next && pages < 50) {
+        const j = await ascApiGet(next);
+        if (Array.isArray(j.data)) out.data.push(...j.data);
+        if (Array.isArray(j.included)) out.included.push(...j.included);
+        if (j.meta) out.meta = j.meta;
+        next = (j.links && j.links.next) ? ascPathFromLink(j.links.next) : null;
+        pages++;
+    }
+    return out;
+}
+
+
+// From Gallery picker modal wiring
+(function setupGalleryPickModal() {
+    const modal = document.getElementById('gallery-pick-modal');
+    if (!modal) return;
+    document.getElementById('gallery-pick-cancel')?.addEventListener('click', closeGalleryPickModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeGalleryPickModal(); });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && modal.classList.contains('visible')) closeGalleryPickModal();
+    });
+})();
+
+// ===== Account page (App Store Connect) =====
+// Full-page account view opened from the bottom-left button when signed in:
+// user info, team members, the ASC app list, DeerWorks project bindings and
+// the ASC → Metadata download (diff preview before overwrite).
+let _ascAccount = null;
+const _ascIconUrls = new Map();     // appId -> object URL
+let _ascDownloadCtx = null;
+let _ascImportTracker = null;   // progress observer during an ASC import
+let _ascImportRun = 0;          // token: bumped on cancel/close to invalidate stale runs
+
+// Last fetched account snapshot (ASC apps + team users) so the account page
+// paints instantly when re-opened / after a restart — the network refresh
+// then happens in the background and replaces it when it lands.
+const ASC_ACCOUNT_CACHE_KEY = 'deerworks.ascAccountCache.v1';
+function ascSaveAccountCache(st) {
+    try {
+        localStorage.setItem(ASC_ACCOUNT_CACHE_KEY, JSON.stringify({
+            fetchedAt: st.fetchedAt, apps: st.apps, users: st.users, usersError: st.usersError,
+            projects: st.projects
+        }));
+    } catch (e) { /* ignore */ }
+}
+function ascReadAccountCache() {
+    try {
+        const j = JSON.parse(localStorage.getItem(ASC_ACCOUNT_CACHE_KEY) || 'null');
+        if (j && Array.isArray(j.apps)) return j;
+    } catch (e) { /* ignore */ }
+    return null;
+}
+
+function ascAccountState() {
+    if (!_ascAccount) {
+        _ascAccount = { loading: false, loaded: false, error: '', apps: [], users: [], usersError: '', projects: [], fetchedAt: 0 };
+        const cached = ascReadAccountCache();
+        if (cached) {
+            _ascAccount.apps = cached.apps;
+            _ascAccount.users = cached.users || [];
+            _ascAccount.usersError = cached.usersError || '';
+            _ascAccount.fetchedAt = cached.fetchedAt || 0;
+            _ascAccount.projects = Array.isArray(cached.projects) ? cached.projects : [];
+            _ascAccount.loaded = true;
+        }
+    }
+    return _ascAccount;
+}
+
+function setAccountPage(on) {
+    on = !!on;
+    if (on === accountPageActive) { if (on) renderAccountPage(); return; }
+    accountPageActive = on;
+    document.body.classList.toggle('account-mode', on);
+    const page = document.getElementById('account-page');
+    if (page) page.setAttribute('aria-hidden', on ? 'false' : 'true');
+    const sd = document.getElementById('statusbar-device');
+    if (sd) sd.textContent = workspaceStatusLabel();
+    if (on) {
+        // Paint first (cached snapshot), then refresh from ASC in the
+        // background — the cached list stays visible while updating.
+        renderAccountPage();
+        if (galleryActive && typeof setGalleryMode === 'function') setGalleryMode(false);
+        loadAccountData(true);
+    }
+}
+
+function ascMaskIssuer(s) {
+    s = String(s || '');
+    if (s.length <= 14) return s;
+    return s.slice(0, 8) + '…' + s.slice(-4);
+}
+
+function ascBuildField(label, value, cls, copyText) {
+    const wrap = document.createElement('div');
+    wrap.className = 'account-field';
+    const l = document.createElement('div');
+    l.className = 'account-field-label';
+    l.textContent = label;
+    const row = document.createElement('div');
+    row.className = 'account-field-valrow';
+    const v = document.createElement('div');
+    v.className = 'account-field-value' + (cls ? ' ' + cls : '');
+    v.textContent = value;
+    row.appendChild(v);
+    if (copyText) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'account-field-copy';
+        btn.title = t('Copy');
+        btn.setAttribute('aria-label', t('Copy') + ' ' + label);
+        const copyIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+        const checkIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+        btn.innerHTML = copyIcon;
+        btn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            try {
+                await navigator.clipboard.writeText(String(copyText));
+                btn.innerHTML = checkIcon;
+                btn.classList.add('copied');
+                clearTimeout(btn._resetTimer);
+                btn._resetTimer = setTimeout(() => {
+                    btn.innerHTML = copyIcon;
+                    btn.classList.remove('copied');
+                }, 1200);
+            } catch (err) { /* ignore */ }
+        });
+        row.appendChild(btn);
+    }
+    wrap.append(l, row);
+    return wrap;
+}
+
+let _ascTeamExpanded = false;
+
+function ascDateLocale() {
+    // Date formatting follows the UI language, not the macOS system locale.
+    const lang = (window.I18n && window.I18n.getLang && window.I18n.getLang()) || 'en';
+    return lang === 'en' ? 'en-US' : lang;
+}
+
+function renderAccountPage() {
+    if (!accountPageActive) return;
+    const st = ascAccountState();
+    const creds = (window.DeerWorksASC && window.DeerWorksASC.getCreds()) || {};
+
+    const titleEl = document.getElementById('account-title');
+    if (titleEl) titleEl.textContent = String(creds.apiKeyName || '').trim() || t('Account');
+
+    const tags = document.getElementById('account-head-tags');
+    if (tags) {
+        tags.innerHTML = '';
+        const vt = document.createElement('span');
+        vt.className = 'account-verified-tag' + (creds.verified ? ' ok' : '');
+        const dot = document.createElement('span');
+        dot.className = 'account-conn-dot' + (creds.verified ? ' ok' : '');
+        vt.append(dot, document.createTextNode(creds.verified ? t('Connection Verified') : t('Connection not verified')));
+        const kt = document.createElement('span');
+        kt.className = 'account-keytype-tag';
+        kt.textContent = creds.keyType === 'individual' ? t('Individual API Key') : t('Team API Key');
+        tags.append(vt, kt);
+    }
+
+    // "Updated …" sits in the header, left of the Refresh button.
+    const updEl = document.getElementById('account-updated');
+    if (updEl) {
+        const bits = [];
+        if (st.fetchedAt) {
+            bits.push(t('Updated {date}', {
+                date: new Date(st.fetchedAt).toLocaleDateString(ascDateLocale(), { month: 'short', day: 'numeric', year: 'numeric' })
+            }));
+        }
+        if (st.loading) bits.push(t('Updating…'));
+        updEl.textContent = bits.join(' · ');
+    }
+
+    const grid = document.getElementById('account-overview-grid');
+    if (grid) {
+        grid.innerHTML = '';
+        const holder = (st.users || []).find(u => Array.isArray(u.roles) && u.roles.includes('ACCOUNT_HOLDER'))
+            || (st.users || []).find(u => Array.isArray(u.roles) && u.roles.includes('ADMIN'))
+            || (st.users || [])[0] || null;
+        const holderName = holder
+            ? (((holder.firstName || '') + ' ' + (holder.lastName || '')).trim() || holder.username || '')
+            : '';
+        grid.appendChild(ascBuildField(t('Account Holder'), holderName || '—', holderName ? '' : 'muted', holderName || ''));
+        grid.appendChild(ascBuildField('Key ID', creds.keyId || '—', '', creds.keyId || ''));
+        if (creds.keyType !== 'individual') {
+            const issuerField = ascBuildField('Issuer ID', ascMaskIssuer(creds.issuerId) || '—', '', creds.issuerId || '');
+            grid.appendChild(issuerField);
+        }
+    }
+
+    // Team Members — collapsed by default.
+    const teamToggle = document.getElementById('account-team-toggle');
+    const teamLabel = document.getElementById('account-team-toggle-label');
+    const teamHint = document.getElementById('account-team-hint');
+    const teamBody = document.getElementById('account-team-body');
+    const nUsers = (st.users || []).length;
+    if (teamLabel) {
+        teamLabel.textContent = t('Team Members') + ' · ' + (nUsers === 1 ? t('1 member') : t('{n} members', { n: nUsers }));
+    }
+    if (teamToggle) {
+        teamToggle.classList.toggle('open', _ascTeamExpanded);
+        teamToggle.setAttribute('aria-expanded', _ascTeamExpanded ? 'true' : 'false');
+    }
+    if (teamHint) {
+        if (_ascTeamExpanded) teamHint.textContent = '';
+        else if (st.usersError) teamHint.textContent = t('Could not read team members: {msg}', { msg: st.usersError });
+        else teamHint.textContent = t('Expand to view account users and roles.');
+    }
+    if (teamBody) {
+        teamBody.hidden = !_ascTeamExpanded;
+        teamBody.innerHTML = '';
+        if (_ascTeamExpanded) {
+            if (st.usersError) {
+                const n = document.createElement('div');
+                n.className = 'account-note';
+                n.textContent = t('Could not read team members: {msg}', { msg: st.usersError });
+                teamBody.appendChild(n);
+            } else if (!st.users.length) {
+                const n = document.createElement('div');
+                n.className = 'account-note';
+                n.textContent = st.loading ? t('Loading…') : t('No team members returned');
+                teamBody.appendChild(n);
+            } else {
+                const table = document.createElement('table');
+                table.className = 'account-users-table';
+                const thead = document.createElement('thead');
+                const hr = document.createElement('tr');
+                for (const h of [t('Name'), t('Email'), t('Roles')]) {
+                    const th = document.createElement('th'); th.textContent = h; hr.appendChild(th);
+                }
+                thead.appendChild(hr); table.appendChild(thead);
+                const tb = document.createElement('tbody');
+                for (const u of st.users) {
+                    const tr = document.createElement('tr');
+                    const nm = ((u.firstName || '') + ' ' + (u.lastName || '')).trim();
+                    const td1 = document.createElement('td'); td1.textContent = nm || '—';
+                    const td2 = document.createElement('td'); td2.textContent = u.username || '—';
+                    const td3 = document.createElement('td'); td3.className = 'muted';
+                    td3.textContent = (u.roles || []).join(', ') || '—';
+                    tr.append(td1, td2, td3); tb.appendChild(tr);
+                }
+                table.appendChild(tb);
+                teamBody.appendChild(table);
+            }
+        }
+    }
+
+    ascRenderAppList();
+}
+
+function ascAppPlatformLabel(p) {
+    if (p === 'IOS') return 'iOS';
+    if (p === 'MAC_OS') return 'macOS';
+    if (p === 'TV_OS') return 'tvOS';
+    if (p === 'VISION_OS') return 'visionOS';
+    return p || '';
+}
+function ascHumanState(s) {
+    const t0 = String(s || '').toLowerCase().replace(/_/g, ' ');
+    return t0 ? t0.charAt(0).toUpperCase() + t0.slice(1) : '';
+}
+function ascNorm(v) { return String(v || '').trim().toLowerCase(); }
+
+function ascEffectiveBinding(app) {
+    const st = ascAccountState();
+    const manualMatches = st.projects.filter(p => p.ascBinding && p.ascBinding.appId === app.id);
+    if (manualMatches.length) {
+        const current = manualMatches.find(p => p.id === currentProjectId);
+        return { project: current || manualMatches[0], auto: false };
+    }
+    const nb = ascNorm(app.bundleId), ns = ascNorm(app.sku);
+    if (nb) {
+        const hit = st.projects.find(p => ascNorm(p.bundleId) === nb);
+        if (hit) return { project: hit, auto: true };
+    }
+    if (ns) {
+        const hit = st.projects.find(p => ascNorm(p.sku) === ns);
+        if (hit) return { project: hit, auto: true };
+    }
+    return null;
+}
+
+async function ascLoadAppIcon(app, img) {
+    if (!app.iconUrl) { img.style.visibility = 'hidden'; return; }
+    const cached = _ascIconUrls.get(app.id);
+    if (cached) { img.src = cached; return; }
+    try {
+        const bytes = await window.__TAURI__.core.invoke('appstore_fetch_asset', { url: app.iconUrl });
+        const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        const url = URL.createObjectURL(new Blob([view]));
+        _ascIconUrls.set(app.id, url);
+        img.src = url;
+    } catch (e) { img.style.visibility = 'hidden'; }
+}
+
+function ascBindOptionLabel(p) {
+    return p.id === currentProjectId ? p.name + ' ' + t('(Current Project)') : p.name;
+}
+
+function ascBuildBindDropdown(app, bound) {
+    const st = ascAccountState();
+    const proj = document.createElement('div');
+    proj.className = 'account-app-project';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'account-bind-btn';
+    btn.setAttribute('aria-haspopup', 'listbox');
+    btn.setAttribute('aria-expanded', 'false');
+    if (bound && bound.auto) btn.title = t('Auto-matched by Bundle ID / SKU');
+
+    const label = document.createElement('span');
+    label.className = 'account-bind-btn-label';
+    const chosen = bound ? st.projects.find(p => p.id === bound.project.id) : null;
+    label.textContent = chosen ? ascBindOptionLabel(chosen) : (bound && bound.project ? bound.project.name : t('Not linked'));
+    const chev = document.createElement('span');
+    chev.className = 'account-bind-chevron';
+    chev.innerHTML = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+    btn.append(label, chev);
+
+    const menu = document.createElement('div');
+    menu.className = 'account-bind-menu';
+    menu.setAttribute('role', 'listbox');
+    menu.hidden = true;
+
+    const addItem = (text, value, selected) => {
+        const it = document.createElement('button');
+        it.type = 'button';
+        it.className = 'account-bind-item' + (selected ? ' selected' : '');
+        it.setAttribute('role', 'option');
+        it.setAttribute('aria-selected', selected ? 'true' : 'false');
+        it.textContent = text;
+        it.addEventListener('click', async (ev) => {
+            ev.stopPropagation();
+            menu.hidden = true;
+            btn.setAttribute('aria-expanded', 'false');
+            const cur = bound ? bound.project.id : '';
+            if (value === cur) return;
+            await ascHandleBindChange(app, value);
+        });
+        menu.appendChild(it);
+        return it;
+    };
+
+    addItem(t('Not linked'), '', !bound);
+    const sep = document.createElement('div');
+    sep.className = 'account-bind-sep';
+    sep.setAttribute('aria-hidden', 'true');
+    menu.appendChild(sep);
+    for (const p of st.projects) addItem(ascBindOptionLabel(p), p.id, !!bound && bound.project.id === p.id);
+
+    btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const opening = menu.hidden;
+        document.querySelectorAll('.account-bind-menu').forEach(m => { m.hidden = true; });
+        document.querySelectorAll('.account-bind-btn').forEach(b => b.setAttribute('aria-expanded', 'false'));
+        menu.hidden = !opening;
+        btn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+    });
+
+    proj.append(btn, menu);
+    return proj;
+}
+
+function ascPlatformStates(app) {
+    const order = { IOS: 0, MAC_OS: 1, TV_OS: 2, VISION_OS: 3 };
+    const sortFn = (a, b) => (order[a.platform] ?? 9) - (order[b.platform] ?? 9);
+    if (Array.isArray(app.platformStates) && app.platformStates.length) return app.platformStates.slice().sort(sortFn);
+    // Fallback for older cached data: derive the newest state per platform.
+    const out = [], seen = new Set();
+    const vs = (app.versions || []).slice().sort((a, b) => String(b.createdDate || '').localeCompare(String(a.createdDate || '')));
+    for (const v of vs) {
+        if (!v.platform || seen.has(v.platform)) continue;
+        seen.add(v.platform);
+        out.push({ platform: v.platform, state: v.appStoreState || v.appVersionState || '', versionString: v.versionString || '' });
+    }
+    if (!out.length && app.platform) out.push({ platform: app.platform, state: app.state || '', versionString: app.versionString || '' });
+    return out.sort(sortFn);
+}
+
+function buildAscAppRow(app) {
+    const st = ascAccountState();
+    const bound = ascEffectiveBinding(app);
+    const row = document.createElement('div');
+    row.className = 'account-app-row';
+
+    // App Identity
+    const ident = document.createElement('div');
+    ident.className = 'account-app-identity';
+    const img = document.createElement('img');
+    img.className = 'account-app-icon';
+    img.alt = '';
+    ascLoadAppIcon(app, img);
+    const text = document.createElement('div');
+    text.className = 'account-app-text';
+    const nm = document.createElement('div');
+    nm.className = 'account-app-name';
+    nm.textContent = app.name || app.bundleId || app.id;
+    const meta = document.createElement('div');
+    meta.className = 'account-app-meta';
+    meta.textContent = [app.bundleId, app.versionString].filter(Boolean).join(' · ');
+    text.append(nm, meta);
+    ident.append(img, text);
+    row.appendChild(ident);
+
+    // Platform & Status (secondary, low-contrast information) — one block
+    // per platform, each showing that platform's newest version state.
+    const stat = document.createElement('div');
+    stat.className = 'account-app-status';
+    for (const ps of ascPlatformStates(app)) {
+        const block = document.createElement('div');
+        block.className = 'account-app-platform-state';
+        const pf = document.createElement('span');
+        pf.className = 'account-app-platform';
+        pf.textContent = ascAppPlatformLabel(ps.platform);
+        const stt = document.createElement('span');
+        stt.className = 'account-app-state state-' + String(ps.state || '').toLowerCase().replace(/_/g, '-');
+        stt.textContent = ascHumanState(ps.state);
+        block.append(pf, stt);
+        stat.appendChild(block);
+    }
+    row.appendChild(stat);
+
+    // DeerWorks Project — custom dropdown (so we can separate "Not linked"
+    // from the project list with a divider line).
+    row.appendChild(ascBuildBindDropdown(app, bound));
+
+    // Action
+    const act = document.createElement('div');
+    act.className = 'account-app-action';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'asc-btn account-app-action-btn';
+    if (bound) {
+        btn.textContent = t('Sync Data');
+        btn.addEventListener('click', () => ascStartDownload(app));
+    } else {
+        btn.textContent = t('Create Project');
+        btn.addEventListener('click', () => ascCreateProjectForApp(app));
+    }
+    act.appendChild(btn);
+    row.appendChild(act);
+    return row;
+}
+
+function ascRenderAppList() {
+    const st = ascAccountState();
+    const host = document.getElementById('account-apps-list');
+    if (!host) return;
+    const subEl = document.getElementById('account-apps-sub');
+    if (subEl) subEl.textContent = t('{n} in App Store Connect', { n: st.apps.length });
+    host.innerHTML = '';
+    // Only show the loading placeholder when there is nothing cached yet;
+    // a background refresh keeps the previous list on screen.
+    if (st.loading && !st.apps.length) {
+        const d = document.createElement('div'); d.className = 'account-apps-empty';
+        d.textContent = t('Loading…');
+        host.appendChild(d);
+        return;
+    }
+    if (st.error) {
+        const d = document.createElement('div'); d.className = 'account-error';
+        d.textContent = st.error;
+        host.appendChild(d);
+        if (!st.apps.length) return;
+    }
+    if (!st.apps.length) {
+        const d = document.createElement('div'); d.className = 'account-apps-empty';
+        d.textContent = t('No apps found for this App Store Connect account');
+        host.appendChild(d);
+        return;
+    }
+    const q = String(document.getElementById('account-app-search')?.value || '').trim().toLowerCase();
+    const plat = document.getElementById('account-app-platform')?.value || 'all';
+    const apps = st.apps.filter(a => {
+        if (plat !== 'all' && !(a.platforms || []).includes(plat)) return false;
+        if (!q) return true;
+        return ((a.name || '') + ' ' + (a.bundleId || '') + ' ' + (a.sku || '')).toLowerCase().includes(q);
+    });
+    if (!apps.length) {
+        const d = document.createElement('div'); d.className = 'account-apps-empty';
+        d.textContent = t('No apps match the search');
+        host.appendChild(d);
+        return;
+    }
+    for (const a of apps) host.appendChild(buildAscAppRow(a));
+}
+
+function ascLoadProjectSummaries() {
+    return new Promise((resolve) => {
+        const out = [];
+        try {
+            const tx = db.transaction([PROJECTS_STORE], 'readonly');
+            const req = tx.objectStore(PROJECTS_STORE).openCursor();
+            req.onsuccess = (e) => {
+                const cur = e.target.result;
+                if (!cur) { resolve(out); return; }
+                const rec = cur.value || {};
+                const info = (rec.appMetadata && rec.appMetadata.appInfo) || {};
+                const id = rec.id || cur.key;
+                const meta = (Array.isArray(projects) ? projects : []).find(p => p.id === id);
+                // Only projects that exist in the project list (meta) are
+                // selectable — the projects store can hold orphaned records
+                // from deleted projects.
+                if (!meta) { cur.continue(); return; }
+                out.push({
+                    id,
+                    name: meta.name || rec.name || 'Project',
+                    bundleId: info.bundleId || '',
+                    sku: info.sku || '',
+                    ascBinding: rec.ascBinding || null
+                });
+                cur.continue();
+            };
+            req.onerror = () => resolve(out);
+        } catch (e) { resolve(out); }
+    });
+}
+
+function ascReadRecord(projectId) {
+    return new Promise((resolve) => {
+        try {
+            const tx = db.transaction([PROJECTS_STORE], 'readonly');
+            const req = tx.objectStore(PROJECTS_STORE).get(projectId);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => resolve(null);
+        } catch (e) { resolve(null); }
+    });
+}
+function ascWriteRecord(rec) {
+    return new Promise((resolve) => {
+        try {
+            const tx = db.transaction([PROJECTS_STORE], 'readwrite');
+            tx.objectStore(PROJECTS_STORE).put(rec);
+            tx.oncomplete = resolve; tx.onerror = resolve;
+        } catch (e) { resolve(); }
+    });
+}
+
+async function ascWriteProjectBinding(projectId, binding) {
+    const rec = await ascReadRecord(projectId);
+    if (!rec) return;
+    rec.ascBinding = binding || null;
+    await ascWriteRecord(rec);
+    if (projectId === currentProjectId) {
+        state.ascBinding = binding || null;
+        if (typeof scheduleProjectFileSave === 'function') scheduleProjectFileSave();
+    }
+}
+
+async function ascClearOtherBindingsForApp(appId, exceptProjectId) {
+    if (!appId) return;
+    try {
+        const recs = await new Promise((resolve) => {
+            const out = [];
+            const tx = db.transaction([PROJECTS_STORE], 'readonly');
+            const req = tx.objectStore(PROJECTS_STORE).openCursor();
+            req.onsuccess = (e) => {
+                const cur = e.target.result;
+                if (!cur) { resolve(out); return; }
+                out.push(cur.value);
+                cur.continue();
+            };
+            req.onerror = () => resolve(out);
+        });
+        for (const rec of recs) {
+            if (rec && rec.id !== exceptProjectId && rec.ascBinding && rec.ascBinding.appId === appId) {
+                rec.ascBinding = null;
+                await ascWriteRecord(rec);
+            }
+        }
+    } catch (e) { /* ignore */ }
+}
+
+async function ascHandleBindChange(app, projectId) {
+    const st = ascAccountState();
+    // one-to-one: clear any other project manually bound to this app
+    for (const p of st.projects) {
+        if (p.ascBinding && p.ascBinding.appId === app.id && p.id !== projectId) {
+            await ascWriteProjectBinding(p.id, null);
+            p.ascBinding = null;
+        }
+    }
+    if (projectId) {
+        const binding = { appId: app.id, bundleId: app.bundleId || '', sku: app.sku || '', name: app.name || '' };
+        await ascWriteProjectBinding(projectId, binding);
+        await ascClearOtherBindingsForApp(app.id, projectId);
+        const p = st.projects.find(x => x.id === projectId);
+        if (p) p.ascBinding = binding;
+    }
+    // Keep the instant-paint snapshot's project bindings in sync.
+    ascSaveAccountCache(st);
+    renderAccountPage();
+}
+
+function ascImageUrl(asset) {
+    if (!asset || !asset.templateUrl) return '';
+    return String(asset.templateUrl)
+        .replace('{w}', String(asset.width || 1024))
+        .replace('{h}', String(asset.height || 1024))
+        .replace('{f}', 'png');
+}
+
+async function ascFetchApps() {
+    const out = await ascApiGet('/v1/apps?limit=200&include=appStoreIcon');
+    const icons = new Map((out.included || []).filter(x => x.type === 'buildIcons').map(x => [x.id, x]));
+    const apps = (out.data || []).map(a => {
+        const rel = a.relationships && a.relationships.appStoreIcon && a.relationships.appStoreIcon.data;
+        const ic = rel ? icons.get(rel.id) : null;
+        const asset = ic && ic.attributes && ic.attributes.iconAsset;
+        return {
+            id: a.id, name: a.attributes.name || '', bundleId: a.attributes.bundleId || '',
+            sku: a.attributes.sku || '', primaryLocale: a.attributes.primaryLocale || '',
+            iconUrl: asset ? ascImageUrl(asset) : '',
+            platform: '', state: '', versionString: '', latestVersionId: '', versions: [], platforms: []
+        };
+    });
+    await Promise.all(apps.map(async (app) => {
+        try {
+            const v = await ascApiGet('/v1/apps/' + encodeURIComponent(app.id) +
+                '/appStoreVersions?limit=200&fields[appStoreVersions]=platform,versionString,appStoreState,appVersionState,createdDate');
+            const vs = (v.data || []).map(x => Object.assign({ id: x.id }, x.attributes || {}));
+            vs.sort((a, b) => String(b.createdDate || '').localeCompare(String(a.createdDate || '')));
+            app.versions = vs;
+            const latest = vs[0];
+            if (latest) {
+                app.platform = latest.platform || '';
+                app.state = latest.appStoreState || latest.appVersionState || '';
+                app.versionString = latest.versionString || '';
+                app.latestVersionId = latest.id;
+            }
+            app.platforms = Array.from(new Set(vs.map(x => x.platform).filter(Boolean)));
+            // Newest version *per platform* (an app can have an iOS version
+            // and a macOS version in different states).
+            const platMap = new Map();
+            for (const v of vs) {
+                if (!v.platform || platMap.has(v.platform)) continue;
+                platMap.set(v.platform, {
+                    platform: v.platform,
+                    state: v.appStoreState || v.appVersionState || '',
+                    versionString: v.versionString || ''
+                });
+            }
+            const platOrder = { IOS: 0, MAC_OS: 1, TV_OS: 2, VISION_OS: 3 };
+            app.platformStates = Array.from(platMap.values()).sort(
+                (a, b) => (platOrder[a.platform] ?? 9) - (platOrder[b.platform] ?? 9));
+        } catch (e) { app.versionError = e.message; }
+    }));
+    return apps;
+}
+
+async function ascFetchUsers() {
+    const out = await ascApiGet('/v1/users?limit=50');
+    return (out.data || []).map(u => ({
+        id: u.id,
+        firstName: (u.attributes && u.attributes.firstName) || '',
+        lastName: (u.attributes && u.attributes.lastName) || '',
+        username: (u.attributes && u.attributes.username) || '',
+        roles: (u.attributes && u.attributes.roles) || []
+    }));
+}
+
+async function loadAccountData(force) {
+    const st = ascAccountState();
+    if (st.loading) return;
+    if (st.loaded && !force) { renderAccountPage(); return; }
+    st.loading = true;
+    st.error = '';
+    // Project bindings live in local IndexedDB — load them first so the
+    // linked/unlinked state paints immediately, before the network refresh.
+    try {
+        const ps = await ascLoadProjectSummaries();
+        if (ps.length || !st.projects.length) st.projects = ps;
+    } catch (e) { /* ignore */ }
+    renderAccountPage();
+    try {
+        st.apps = await ascFetchApps();
+        try { st.users = await ascFetchUsers(); st.usersError = ''; }
+        catch (e) { st.users = []; st.usersError = e.message || String(e); }
+        st.projects = await ascLoadProjectSummaries();
+        // Heal legacy duplicate bindings: an ASC app may be bound to only
+        // one DeerWorks project — keep the open project's binding if any.
+        try {
+            const byApp = new Map();
+            for (const p of st.projects) {
+                const aid = p.ascBinding && p.ascBinding.appId;
+                if (!aid) continue;
+                if (!byApp.has(aid)) byApp.set(aid, []);
+                byApp.get(aid).push(p);
+            }
+            for (const list of byApp.values()) {
+                if (list.length < 2) continue;
+                const keep = list.find(p => p.id === currentProjectId) || list[0];
+                for (const p of list) {
+                    if (p === keep) continue;
+                    await ascWriteProjectBinding(p.id, null);
+                    p.ascBinding = null;
+                }
+            }
+        } catch (e) { /* ignore */ }
+        st.loaded = true;
+        st.fetchedAt = Date.now();
+        ascSaveAccountCache(st);
+        _ascJwtCache = null;   // token is short-lived; next load signs a fresh one
+    } catch (e) {
+        st.error = e.message || String(e);
+        st.loaded = false;
+    }
+    st.loading = false;
+    renderAccountPage();
+}
+
+// ---- ASC → Metadata download (diff preview first) ----
+function ascAssetDirForFilePath(filePath) {
+    if (!filePath) return '';
+    const clean = String(filePath).replace(/[\\/]+$/, '');
+    const slash = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
+    const dir = slash >= 0 ? clean.slice(0, slash) : '';
+    let base = slash >= 0 ? clean.slice(slash + 1) : clean;
+    base = base.replace(/\.(deer|deerworks|shotsuno)$/i, '');
+    return (dir ? dir + '/' : '') + base + '.asc';
+}
+
+async function ascFetchAppBundle(app, onPhase) {
+    const phase = (p) => { try { if (onPhase) onPhase(p); } catch (e) { /* ignore */ } };
+    let versions = (app.versions || []).slice();
+    if (!versions.length) {
+        // The list load may have failed to get this app's versions (e.g. a
+        // transient request error) — try once more on demand.
+        try {
+            const v = await ascApiGetPaged('/v1/apps/' + encodeURIComponent(app.id) +
+                '/appStoreVersions?limit=200&fields[appStoreVersions]=platform,versionString,appStoreState,appVersionState,createdDate');
+            versions = (v.data || []).map(x => Object.assign({ id: x.id }, x.attributes || {}));
+            app.versions = versions;
+            app.versionError = null;
+        } catch (e) { app.versionError = e.message || String(e); }
+    }
+    versions.sort((a, b) =>
+        String(b.createdDate || '').localeCompare(String(a.createdDate || '')));
+    const latest = versions[0];
+    if (!latest) {
+        throw new Error(t('No App Store version found for this app') +
+            (app.versionError ? ' (' + app.versionError + ')' : ''));
+    }
+
+    phase('appinfo');
+    const infoJson = await ascApiGetPaged('/v1/apps/' + encodeURIComponent(app.id) + '/appInfos?limit=10&include=primaryCategory,secondaryCategory');
+    const infoList = infoJson.data || [];
+    const appInfo = infoList[0] || null;
+    let infoLocs = [], category = '', secondaryCategory = '';
+    // There can be several appInfos (e.g. one per platform state) — take the
+    // categories from the first one that actually has them.
+    for (const ai of infoList) {
+        if (!category) {
+            const cat = ai.relationships && ai.relationships.primaryCategory && ai.relationships.primaryCategory.data;
+            if (cat) category = cat.id;
+        }
+        if (!secondaryCategory) {
+            const cat2 = ai.relationships && ai.relationships.secondaryCategory && ai.relationships.secondaryCategory.data;
+            if (cat2) secondaryCategory = cat2.id;
+        }
+    }
+    if (appInfo) {
+        const il = await ascApiGetPaged('/v1/appInfos/' + encodeURIComponent(appInfo.id) + '/appInfoLocalizations?limit=200');
+        infoLocs = (il.data || []).map(d => ({
+            locale: d.attributes.locale,
+            name: d.attributes.name || '',
+            subtitle: d.attributes.subtitle || ''
+        }));
+    }
+
+    phase('localizations');
+    const locJson = await ascApiGetPaged('/v1/appStoreVersions/' + encodeURIComponent(latest.id) + '/appStoreVersionLocalizations?limit=200');
+    const vLocs = (locJson.data || []).map(d => ({
+        id: d.id, locale: d.attributes.locale,
+        description: d.attributes.description || '',
+        keywords: d.attributes.keywords || '',
+        whatsNew: d.attributes.whatsNew || '',
+        promotionalText: d.attributes.promotionalText || '',
+        supportUrl: d.attributes.supportUrl || '',
+        marketingUrl: d.attributes.marketingUrl || ''
+    }));
+
+    phase('screenshots');
+    const fetchScreenshotsForLocs = async (locs) => {
+        const shots = [];
+        for (const loc of locs) {
+            try {
+                const s = await ascApiGetPaged('/v1/appStoreVersionLocalizations/' + encodeURIComponent(loc.id) +
+                    '/appScreenshotSets?limit=50&include=appScreenshots');
+                const shotsById = new Map((s.included || []).filter(x => x.type === 'appScreenshots').map(x => [x.id, x]));
+                for (const set of (s.data || [])) {
+                    const ids = (set.relationships && set.relationships.appScreenshots && set.relationships.appScreenshots.data) || [];
+                    let n = 0;
+                    for (const ref of ids) {
+                        const shot = shotsById.get(ref.id);
+                        if (!shot) continue;
+                        const asset = shot.attributes && shot.attributes.imageAsset;
+                        if (!asset) continue;
+                        n++;
+                        shots.push({
+                            locale: loc.locale,
+                            displayType: set.attributes.screenshotDisplayType || '',
+                            fileName: shot.attributes.fileName || '',
+                            url: ascImageUrl(asset),
+                            index: n
+                        });
+                    }
+                }
+            } catch (e) { /* empty or forbidden screenshot set */ }
+        }
+        return shots;
+    };
+
+    let screenshots = await fetchScreenshotsForLocs(vLocs);
+    let screenshotsVersion = null;
+    if (!screenshots.length) {
+        // The newest version may not have screenshots yet (e.g. a brand-new
+        // macOS version in PREPARE_FOR_SUBMISSION). Fall back to the most
+        // recent older version that does have App Store screenshot sets.
+        for (const v of versions.slice(1, 15)) {
+            try {
+                const lj = await ascApiGetPaged('/v1/appStoreVersions/' + encodeURIComponent(v.id) + '/appStoreVersionLocalizations?limit=200');
+                const locs = (lj.data || []).map(d => ({ id: d.id, locale: d.attributes.locale }));
+                const shots = await fetchScreenshotsForLocs(locs);
+                if (shots.length) { screenshots = shots; screenshotsVersion = v; break; }
+            } catch (e) { /* try the next version */ }
+        }
+    }
+
+    return {
+        app,
+        version: { id: latest.id, versionString: latest.versionString || '', platform: latest.platform || '' },
+        screenshotsVersion: screenshotsVersion
+            ? { versionString: screenshotsVersion.versionString || '', platform: screenshotsVersion.platform || '' }
+            : null,
+        category,
+        secondaryCategory,
+        infoLocalizations: infoLocs,
+        versionLocalizations: vLocs,
+        screenshots,
+        iconUrl: app.iconUrl || ''
+    };
+}
+
+function ascBundleLocales(bundle) {
+    return Array.from(new Set([
+        ...(bundle.infoLocalizations || []).map(x => x.locale),
+        ...(bundle.versionLocalizations || []).map(x => x.locale)
+    ].filter(Boolean)));
+}
+
+function ascBuildMetadataDiff(am, languages, bundle, stats) {
+    const changes = [];
+    const add = (label, oldVal, newVal, locale) => {
+        const o = String(oldVal == null ? '' : oldVal), n = String(newVal == null ? '' : newVal);
+        const changed = o !== n;
+        if (stats) {
+            if (changed) { if (o === '') stats.added++; else stats.updated++; }
+            else stats.unchanged++;
+            if (stats.all) stats.all.push({ label, oldVal: o, newVal: n, locale: locale || '', changed });
+        }
+        if (changed) changes.push({ label, oldVal: o, newVal: n, locale: locale || '' });
+    };
+    am.appInfo = am.appInfo || {};
+    am.storeListings = am.storeListings || {};
+    add(t('Bundle ID'), am.appInfo.bundleId, bundle.app.bundleId);
+    add(t('SKU'), am.appInfo.sku, bundle.app.sku);
+    add(t('App Category'), am.appInfo.category, bundle.category);
+    add(t('Secondary Category'), am.appInfo.secondaryCategory, bundle.secondaryCategory || '');
+
+    const infoByLocale = new Map((bundle.infoLocalizations || []).map(x => [x.locale, x]));
+    const verByLocale = new Map((bundle.versionLocalizations || []).map(x => [x.locale, x]));
+    const locales = ascBundleLocales(bundle);
+    for (const loc of locales) {
+        const sl = am.storeListings[loc] || {};
+        const info = infoByLocale.get(loc), v = verByLocale.get(loc);
+        if (info) {
+            add(t('App Name'), sl.name, info.name, loc);
+            add(t('Subtitle'), sl.subtitle, info.subtitle, loc);
+        }
+        if (v) {
+            add(t('Description'), sl.description, v.description, loc);
+            add(t('Keywords'), sl.keywords, v.keywords, loc);
+            add(t('Promotional Text'), sl.promotionalText, v.promotionalText || '', loc);
+            add(t('Support URL'), sl.supportUrl, v.supportUrl || '', loc);
+            add(t('Marketing URL'), sl.marketingUrl, v.marketingUrl || '', loc);
+        }
+        if (v) add(t("What's new"), (am.release && am.release.whatsNew && am.release.whatsNew[loc]) || '', v.whatsNew, loc);
+    }
+    add(t('App Version'), (am.release && am.release.version) || '', bundle.version.versionString);
+    return changes;
+}
+
+function ascApplyBundleToMetadata(am, languages, bundle) {
+    am.appInfo = am.appInfo || {};
+    am.storeListings = am.storeListings || {};
+    am.release = am.release || { version: '', whatsNew: {} };
+    if (!am.release.whatsNew) am.release.whatsNew = {};
+    if (bundle.app.bundleId) am.appInfo.bundleId = bundle.app.bundleId;
+    if (bundle.app.sku) am.appInfo.sku = bundle.app.sku;
+    if (bundle.category) am.appInfo.category = bundle.category;
+    if (bundle.secondaryCategory !== undefined) am.appInfo.secondaryCategory = bundle.secondaryCategory || '';
+    for (const info of (bundle.infoLocalizations || [])) {
+        const sl = am.storeListings[info.locale] || (am.storeListings[info.locale] = {});
+        sl.name = info.name || '';
+        sl.subtitle = info.subtitle || '';
+    }
+    for (const v of (bundle.versionLocalizations || [])) {
+        const sl = am.storeListings[v.locale] || (am.storeListings[v.locale] = {});
+        sl.description = v.description || '';
+        sl.keywords = v.keywords || '';
+        sl.promotionalText = v.promotionalText || '';
+        sl.supportUrl = v.supportUrl || '';
+        sl.marketingUrl = v.marketingUrl || '';
+        if (v.whatsNew) am.release.whatsNew[v.locale] = v.whatsNew;
+    }
+    if (bundle.version.versionString) am.release.version = bundle.version.versionString;
+
+    // Metadata locales are a separate list from the screenshot languages:
+    // importing metadata must not add languages to projectLanguages.
+    const metaLocales = ascBundleLocales(bundle);
+    if (metaLocales.length) am.ascLocales = metaLocales;
+
+    // Small read-only summary shown on the Metadata pages.
+    const platformState = (bundle.app.platformStates || []).find(p => p.platform === bundle.version.platform);
+    am.ascOverview = {
+        appId: bundle.app.id || '',
+        name: bundle.app.name || '',
+        primaryLocale: bundle.app.primaryLocale || '',
+        platforms: (bundle.app.platforms || []).slice(),
+        version: bundle.version.versionString || '',
+        platform: bundle.version.platform || '',
+        state: (platformState && platformState.state) || bundle.app.state || '',
+        screenshotsVersion: bundle.screenshotsVersion ? (bundle.screenshotsVersion.versionString || '') : ''
+    };
+}
+
+function closeAscDownloadModal() {
+    document.getElementById('asc-download-modal')?.classList.remove('visible');
+    _ascDownloadCtx = null;
+    _ascImportTracker = null;
+    _ascImportRun++;   // invalidate any in-flight import run
+}
+
+function ascDiffRow(change) {
+    const row = document.createElement('div');
+    row.className = 'asc-diff-row';
+    const l = document.createElement('div');
+    l.className = 'asc-diff-label';
+    l.textContent = change.label;
+    row.appendChild(l);
+    const mk = (cls, tag, val) => {
+        const line = document.createElement('div');
+        line.className = 'asc-diff-line ' + cls;
+        const tEl = document.createElement('span');
+        tEl.className = 'tag';
+        tEl.textContent = tag;
+        const v = document.createElement('span');
+        v.className = 'val';
+        v.textContent = val;
+        line.append(tEl, v);
+        return line;
+    };
+    if (change.oldVal !== '') row.appendChild(mk('old', '−', change.oldVal));
+    row.appendChild(mk('new', '+', change.newVal));
+    return row;
+}
+
+function ascReviewRow(item) {
+    if (item.changed) return ascDiffRow(item);
+    const row = document.createElement('div');
+    row.className = 'asc-diff-row asc-diff-unchanged';
+    const l = document.createElement('div');
+    l.className = 'asc-diff-label';
+    l.textContent = item.label;
+    row.appendChild(l);
+    const line = document.createElement('div');
+    line.className = 'asc-diff-line';
+    const tEl = document.createElement('span');
+    tEl.className = 'tag';
+    tEl.textContent = '=';
+    const v = document.createElement('span');
+    v.className = 'val';
+    v.textContent = item.newVal;
+    line.append(tEl, v);
+    row.appendChild(line);
+    return row;
+}
+
+// ---- ASC import dialog: staged progress panel ------------------------
+
+const ASC_IMPORT_TASK_ORDER = ['appinfo', 'localizations', 'screenshots'];
+
+function ascImportTaskLabel(id) {
+    if (id === 'appinfo') return t('App information');
+    if (id === 'localizations') return t('Localizations');
+    return t('Screenshots and previews');
+}
+
+function ascImportUi() {
+    return {
+        progress: document.getElementById('asc-import-progress'),
+        stage: document.getElementById('asc-import-stage'),
+        count: document.getElementById('asc-import-count'),
+        bar: document.getElementById('asc-import-bar'),
+        fill: document.getElementById('asc-import-bar-fill'),
+        desc: document.getElementById('asc-import-desc'),
+        tasks: document.getElementById('asc-import-tasks'),
+        changes: document.getElementById('asc-download-changes'),
+        status: document.getElementById('asc-download-status'),
+        apply: document.getElementById('asc-download-apply'),
+        cancel: document.getElementById('asc-download-cancel')
+    };
+}
+
+// The bar reflects *actual* request completion (done / started requests).
+// Before the first request has been counted it is indeterminate.
+function ascImportSetBar(ui, done, total, indeterminate) {
+    if (!ui.bar) return;
+    ui.bar.classList.toggle('indeterminate', !!indeterminate);
+    if (!indeterminate && total > 0) {
+        const pct = Math.max(0, Math.min(100, Math.round(done / total * 100)));
+        if (ui.fill) ui.fill.style.width = pct + '%';
+        ui.bar.setAttribute('aria-valuenow', String(pct));
+        if (ui.count) ui.count.textContent = done + ' of ' + total;
+    } else {
+        if (ui.fill) ui.fill.style.width = '';
+        ui.bar.removeAttribute('aria-valuenow');
+        if (ui.count) ui.count.textContent = '';
+    }
+}
+
+function ascImportRenderFetchProgress(tr) {
+    if (!tr || tr.run !== _ascImportRun) return;
+    const ui = ascImportUi();
+    if (!ui.stage) return;
+    ui.stage.textContent = t('Fetching app information');
+    ui.desc.textContent = t('Downloading app metadata and localization information…');
+    ascImportSetBar(ui, tr.done, tr.total, tr.total === 0);
+    if (ui.tasks) {
+        ui.tasks.innerHTML = '';
+        for (const id of ASC_IMPORT_TASK_ORDER) {
+            const li = document.createElement('li');
+            const status = tr.tasks[id] || 'waiting';
+            li.className = 'asc-import-task ' + status;
+            const nm = document.createElement('span');
+            nm.className = 'asc-import-task-name';
+            nm.textContent = ascImportTaskLabel(id);
+            const st = document.createElement('span');
+            st.className = 'asc-import-task-status';
+            st.textContent = status === 'done' ? t('Completed')
+                : status === 'active' ? t('In progress')
+                : status === 'failed' ? t('Failed') : t('Waiting');
+            li.append(nm, st);
+            ui.tasks.appendChild(li);
+        }
+    }
+}
+
+function ascImportTrackerNew(run) {
+    const tr = { run, total: 0, done: 0, failed: 0, task: 'appinfo' };
+    tr.tasks = { appinfo: 'active', localizations: 'waiting', screenshots: 'waiting' };
+    tr.setPhase = (phaseId) => {
+        const idx = ASC_IMPORT_TASK_ORDER.indexOf(phaseId);
+        if (idx < 0) return;
+        tr.task = phaseId;
+        ASC_IMPORT_TASK_ORDER.forEach((id, i) => {
+            tr.tasks[id] = i < idx ? 'done' : i === idx ? 'active' : 'waiting';
+        });
+        ascImportRenderFetchProgress(tr);
+    };
+    tr.begin = () => { tr.total++; ascImportRenderFetchProgress(tr); };
+    tr.end = (path, ok) => { tr.done++; if (!ok) tr.failed++; ascImportRenderFetchProgress(tr); };
+    return tr;
+}
+
+// Does the local asset folder already contain every file this bundle would
+// write? Used to decide whether the Assets block counts as a change.
+function ascAssetTargets(bundle, dir) {
+    const out = [];
+    if (bundle.iconUrl) out.push({ kind: 'icon', path: dir + '/icon.png', url: bundle.iconUrl });
+    for (const shot of bundle.screenshots) {
+        const safeType = String(shot.displayType || 'screenshot').replace(/[^A-Za-z0-9_]/g, '_');
+        out.push({ kind: 'shot', path: dir + '/screenshots/' + shot.locale + '/' + safeType + '_' + shot.index + '.png', url: shot.url });
+    }
+    return out;
+}
+
+async function ascAssetStatus(bundle, dir) {
+    if (!dir || !window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+        return { checked: false, total: 0, missing: 0, missingPaths: null };
+    }
+    const targets = ascAssetTargets(bundle, dir);
+    const missingPaths = [];
+    for (const tgt of targets) {
+        try {
+            const ok = await window.__TAURI__.core.invoke('path_is_file', { path: tgt.path });
+            if (!ok) missingPaths.push(tgt.path);
+        } catch (e) { missingPaths.push(tgt.path); }
+    }
+    return { checked: true, total: targets.length, missing: missingPaths.length, missingPaths };
+}
+
+function ascImportRenderReady(ui, bundle, projectId, stats) {
+    ui.changes.innerHTML = '';
+    const changes = _ascDownloadCtx ? _ascDownloadCtx.changes : [];
+    const all = (_ascDownloadCtx && Array.isArray(_ascDownloadCtx.all) && _ascDownloadCtx.all.length)
+        ? _ascDownloadCtx.all : changes;
+
+    const common = all.filter(c => !c.locale);
+    const locales = [];
+    for (const c of all) if (c.locale && locales.indexOf(c.locale) < 0) locales.push(c.locale);
+
+    let showAll = true;
+    const preferred = metadataSelectedLocale || state.currentLanguage;
+    let active = locales.indexOf(preferred) >= 0 ? preferred : locales[0];
+
+    const review = document.createElement('div');
+    review.className = 'asc-import-review';
+    const reviewBody = document.createElement('div');
+    reviewBody.className = 'asc-import-review-scroll';
+    review.appendChild(reviewBody);
+
+    // Toggle: show all compared fields, or only the fields that changed.
+    const toolbar = document.createElement('div');
+    toolbar.className = 'asc-review-toolbar';
+    const toggle = document.createElement('div');
+    toggle.className = 'asc-review-toggle';
+    const btnAll = document.createElement('button');
+    btnAll.type = 'button';
+    btnAll.textContent = t('All fields');
+    const btnDiff = document.createElement('button');
+    btnDiff.type = 'button';
+    btnDiff.textContent = t('Changes only');
+    btnAll.addEventListener('click', () => { showAll = true; paint(); });
+    btnDiff.addEventListener('click', () => { showAll = false; paint(); });
+    toggle.append(btnAll, btnDiff);
+    toolbar.appendChild(toggle);
+    ui.changes.append(toolbar, review);
+
+    function paint() {
+        reviewBody.innerHTML = '';
+        btnAll.classList.toggle('active', showAll);
+        btnDiff.classList.toggle('active', !showAll);
+        btnAll.setAttribute('aria-pressed', showAll ? 'true' : 'false');
+        btnDiff.setAttribute('aria-pressed', showAll ? 'false' : 'true');
+
+        if (!changes.length) {
+            const d = document.createElement('div');
+            d.className = 'asc-diff-empty';
+            d.textContent = t('No changes — Metadata is already up to date.');
+            reviewBody.appendChild(d);
+        }
+
+        const visibleCommon = common.filter(c => showAll || c.changed);
+        if (visibleCommon.length) {
+            const title = document.createElement('div');
+            title.className = 'asc-import-group-title';
+            title.textContent = t('General');
+            reviewBody.appendChild(title);
+            const group = document.createElement('div');
+            group.className = 'asc-import-group';
+            for (const c of visibleCommon) group.appendChild(ascReviewRow(c));
+            reviewBody.appendChild(group);
+        }
+
+        // In "Changes only" mode, hide language tabs that have no changed field.
+        const visibleLocales = showAll
+            ? locales
+            : locales.filter(loc => all.some(c => c.locale === loc && c.changed));
+        if (visibleLocales.length) {
+            if (visibleLocales.indexOf(active) < 0) active = visibleLocales[0];
+            const title = document.createElement('div');
+            title.className = 'asc-import-group-title';
+            title.textContent = t('Localizations');
+            reviewBody.appendChild(title);
+
+            const seg = document.createElement('div');
+            seg.className = 'asc-locale-seg';
+            seg.setAttribute('role', 'tablist');
+            for (const loc of visibleLocales) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'asc-locale-seg-btn';
+                btn.dataset.locale = loc;
+                btn.textContent = loc;
+                btn.addEventListener('click', () => { active = loc; paint(); });
+                seg.appendChild(btn);
+            }
+            reviewBody.appendChild(seg);
+
+            const body = document.createElement('div');
+            body.className = 'asc-import-group asc-import-locale-body';
+            for (const c of all) {
+                if (c.locale === active && (showAll || c.changed)) body.appendChild(ascReviewRow(c));
+            }
+            reviewBody.appendChild(body);
+            for (const btn of seg.children) btn.classList.toggle('active', btn.dataset.locale === active);
+        }
+
+        // Assets are only a "change" when some target file is still missing.
+        const assetStatus = _ascDownloadCtx && _ascDownloadCtx.assets;
+        const assetChanged = !(assetStatus && assetStatus.checked && assetStatus.missing === 0);
+        if (!showAll && !assetChanged) return;
+
+        // Asset summary row (icon + screenshots → folder next to the project).
+        const meta = (Array.isArray(projects) ? projects : []).find(p => p.id === projectId);
+        const dir = ascAssetDirForFilePath(meta && meta.filePath);
+        const assetRow = document.createElement('div');
+        assetRow.className = 'asc-diff-row';
+        const al = document.createElement('div');
+        al.className = 'asc-diff-label asc-import-group-title asc-import-assets-title';
+        al.textContent = t('Assets');
+        assetRow.appendChild(al);
+        const addLine = (txt) => {
+            const line = document.createElement('div');
+            line.className = 'asc-diff-line new';
+            const v = document.createElement('span');
+            v.className = 'val';
+            v.textContent = txt;
+            line.appendChild(v);
+            assetRow.appendChild(line);
+        };
+        addLine(t('App icon → {path}', { path: (dir || '<project folder>') + '/icon.png' }));
+        addLine(t('{n} App Store screenshots → {path}', { n: bundle.screenshots.length, path: (dir || '<project folder>') + '/screenshots' }) +
+            (bundle.screenshotsVersion ? ' (' + t('from version {v}', { v: bundle.screenshotsVersion.versionString || '' }) + ')' : ''));
+        reviewBody.appendChild(assetRow);
+    }
+
+    paint();
+}
+
+async function ascStartDownload(app) {
+    const bound = ascEffectiveBinding(app);
+    if (!bound) return;
+    const modal = document.getElementById('asc-download-modal');
+    const title = document.getElementById('asc-download-title');
+    const sub = document.getElementById('asc-download-sub');
+    const ui = ascImportUi();
+    if (!modal || !ui.progress) return;
+
+    const run = ++_ascImportRun;
+    _ascDownloadCtx = null;
+    _ascImportTracker = null;
+
+    title.textContent = t('Import App Store Connect Data');
+    sub.textContent = '';
+    const subApp = document.createElement('span');
+    subApp.className = 'asc-import-sub-app';
+    subApp.textContent = app.name || '';
+    const subArrow = document.createElement('span');
+    subArrow.className = 'asc-import-sub-arrow';
+    subArrow.textContent = '↔';
+    const subProject = document.createElement('span');
+    subProject.className = 'asc-import-sub-project';
+    subProject.textContent = bound.project.name || '';
+    sub.append(subApp, subArrow, subProject);
+    ui.changes.innerHTML = '';
+    ui.status.textContent = '';
+    ui.apply.hidden = true;
+    ui.apply.disabled = true;
+    ui.apply.textContent = t('Apply changes');
+    ui.cancel.hidden = false;
+    ui.progress.hidden = false;
+    ui.tasks.innerHTML = '';
+    ui.desc.textContent = '';
+    ui.stage.textContent = '';
+    ui.count.textContent = '';
+
+    const tr = ascImportTrackerNew(run);
+    _ascImportTracker = tr;
+    ui.bar.classList.remove('failed');
+    ascImportRenderFetchProgress(tr);
+    modal.classList.add('visible');
+
+    try {
+        // ---- Stage 1: fetching data from App Store Connect -------------
+        const bundle = await ascFetchAppBundle(app, tr.setPhase);
+        if (run !== _ascImportRun) return;
+        _ascImportTracker = null;
+
+        // ---- Stage 2: comparing with the DeerWorks project -------------
+        ui.stage.textContent = t('Comparing changes');
+        ui.desc.textContent = t('Comparing fetched data with the existing DeerWorks project…');
+        ui.tasks.innerHTML = '';
+        ascImportSetBar(ui, 0, 0, true);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (run !== _ascImportRun) return;
+
+        const projectId = bound.project.id;
+        let am, languages;
+        if (projectId === currentProjectId) {
+            am = state.appMetadata;
+            languages = state.projectLanguages;
+        } else {
+            const rec = await ascReadRecord(projectId);
+            am = (rec && rec.appMetadata) || {};
+            languages = (rec && rec.projectLanguages) || ['en-US'];
+        }
+        const stats = { added: 0, updated: 0, unchanged: 0, all: [] };
+        const changes = ascBuildMetadataDiff(am, languages, bundle, stats);
+        _ascDownloadCtx = { app, bundle, projectId, changes, all: stats.all };
+        const assetMeta = (Array.isArray(projects) ? projects : []).find(p => p.id === projectId);
+        try { _ascDownloadCtx.assets = await ascAssetStatus(bundle, ascAssetDirForFilePath(assetMeta && assetMeta.filePath)); }
+        catch (e) { _ascDownloadCtx.assets = null; }
+
+        // ---- Stage 3: ready to apply -----------------------------------
+        ui.stage.textContent = t('Ready to apply');
+        ui.desc.textContent = t('{added} added · {updated} updated · {unchanged} unchanged', {
+            added: stats.added, updated: stats.updated, unchanged: stats.unchanged });
+        ui.count.textContent = '';
+        ui.bar.classList.remove('indeterminate');
+        if (ui.fill) ui.fill.style.width = '100%';
+
+        ascImportRenderReady(ui, bundle, projectId, stats);
+        ui.apply.hidden = false;
+        ui.apply.disabled = false;
+    } catch (e) {
+        if (run !== _ascImportRun) return;
+        _ascImportTracker = null;
+        tr.tasks[tr.task] = 'failed';
+        ascImportRenderFetchProgress(tr);
+        ui.bar.classList.add('failed');
+        ui.stage.textContent = t('Fetch failed');
+        ui.desc.textContent = e.message || String(e);
+        ui.changes.innerHTML = '';
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'asc-import-retry';
+        retry.textContent = t('Retry');
+        retry.addEventListener('click', () => ascStartDownload(app));
+        ui.changes.appendChild(retry);
+        ui.apply.hidden = true;
+        ui.apply.disabled = true;
+    }
+}
+
+function ascDeviceGroupForDisplayType(displayType) {
+    const t0 = String(displayType || '').toUpperCase();
+    if (t0.includes('IPHONE')) return 'iphone-di-large';
+    if (t0.includes('IPAD')) return 'ipad-13';
+    if (t0.includes('DESKTOP') || t0.includes('MAC')) return 'mac';
+    if (t0.includes('WATCH')) return 'apple-watch';
+    return null;
+}
+
+function ascDataUrlFromBytes(bytes) {
+    return new Promise((resolve, reject) => {
+        const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result || ''));
+        fr.onerror = () => reject(fr.error || new Error('read failed'));
+        fr.readAsDataURL(new Blob([view], { type: 'image/png' }));
+    });
+}
+
+function ascImageFromDataUrl(src) {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('image decode failed'));
+        img.src = src;
+    });
+}
+
+// Mirror the downloaded App Store screenshots into the DeerWorks Screenshots
+// list: device group by display type, same index across locales merged into
+// one screenshot entry whose localizedImages hold each locale's image.
+// iPhone Duo App Store screenshot sizes
+function ascIsDuoDimensions(w, h) {
+    return (w === 1398 && h === 2034) || (w === 2034 && h === 1398) ||
+           (w === 2853 && h === 2007) || (w === 2007 && h === 2853);
+}
+
+async function ascImportAscScreenshots(bundle, dir, app) {
+    if (!dir || !window.__TAURI__ || !bundle || !Array.isArray(bundle.screenshots)) return 0;
+    const am = state.appMetadata || (state.appMetadata = {});
+    if (!am.ascShotImports || typeof am.ascShotImports !== 'object') am.ascShotImports = {};
+
+    const groups = new Map();  // displayType -> Map(index -> {locale: shot})
+    for (const s of bundle.screenshots) {
+        if (!s.displayType || !s.locale) continue;
+        if (!groups.has(s.displayType)) groups.set(s.displayType, new Map());
+        const byIndex = groups.get(s.displayType);
+        const idx = Number(s.index) || 0;
+        if (!byIndex.has(idx)) byIndex.set(idx, {});
+        byIndex.get(idx)[s.locale] = s;
+    }
+
+    let imported = 0;
+    for (const [displayType, byIndex] of groups) {
+        const device = ascDeviceGroupForDisplayType(displayType);
+        if (!device) continue;
+        const done = Array.isArray(am.ascShotImports[displayType]) ? am.ascShotImports[displayType] : (am.ascShotImports[displayType] = []);
+        const indices = Array.from(byIndex.keys()).sort((a, b) => a - b);
+        const safeType = String(displayType).replace(/[^A-Za-z0-9_]/g, '_');
+        for (const idx of indices) {
+            if (done.indexOf(idx) !== -1) continue;
+            const byLocale = byIndex.get(idx);
+            const localizedImages = {};
+            let firstImg = null, firstSrc = '', firstName = '';
+            for (const loc of Object.keys(byLocale)) {
+                try {
+                    const path = dir + '/screenshots/' + loc + '/' + safeType + '_' + idx + '.png';
+                    const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path });
+                    const src = await ascDataUrlFromBytes(bytes);
+                    const img = await ascImageFromDataUrl(src);
+                    const name = byLocale[loc].fileName || ('App Store Screenshot ' + idx);
+                    localizedImages[loc] = { image: img, src, name };
+                    if (!firstImg) { firstImg = img; firstSrc = src; firstName = name; }
+                } catch (e) { /* skip a missing / undecodable file */ }
+            }
+            if (!firstImg) continue;
+
+            // iPhone Duo-sized images belong to the iPhone Duo group, not
+            // the regular iPhone group.
+            let targetDevice = device;
+            if (ascIsDuoDimensions(firstImg.width, firstImg.height)) targetDevice = 'iphone-duo';
+            if (!state.deviceGroups[targetDevice]) {
+                state.deviceGroups[targetDevice] = {
+                    screenshots: [],
+                    orientation: dimensionsOrientation(baseDeviceDimensionsFor(targetDevice))
+                };
+            }
+
+            // ASC screenshots land in a Frameless placement with the
+            // fixed, borderless Full Screen option enabled.
+            const placement = createPlacement('none');
+            placement.fullscreen = true;
+            for (const loc of Object.keys(localizedImages)) {
+                const li = localizedImages[loc];
+                const cap = ensureCapture(loc, li.src, li.name, li.image);
+                if (cap) placement.captures[loc] = cap.id;
+            }
+            const textDefaults = normalizeTextSettings(state.defaults.text);
+            const shot = {
+                image: firstImg,
+                name: firstName || ('App Store Screenshot ' + idx),
+                deviceType: targetDevice,
+                orientation: (firstImg.width > firstImg.height) ? 'landscape' : 'portrait',
+                devices: [placement],
+                localizedImages,
+                background: JSON.parse(JSON.stringify(state.defaults.background)),
+                screenshot: placement.screenshot,
+                text: JSON.parse(JSON.stringify(textDefaults)),
+                elements: JSON.parse(JSON.stringify(state.defaults.elements || [])),
+                popouts: placement.popouts,
+                overrides: {}
+            };
+            state.deviceGroups[targetDevice].screenshots.push(shot);
+            done.push(idx);
+            imported++;
+        }
+    }
+
+    if (imported) {
+        // Like any localized import: the locales present in the screenshots
+        // become project languages.
+        const langs = new Set();
+        for (const s of bundle.screenshots) if (s.locale) langs.add(s.locale);
+        for (const loc of langs) if (!state.projectLanguages.includes(loc)) addProjectLanguage(loc);
+
+        updateScreenshotList();
+        syncUIWithState();
+        updateGradientStopsUI();
+        updateCanvas();
+        saveState();
+    }
+    return imported;
+}
+
+async function ascApplyDownload() {
+    const ctx = _ascDownloadCtx;
+    if (!ctx) return;
+    const ui = ascImportUi();
+    const applyBtn = ui.apply;
+    const status = ui.status;
+    applyBtn.disabled = true;
+    status.textContent = '';
+
+    // Own progress state for applying (metadata write + real asset downloads).
+    const meta = (Array.isArray(projects) ? projects : []).find(p => p.id === ctx.projectId);
+    const dir = ascAssetDirForFilePath(meta && meta.filePath);
+    const canDownload = !!(dir && window.__TAURI__);
+    // Only download assets that are actually missing: a metadata-only apply
+    // must not re-download every screenshot.
+    let toDownload = [];
+    if (canDownload) {
+        const known = ctx.assets && ctx.assets.checked && Array.isArray(ctx.assets.missingPaths);
+        toDownload = ascAssetTargets(ctx.bundle, dir).filter(t =>
+            !known || ctx.assets.missingPaths.indexOf(t.path) >= 0);
+    }
+    const totalSteps = 1 + toDownload.length;
+    let doneSteps = 0;
+    ui.stage.textContent = t('Applying changes');
+    ui.desc.textContent = t('Writing metadata and downloading assets…');
+    ui.tasks.innerHTML = '';
+    ui.progress.hidden = false;
+    ascImportSetBar(ui, doneSteps, totalSteps, false);
+
+    try {
+        if (ctx.projectId === currentProjectId) {
+            ascApplyBundleToMetadata(state.appMetadata, state.projectLanguages, ctx.bundle);
+            syncLegacyAppMetadataMirror();
+            saveState();
+            if (typeof isMetadataSubpage === 'function' && isMetadataSubpage(gallerySubpage)) renderMetadataPage();
+        } else {
+            const rec = await ascReadRecord(ctx.projectId);
+            if (rec) {
+                rec.appMetadata = rec.appMetadata || {};
+                rec.projectLanguages = rec.projectLanguages || ['en-US'];
+                ascApplyBundleToMetadata(rec.appMetadata, rec.projectLanguages, ctx.bundle);
+                await ascWriteRecord(rec);
+            }
+            // Show the updated project: switch to the bound one after apply.
+            try {
+                await switchProject(ctx.projectId);
+                setAccountPage(false);
+            } catch (e) { /* ignore */ }
+        }
+        doneSteps++;
+        ascImportSetBar(ui, doneSteps, totalSteps, false);
+
+        // Download only the missing app icon / App Store screenshots next to
+        // the .deer file (already-present files are left untouched).
+        let downloaded = 0, failed = 0;
+        for (const tgt of toDownload) {
+            try {
+                await window.__TAURI__.core.invoke('appstore_download_file', { url: tgt.url, path: tgt.path });
+                downloaded++;
+                if (tgt.kind === 'icon') await ascAdoptProjectIcon(ctx.projectId, ctx.bundle);
+            } catch (e) { failed++; }
+            doneSteps++;
+            ascImportSetBar(ui, doneSteps, totalSteps, false);
+        }
+        // Make the downloaded App Store screenshots visible in the project's
+        // Screenshots list (device groups + localized images per locale).
+        if (dir) {
+            try { await ascImportAscScreenshots(ctx.bundle, dir, ctx.app); }
+            catch (e) { console.warn('ASC screenshot import failed', e); }
+            try { await ensureAscDirGallerySource(dir); }
+            catch (e) { /* ignore */ }
+        }
+
+        status.textContent = t('Applied. Saved {n} asset files.', { n: downloaded }) +
+            (failed ? ' ' + t('{n} failed.', { n: failed }) : '') +
+            (dir ? ' ' + dir : '');
+        if (failed === 0) {
+            setTimeout(() => { if (_ascDownloadCtx === ctx) closeAscDownloadModal(); }, 1500);
+        } else {
+            applyBtn.disabled = false;
+        }
+    } catch (e) {
+        status.textContent = e.message || String(e);
+        applyBtn.disabled = false;
+    }
+}
+
+// After the ASC app icon has been downloaded: if the DeerWorks project has no
+// icon of its own (its avatar falls back to the first letter), adopt the ASC
+// app icon as the project icon.
+async function ascAdoptProjectIcon(projectId, bundle) {
+    const proj = (Array.isArray(projects) ? projects : []).find(p => p.id === projectId);
+    if (!proj || proj.icon || !bundle || !bundle.iconUrl) return;
+    if (!window.__TAURI__) return;
+    try {
+        const bytes = await window.__TAURI__.core.invoke('appstore_fetch_asset', { url: bundle.iconUrl });
+        const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        const dataUrl = await new Promise((resolve, reject) => {
+            const fr = new FileReader();
+            fr.onload = () => resolve(String(fr.result || ''));
+            fr.onerror = () => reject(fr.error || new Error('read failed'));
+            fr.readAsDataURL(new Blob([view], { type: 'image/png' }));
+        });
+        if (!dataUrl.startsWith('data:image')) return;
+        proj.icon = dataUrl;
+        saveProjectsMeta();
+        updateProjectSelector();
+    } catch (e) { /* non-fatal: the downloaded icon.png still exists */ }
+}
+
+async function ascCreateProjectForApp(app) {
+    const prefill = {
+        name: app.name || 'My App Screenshots',
+        ascBinding: { appId: app.id, bundleId: app.bundleId || '', sku: app.sku || '', name: app.name || '' }
+    };
+    try { localStorage.setItem('pendingNewProjectPrefill', JSON.stringify(prefill)); } catch (e) { /* ignore */ }
+    if (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) {
+        try { await window.__TAURI__.core.invoke('open_new_project_window'); } catch (e) { /* ignore */ }
+    }
+}
+
+// Account page events (wire once at startup).
+(function setupAccountPageUI() {
+    const page = document.getElementById('account-page');
+    if (!page) return;
+    document.getElementById('account-refresh-btn')?.addEventListener('click', () => { loadAccountData(true); });
+    document.getElementById('account-signout-btn')?.addEventListener('click', () => {
+        if (window.DeerWorksASC) window.DeerWorksASC.signOut();
+    });
+    document.getElementById('account-app-search')?.addEventListener('input', () => ascRenderAppList());
+    document.getElementById('account-app-platform')?.addEventListener('change', () => ascRenderAppList());
+    document.getElementById('account-team-toggle')?.addEventListener('click', () => {
+        _ascTeamExpanded = !_ascTeamExpanded;
+        renderAccountPage();
+    });
+    document.getElementById('asc-download-cancel')?.addEventListener('click', closeAscDownloadModal);
+    document.getElementById('asc-download-modal')?.addEventListener('click', (e) => {
+        if (e.target === e.currentTarget) closeAscDownloadModal();
+    });
+    document.addEventListener('keydown', (e) => {
+        const m = document.getElementById('asc-download-modal');
+        if (e.key === 'Escape' && m && m.classList.contains('visible')) closeAscDownloadModal();
+    });
+    document.getElementById('asc-download-apply')?.addEventListener('click', ascApplyDownload);
+
+    // Close the Link project dropdown on an outside click / Escape.
+    document.addEventListener('click', (e) => {
+        if (e.target.closest('.account-bind-menu') || e.target.closest('.account-bind-btn')) return;
+        document.querySelectorAll('.account-bind-menu').forEach(m => { m.hidden = true; });
+        document.querySelectorAll('.account-bind-btn').forEach(b => b.setAttribute('aria-expanded', 'false'));
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        document.querySelectorAll('.account-bind-menu').forEach(m => { m.hidden = true; });
+        document.querySelectorAll('.account-bind-btn').forEach(b => b.setAttribute('aria-expanded', 'false'));
+    });
+
+    // Mouse drag scrolls the Account page (same behaviour as the Gallery page).
+    let acctDrag = null;
+    let acctDragSwallowClick = false;
+    document.getElementById('account-page')?.addEventListener('pointerdown', (e) => {
+        if (!accountPageActive || e.button !== 0) return;
+        if (e.target.closest('input, select, textarea, button, a, label, option')) return;
+        acctDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false };
+    });
+    window.addEventListener('pointermove', (e) => {
+        if (!acctDrag || e.pointerId !== acctDrag.id) return;
+        if (!accountPageActive) { acctDrag = null; return; }
+        let dx = e.clientX - acctDrag.lastX;
+        let dy = e.clientY - acctDrag.lastY;
+        if (!acctDrag.moved) {
+            if (Math.hypot(e.clientX - acctDrag.x, e.clientY - acctDrag.y) < 3) return;
+            dx = e.clientX - acctDrag.x;
+            dy = e.clientY - acctDrag.y;
+            acctDrag.moved = true;
+            document.body.classList.add('account-dragging');
+        }
+        acctDrag.lastX = e.clientX;
+        acctDrag.lastY = e.clientY;
+        const host = document.querySelector('.canvas-area');
+        if (host) { host.scrollLeft -= dx; host.scrollTop -= dy; }
+    });
+    const endAcctDrag = (e) => {
+        if (!acctDrag || e.pointerId !== acctDrag.id) return;
+        const moved = acctDrag.moved;
+        acctDrag = null;
+        document.body.classList.remove('account-dragging');
+        if (moved) {
+            acctDragSwallowClick = true;
+            setTimeout(() => { acctDragSwallowClick = false; }, 0);
+        }
+    };
+    window.addEventListener('pointerup', endAcctDrag);
+    window.addEventListener('pointercancel', endAcctDrag);
+    document.getElementById('account-page')?.addEventListener('click', (e) => {
+        if (!acctDragSwallowClick) return;
+        e.preventDefault();
+        e.stopPropagation();
+    }, true);
+})();

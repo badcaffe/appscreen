@@ -268,18 +268,11 @@
                 </div>
             </div>
 
-            <div class="sidebar-add-buttons">
-                <button class="add-btn add-blank-btn" id="add-blank-btn" title="Add a screenshot">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                        <rect x="3" y="3" width="18" height="18" rx="2"/>
-                    </svg>
-                    Add Screenshot
-                </button>
-                <button class="add-btn ai-titles-btn" id="magical-titles-btn" title="AI-generate headlines from your screenshots">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                        <path d="M12 2l2.4 7.4H22l-6 4.6 2.3 7-6.3-4.6L5.7 21l2.3-7-6-4.6h7.6z"/>
-                    </svg>
-                    Generate Titles with AI
+            <div class="sidebar-account">
+                <button type="button" class="sidebar-account-btn" id="sidebar-account-btn" title="Sign in with an App Store Connect API key">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+                    <span class="asc-name" id="sidebar-account-label">Sign in</span>
+                    <span class="asc-dot" aria-hidden="true"></span>
                 </button>
             </div>
 
@@ -340,13 +333,6 @@
                             <span class="gallery-subpage-meta" id="gallery-images-count"></span>
                             <button class="gallery-btn ghost gallery-images-add-dir-btn" id="gallery-images-add-dir-btn" type="button">Add Folder</button>
                         </header>
-                    <div class="gallery-selection-bar" id="gallery-selection-bar" hidden>
-                        <span id="gallery-selection-count"></span>
-                        <button class="gallery-btn ghost" id="gallery-select-all-btn" type="button">Select all shown</button>
-                        <button class="gallery-btn ghost" id="gallery-set-lang-btn" type="button">Set language</button>
-                        <button class="gallery-btn ghost" id="gallery-clear-lang-btn" type="button">Clear language</button>
-                        <button class="gallery-btn ghost" id="gallery-select-cancel-btn" type="button">Cancel</button>
-                    </div>
                     <div class="gallery-pending" id="gallery-pending" hidden></div>
                     <section class="gallery-block">
                         <div class="gallery-groups" id="gallery-groups"></div>
@@ -369,12 +355,65 @@
                     <section class="gallery-subpage metadata-page" id="metadata-page" hidden>
                         <header class="gallery-subpage-head metadata-page-head">
                             <h1 class="gallery-subpage-title" id="metadata-page-title"></h1>
-                            <div class="metadata-language-picker" id="metadata-language-picker">
-                                <label class="metadata-language-label" id="metadata-language-label" for="metadata-language-select">Localization</label>
-                                <select class="metadata-language-select" id="metadata-language-select" aria-label="Localization"></select>
-                            </div>
                         </header>
                         <div class="metadata-page-body" id="metadata-page-body"></div>
+                    </section>
+                </div>
+            </div>
+
+            <!-- Account workspace (App Store Connect): shown instead of the
+                 canvas / gallery while the bottom-left account button is used. -->
+            <div class="account-page" id="account-page" aria-hidden="true">
+                <div class="account-page-inner">
+                    <header class="account-head">
+                        <div class="account-head-main">
+                            <h1 class="account-title" id="account-title">Account</h1>
+                            <div class="account-head-tags" id="account-head-tags"></div>
+                        </div>
+                        <div class="account-head-actions">
+                            <span class="account-updated" id="account-updated"></span>
+                            <button type="button" class="gallery-btn ghost" id="account-refresh-btn">Refresh</button>
+                            <button type="button" class="gallery-btn ghost" id="account-signout-btn">Sign out</button>
+                        </div>
+                    </header>
+
+                    <section class="account-overview" aria-labelledby="account-overview-title">
+                        <h2 class="account-section-title account-overview-title" id="account-overview-title">Account Overview</h2>
+                        <div class="account-overview-grid" id="account-overview-grid"></div>
+                        <div class="account-team">
+                            <button type="button" class="account-team-toggle" id="account-team-toggle" aria-expanded="false">
+                                <span id="account-team-toggle-label">Team Members</span>
+                                <svg class="account-team-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                            </button>
+                            <div class="account-team-hint" id="account-team-hint"></div>
+                            <div class="account-team-body" id="account-team-body" hidden></div>
+                        </div>
+                    </section>
+
+                    <section class="account-apps-section" id="account-apps-card">
+                        <div class="account-apps-head">
+                            <div class="account-apps-heading">
+                                <h2 class="account-section-title" id="account-apps-title">Apps</h2>
+                                <p class="account-apps-sub" id="account-apps-sub"></p>
+                            </div>
+                            <div class="account-apps-tools">
+                                <input type="search" class="account-search" id="account-app-search" placeholder="Search apps…" autocomplete="off" spellcheck="false">
+                                <select class="account-platform" id="account-app-platform">
+                                    <option value="all">All platforms</option>
+                                    <option value="IOS">iOS</option>
+                                    <option value="MAC_OS">macOS</option>
+                                    <option value="TV_OS">tvOS</option>
+                                    <option value="VISION_OS">visionOS</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="account-apps-columns" aria-hidden="true">
+                            <span>App</span>
+                            <span>Platform &amp; Status</span>
+                            <span>DeerWorks Project</span>
+                            <span>Action</span>
+                        </div>
+                        <div class="account-apps-list" id="account-apps-list"></div>
                     </section>
                 </div>
             </div>
@@ -891,6 +930,12 @@
 
             <!-- Text Tab -->
             <div class="tab-content" id="tab-text">
+                <button class="add-btn ai-titles-btn text-ai-titles-btn" id="magical-titles-btn" title="AI-generate headlines from your screenshots">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <path d="M12 2l2.4 7.4H22l-6 4.6 2.3 7-6.3-4.6L5.7 21l2.3-7-6-4.6h7.6z"/>
+                    </svg>
+                    Generate Titles with AI
+                </button>
                 <div class="control-group">
                     <div class="toggle-row collapsible" data-target="headline-options">
                         <span class="toggle-label">
@@ -1855,6 +1900,97 @@
             <div class="gallery-lightbox-caption">
                 <div class="gallery-lightbox-name" id="gallery-lightbox-name"></div>
                 <div class="gallery-lightbox-meta" id="gallery-lightbox-meta"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- App Store Connect → Metadata download diff preview -->
+    <div class="modal-overlay" id="asc-download-modal">
+        <div class="asc-download-dialog asc-import-dialog">
+            <header class="asc-import-head">
+                <h3 class="asc-download-title asc-import-title" id="asc-download-title">Import App Store Connect Data</h3>
+                <p class="asc-download-sub asc-import-sub" id="asc-download-sub"></p>
+            </header>
+
+            <section class="asc-import-progress" id="asc-import-progress" aria-live="polite">
+                <div class="asc-import-progress-head">
+                    <span class="asc-import-stage" id="asc-import-stage"></span>
+                    <span class="asc-import-count" id="asc-import-count"></span>
+                </div>
+                <div class="asc-import-bar" id="asc-import-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+                    <div class="asc-import-bar-fill" id="asc-import-bar-fill"></div>
+                </div>
+                <p class="asc-import-desc" id="asc-import-desc"></p>
+                <ul class="asc-import-tasks" id="asc-import-tasks"></ul>
+            </section>
+
+            <div class="asc-download-changes" id="asc-download-changes"></div>
+
+            <div class="asc-download-actions">
+                <span class="asc-download-status" id="asc-download-status"></span>
+                <button type="button" class="modal-btn modal-btn-cancel" id="asc-download-cancel">Cancel</button>
+                <button type="button" class="modal-btn modal-btn-primary" id="asc-download-apply">Apply changes</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- From Gallery picker (device group "+" menu) -->
+    <div class="modal-overlay" id="gallery-pick-modal">
+        <div class="gallery-pick-dialog">
+            <div class="gallery-pick-head">
+                <h3 class="gallery-pick-title">From Gallery</h3>
+                <button type="button" class="asc-btn" id="gallery-pick-cancel">Cancel</button>
+            </div>
+            <div class="gallery-pick-grid" id="gallery-pick-grid"></div>
+        </div>
+    </div>
+
+    <!-- App Store Connect login: import an API key (.p8) -->
+    <div class="modal-overlay" id="asc-modal">
+        <div class="asc-modal asc-modal-simple">
+            <h3 class="asc-title asc-modal-title">
+                Import App Store Connect API Key
+            </h3>
+            <div class="asc-name-field">
+                <label class="asc-label" for="asc-api-key-name">Account Name</label>
+                <input class="asc-input" id="asc-api-key-name" type="text" autocomplete="off" spellcheck="false" placeholder="DeerWorksUser (Optional)">
+            </div>
+
+            <div class="asc-card">
+                <ol class="asc-steps">
+                    <li class="asc-step" id="asc-step-visit">
+                        <span class="asc-step-dot" aria-hidden="true"></span>
+                        <span class="asc-step-text">Visit <a href="https://appstoreconnect.apple.com/access/integrations/api" target="_blank" rel="noopener">App Store Connect API</a>, Create a Key and click <span class="asc-download-group" data-tip="The Download link is shown ONLY once."><span class="asc-step-download"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>Download</span><span class="asc-info" role="img" aria-label="The Download link is shown ONLY once."><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></span></span></span>
+                    </li>
+                    <li class="asc-step" id="asc-step-file">
+                        <span class="asc-step-dot" aria-hidden="true"></span>
+                        <span class="asc-step-text" id="asc-file-label">Load the downloaded AuthKey file.</span>
+                        <button type="button" class="asc-btn asc-btn-small" id="asc-select-file-btn">Choose</button>
+                    </li>
+                </ol>
+
+                <div id="asc-after-file" hidden>
+                    <div class="asc-label">API Key Type</div>
+                    <div class="asc-seg" role="radiogroup" aria-label="API Key Type">
+                        <button type="button" class="asc-seg-btn" data-keytype="team">Team API Key</button>
+                        <button type="button" class="asc-seg-btn" data-keytype="individual">Individual API Key</button>
+                    </div>
+
+                    <div id="asc-issuer-row">
+                        <div class="asc-step asc-issuer-note" id="asc-step-issuer" hidden>
+                            <span class="asc-step-dot" aria-hidden="true"></span>
+                            <span class="asc-step-text">Find the Issuer ID on the <a href="https://appstoreconnect.apple.com/access/integrations/api" target="_blank" rel="noopener">App Store Connect API</a> page<span class="asc-issuer-preview" role="img" aria-label="Where to find the Issuer ID in App Store Connect"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></span></span>
+                        </div>
+                        <input class="asc-input" id="asc-issuer-id" type="text" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000">
+                        <div class="asc-hint asc-issuer-hint" id="asc-issuer-hint" hidden>Enter a valid Issuer ID (UUID)</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="asc-actions">
+                <span class="asc-status" id="asc-status"></span>
+                <button type="button" class="modal-btn modal-btn-cancel" id="asc-close-btn">Cancel</button>
+                <button type="button" class="asc-btn asc-btn-primary" id="asc-verify-btn">Connect</button>
             </div>
         </div>
     </div>

@@ -270,7 +270,8 @@ async function serializeProject(record, meta) {
                 canvasOrientations: groupOrientations(record),
                 shotOrientations: shotOrientations(record),
                 shotDuoFolded: shotDuoFoldedMap(record),
-                groupDuoFolded: groupDuoFoldedMap(record)
+                groupDuoFolded: groupDuoFoldedMap(record),
+                ascBinding: record.ascBinding || null
             }
         }
     };
@@ -738,6 +739,7 @@ function deserializePackage(project, binaries) {
         customWidth: mx.customWidth || 1290,
         customHeight: mx.customHeight || 2796,
         appMetadata: mx.appMetadata || {},
+        ascBinding: mx.ascBinding || null,
         currentLanguage: mx.currentLanguage || (index.set[0] ? index.set[0].locale : 'en-US'),
         defaultLocale: manifest.defaultLocale || 'en-US',
         projectLanguages: Object.keys(index.strings).sort(),

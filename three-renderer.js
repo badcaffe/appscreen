@@ -105,14 +105,25 @@ const deviceConfigs = {
         // ~0.44cm bottom, centre nudged down for the camera housing).
         // Filling the whole glass made the capture touch the lid edge.
         aspectRatio: 3456 / 2234,
-        screenHeightFactor: 2.1305 / 4.3,
-        screenOffset: { x: 0, y: 1.2407, z: -1.255 },
+        // Capture plane tuned to 3.478 × 2.177 (requested), shifted right
+        // by 0.001. Kept centered in the glass (y 0.142..2.3828) with small
+        // bezel margins on every side.
+        screenPlaneWidth: 3.478,
+        screenHeightFactor: 2.177 / 4.3,
+        screenOffset: { x: 0.001, y: 1.2624, z: -1.255 },
         // Only the MacBook's capture plane sits a hair IN FRONT of the
         // glass; the other devices' planes are exactly ON their baked
         // display mesh (coplanar), so depth-testing them would let the
         // baked screen win the z-fight and hide the capture (Duo).
         screenDepthTest: true,
-        cornerRadiusFactor: 0.01,
+        // The MacBook display has unequal top/bottom radii. These are
+        // normalized to the capture width (same unit as cornerRadiusFactor).
+        screenCornerRadii: { topLeft: 0.01, topRight: 0.01, bottomRight: 0.001, bottomLeft: 0.001 },
+        // The model's display cutout is a notch: 0.345 wide, 0.052 deep
+        // from the capture top, rounded lower corners (~0.0185 radius).
+        // Normalized here to the 3.478 × 2.177 capture plane.
+        screenCutout: { shape: 'notch', cx: 0.5, cy: 0.01194, w: 0.0992, h: 0.02389, radius: 0.00532 },
+        cornerRadiusFactor: 0.02,
         modelRotation: { x: 0, y: 0, z: 0 },
         hiddenMaterials: []
     },
@@ -130,7 +141,10 @@ const deviceConfigs = {
         // all four corners rounded at 0.122 of the capture width.
         screenPlaneWidth: 0.152,
         screenPlaneShift: { x: -0.0005, y: 0 },
-        screenCornerRadii: { left: 0.122, right: 0.122 },
+        // Corner radius matches the 2D duo-open frame's aperture arc
+        // (166px / 2853px = 0.058) — the previous 0.122 of the width
+        // rounded the capture far more than the actual display.
+        screenCornerRadii: { left: 0.0582, right: 0.0582 },
         screenOffset: { x: -0.0003, y: -0.0003, z: 0.0044 },
         cornerRadiusFactor: 0.04,
         modelRotation: { x: 0, y: 0, z: 0 },
@@ -843,17 +857,29 @@ function createRoundedScreenImage(image, cornerRadius, deviceType) {    const ca
     // Duo's hinge edge stays square while the free edge rounds widely
     const cfg = deviceConfigs[deviceType || currentDeviceModel] || deviceConfigs.iphone;
     const radii = cfg.screenCornerRadii;
-    const rl = radii ? radii.left * w : cornerRadius;
-    const rr = radii ? radii.right * w : cornerRadius;
+    let rtl, rtr, rbr, rbl;
+    if (radii && ('topLeft' in radii || 'topRight' in radii || 'bottomRight' in radii || 'bottomLeft' in radii)) {
+        // Independent per-corner radii (normalized to width).
+        rtl = (radii.topLeft != null ? radii.topLeft : 0) * w;
+        rtr = (radii.topRight != null ? radii.topRight : 0) * w;
+        rbr = (radii.bottomRight != null ? radii.bottomRight : 0) * w;
+        rbl = (radii.bottomLeft != null ? radii.bottomLeft : 0) * w;
+    } else if (radii) {
+        // Legacy schema: left rounds TL+BL, right rounds TR+BR.
+        rtl = rbl = radii.left * w;
+        rtr = rbr = radii.right * w;
+    } else {
+        rtl = rtr = rbr = rbl = cornerRadius;
+    }
 
     ctx.beginPath();
     // True circular corners (arcTo) — quadratic curves read as squarer
     // corners, which shows against the device frame's curvature
-    ctx.moveTo(rl, 0);
-    ctx.arcTo(w, 0, w, h, rr);
-    ctx.arcTo(w, h, 0, h, rr);
-    ctx.arcTo(0, h, 0, 0, rl);
-    ctx.arcTo(0, 0, w, 0, rl);
+    ctx.moveTo(rtl, 0);
+    ctx.arcTo(w, 0, w, h, rtr);
+    ctx.arcTo(w, h, 0, h, rbr);
+    ctx.arcTo(0, h, 0, 0, rbl);
+    ctx.arcTo(0, 0, w, 0, rtl);
     ctx.closePath();
 
     // Clip to rounded rectangle and draw image
@@ -878,6 +904,19 @@ function drawScreenCutout(ctx, w, h, cutout) {
     ctx.beginPath();
     if (cutout.shape === 'circle') {
         ctx.arc(cx, cy, Math.min(cw, ch) / 2, 0, Math.PI * 2);
+    } else if (cutout.shape === 'notch') {
+        // Display notch: square at the top edge, rounded at the two lower
+        // corners (same shape as the notch cut in the MacBook GLB display).
+        const left = cx - cw / 2, right = cx + cw / 2;
+        const top = cy - ch / 2, bottom = cy + ch / 2;
+        const r = Math.min(ch, (cutout.radius || 0) * w, cw / 2);
+        ctx.moveTo(left, top);
+        ctx.lineTo(right, top);
+        ctx.lineTo(right, bottom - r);
+        ctx.quadraticCurveTo(right, bottom, right - r, bottom);
+        ctx.lineTo(left + r, bottom);
+        ctx.quadraticCurveTo(left, bottom, left, bottom - r);
+        ctx.closePath();
     } else {
         const r = Math.min(ch, cw) / 2;
         ctx.moveTo(cx - cw / 2 + r, cy - ch / 2);

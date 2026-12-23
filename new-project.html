@@ -194,6 +194,18 @@
         } catch (e) {}
 
         const nameInput = document.getElementById('name');
+
+        // Prefill from the Account page's "New DeerWorks project" button:
+        // name = ASC app name, plus the ASC binding to attach to the project.
+        let ascBindingPrefill = null;
+        try {
+            const rawPrefill = localStorage.getItem('pendingNewProjectPrefill');
+            if (rawPrefill) {
+                const pf = JSON.parse(rawPrefill);
+                if (pf && pf.ascBinding) ascBindingPrefill = pf.ascBinding;
+                if (pf && pf.name) nameInput.value = pf.name;
+            }
+        } catch (e) { /* ignore */ }
         const pathDisplay = document.getElementById('path-display');
         const createBtn = document.getElementById('create-btn');
         const errorEl = document.getElementById('error-msg');
@@ -240,35 +252,17 @@
                 const res = await window.__TAURI__.core.invoke('probe_save_location', { path: chosenPath });
                 probedIcon = res && res.accessible ? (res.iconBase64 || null) : null;
                 if (res && !res.accessible) {
-                    // Not accessible: ask the user to re-pick the folder
-                    // (native chooser) — that grants the access we need.
-                    showError(t('Save location is not accessible. Choose it again to grant access.'));
-                    await requestAccess();
+                    // Not accessible — just show the hint. Do NOT pop the
+                    // folder chooser automatically (the user picks Choose…
+                    // only if they want to change the location). On macOS
+                    // the system's own folder-access prompt may appear when
+                    // the path is first touched.
+                    showError(t('Save location is not accessible.'));
+                } else {
+                    showError('');
                 }
             } catch (e) { /* probe is best-effort */ }
             probing = false;
-        }
-
-        // Native folder chooser: picking the folder grants access to it.
-        async function requestAccess() {
-            try {
-                const parent = chosenPath.split('/').slice(0, -1).join('/') || defaultDir;
-                const dir = await window.__TAURI__.dialog.open({
-                    directory: true, multiple: false,
-                    defaultPath: parent || undefined,
-                    title: t('Choose the save location folder to grant access')
-                });
-                if (!dir) return;
-                const picked = Array.isArray(dir) ? dir[0] : dir;
-                chosenPath = picked.replace(/\/$/, '') + '/' + safeName() + '.deer';
-                userChosenLocation = true;
-                pathDisplay.textContent = chosenPath;
-                pathDisplay.title = chosenPath;
-                pathDisplay.classList.add('chosen');
-                refreshCreateState();
-            } catch (e) {
-                showError(t('Could not open the folder dialog: {msg}', { msg: e.message }));
-            }
         }
 
         function showError(msg) {
@@ -308,15 +302,10 @@
                 try {
                     const res = await window.__TAURI__.core.invoke('probe_save_location', { path: chosenPath });
                     if (res && !res.accessible) {
-                        showError(t('Save location is not accessible. Choose it again to grant access.'));
-                        await requestAccess();
-                        const re = await window.__TAURI__.core.invoke('probe_save_location', { path: chosenPath });
-                        if (re && !re.accessible) {
-                            showError(t('Save location is still not accessible.'));
-                            return;
-                        }
+                        showError(t('Save location is not accessible.'));
+                        return;
                     }
-                    probedIcon = re_probe_icon(re);
+                    probedIcon = re_probe_icon(res);
                 } catch (e) { /* best-effort probe */ }
             }
             // Hand the request to the main window via localStorage; it owns
@@ -326,8 +315,10 @@
                 duplicateFrom: document.getElementById('duplicate-from').value || null,
                 filePath: chosenPath,
                 createdAt: new Date().toISOString(),
-                projectIcon: probedIcon || null
+                projectIcon: probedIcon || null,
+                ascBinding: ascBindingPrefill || null
             }));
+            try { localStorage.removeItem('pendingNewProjectPrefill'); } catch (e) { /* ignore */ }
             closeWindow();
         }
 
@@ -353,7 +344,10 @@
             probeDebounce = setTimeout(() => { probeSaveLocation(); }, 500);
         });
         createBtn.addEventListener('click', create);
-        document.getElementById('cancel-btn').addEventListener('click', closeWindow);
+        document.getElementById('cancel-btn').addEventListener('click', () => {
+            try { localStorage.removeItem('pendingNewProjectPrefill'); } catch (e) { /* ignore */ }
+            closeWindow();
+        });
         nameInput.focus();
         nameInput.select();
     </script>

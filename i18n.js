@@ -19,7 +19,7 @@
     // and stays translatable)
     const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'IFRAME', 'CANVAS', 'SVG']);
     // Attributes whose values are UI copy worth translating
-    const TRANSLATED_ATTRS = ['title', 'placeholder'];
+    const TRANSLATED_ATTRS = ['title', 'placeholder', 'data-tip'];
 
     let currentLang = null;
     const changeHandlers = [];
