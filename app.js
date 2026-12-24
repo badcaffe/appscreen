@@ -133,6 +133,9 @@ const baseTextDefaults = JSON.parse(JSON.stringify(state.defaults.text));
 let selectedElementId = null;
 let selectedPopoutId = null;
 let draggingElement = null;
+// Screenshot-level text-block body drag state ('headline' | 'sub') —
+// top level so drawSnapGuides can render centre guides while it runs
+let draggingTextBlock = null;
 // Canvas selection for the device and the screenshot-level text blocks
 // ('headline' | 'subheadline'); mutually exclusive with the ids above.
 // selectedPlacementId identifies WHICH device placement is focused —
@@ -313,7 +316,14 @@ function getTextLanguageSettings(text, lang) {
             offsetY: sourceSettings ? sourceSettings.offsetY : (typeof text.offsetY === 'number' ? text.offsetY : 12),
             lineHeight: sourceSettings ? sourceSettings.lineHeight : (text.lineHeight || 110),
             headlineRotation: sourceSettings ? (sourceSettings.headlineRotation || 0) : (text.headlineRotation || 0),
-            subheadlineRotation: sourceSettings ? (sourceSettings.subheadlineRotation || 0) : (text.subheadlineRotation || 0)
+            subheadlineRotation: sourceSettings ? (sourceSettings.subheadlineRotation || 0) : (text.subheadlineRotation || 0),
+            // Explicit per-block positions ride along when the source
+            // language has them (JSON.stringify drops the undefined keys,
+            // so legacy layouts never persist them)
+            headlineX: sourceSettings && typeof sourceSettings.headlineX === 'number' ? sourceSettings.headlineX : undefined,
+            headlineY: sourceSettings && typeof sourceSettings.headlineY === 'number' ? sourceSettings.headlineY : undefined,
+            subheadlineX: sourceSettings && typeof sourceSettings.subheadlineX === 'number' ? sourceSettings.subheadlineX : undefined,
+            subheadlineY: sourceSettings && typeof sourceSettings.subheadlineY === 'number' ? sourceSettings.subheadlineY : undefined
         };
     }
     // Backfill rotation for language layouts saved before canvas rotation
@@ -338,7 +348,13 @@ function getEffectiveLayout(text, lang) {
             offsetY: typeof text.offsetY === 'number' ? text.offsetY : 12,
             lineHeight: text.lineHeight || 110,
             headlineRotation: text.headlineRotation || 0,
-            subheadlineRotation: text.subheadlineRotation || 0
+            subheadlineRotation: text.subheadlineRotation || 0,
+            // Explicit per-block positions: optional — absent means the
+            // block still uses the legacy shared anchor (offsetY/position)
+            headlineX: typeof text.headlineX === 'number' ? text.headlineX : undefined,
+            headlineY: typeof text.headlineY === 'number' ? text.headlineY : undefined,
+            subheadlineX: typeof text.subheadlineX === 'number' ? text.subheadlineX : undefined,
+            subheadlineY: typeof text.subheadlineY === 'number' ? text.subheadlineY : undefined
         };
     }
     return getTextLanguageSettings(text, lang);
@@ -1437,6 +1453,8 @@ function addTextElement() {
         fontSize: 60,
         fontWeight: '600',
         fontColor: '#ffffff',
+        textAlign: 'center',
+        lineHeight: 1.05,
         italic: false,
         frame: 'none',
         frameColor: '#ffffff',
@@ -1653,6 +1671,7 @@ function enhanceInspectorRanges() {
             v = Math.min(max, Math.max(min, v));
             range.value = String(v);
             range.dispatchEvent(new Event('input', { bubbles: true }));
+            range.dispatchEvent(new Event('change', { bubbles: true }));
         });
     });
 }
@@ -1670,6 +1689,7 @@ function setupSliderResetButtons() {
         btn.addEventListener('click', () => {
             slider.value = slider.defaultValue;
             slider.dispatchEvent(new Event('input', { bubbles: true }));
+            slider.dispatchEvent(new Event('change', { bubbles: true }));
         });
         row.appendChild(btn);
     });
@@ -3314,6 +3334,8 @@ try { galleryShowFrame = localStorage.getItem('galleryShowDeviceFrame') === '1';
 const _galleryFramedCache = new Map();
 let _galleryLightboxFile = null;
 const GALLERY_SHARED_LOCALE = 'mul'; // BCP 47 'multiple languages'; UI label Universal / 通用
+const GALLERY_PROJECT_CAPTURE_SOURCE_ID = '__deerworks_project_captures__';
+const GALLERY_PROJECT_CAPTURE_PATH_PREFIX = 'deerworks-capture:';
 const galleryGroupFilters = new Map(); // groupId -> all | shared | unassigned | canonical locale
 const galleryCollapsedGroups = (() => {
     try {
@@ -3488,6 +3510,12 @@ async function gallerySha256Hex(bytes) {
     return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 async function galleryReadFileBytes(f) {
+    if (f && f.projectCaptureId) {
+        const src = String(f.src || '');
+        const comma = src.indexOf(',');
+        if (comma < 0) throw new Error('Invalid capture data URL');
+        return decodeBase64ToBytes(src.slice(comma + 1));
+    }
     const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path: f.path });
     return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
 }
@@ -3651,9 +3679,38 @@ async function refreshGallery() {
 }
 
 function galleryAllFiles() {
-    const out = [];
+    const out = galleryProjectCaptureFiles();
     for (const dir of (_galleryData?.dirs || [])) for (const f of dir.files) out.push(f);
     return out;
+}
+
+// Project captures are real Gallery images even though they do not belong to
+// a folder Source. Keep them as virtual Gallery files backed by their pool
+// data URL; this makes Decomposer output browsable/reusable in Gallery Images.
+function galleryProjectCaptureFiles() {
+    if (!Array.isArray(state.captures)) return [];
+    return state.captures.filter(cap => cap && cap.id && cap.src).map(cap => {
+        const w = Number(cap.width) || 0;
+        const h = Number(cap.height) || 0;
+        const sizeClass = classifyScreenshotSize(w, h);
+        const file = {
+            sourceId: GALLERY_PROJECT_CAPTURE_SOURCE_ID,
+            rel: cap.id,
+            path: GALLERY_PROJECT_CAPTURE_PATH_PREFIX + cap.id,
+            name: cap.name || t('Capture'),
+            w, h, group: sizeClass.group, model: sizeClass.model,
+            __dir: t('Project Captures'),
+            modified: cap.mtimeMs || 0,
+            size: 0,
+            projectCaptureId: cap.id,
+            src: cap.src
+        };
+        const label = state.galleryLabels?.[file.sourceId]?.[file.rel];
+        file.locale = label && typeof label.locale === 'string' ? label.locale : null;
+        file.labelState = file.locale ? 'ok' : 'unassigned';
+        if (label && label.contentHash) file.currentHash = label.contentHash;
+        return file;
+    });
 }
 
 function galleryReadScanCache(opts = {}) {
@@ -3797,6 +3854,7 @@ function galleryJoinRootPath(root, rel) {
 async function computeGalleryMissingCaptures(dirs) {
     const valid = new Set();
     for (const dir of dirs) for (const f of dir.files) valid.add(dir.sourceId + '|' + f.rel);
+    for (const f of galleryProjectCaptureFiles()) valid.add(f.sourceId + '|' + f.rel);
     const missing = [];
     const candidates = [];
     for (const sourceId of Object.keys(state.galleryLabels || {})) {
@@ -3848,6 +3906,7 @@ async function galleryRemoveMissingCaptureEntries(entries) {
 }
 
 function galleryThumbUrl(f) {
+    if (f && f.projectCaptureId) return f.src || '';
     return _libraryThumbCache.get(f.path) || '';
 }
 
@@ -4845,7 +4904,7 @@ function renderGalleryGroups() {
     const sourceCount = gallerySources().length;
     const all = galleryAllFiles();
 
-    if (!sourceCount) {
+    if (!sourceCount && !all.length) {
         const empty = document.createElement('div');
         empty.className = 'gallery-empty-state';
         empty.innerHTML = '<div class="gallery-empty-icon">🖼</div><h2>' + escapeHtmlText(t('Your Gallery is empty')) + '</h2>' +
@@ -5286,18 +5345,28 @@ function renderGallerySidebar() {
     if (!host) return;
     host.innerHTML = '';
     const dirs = _galleryData ? _galleryData.dirs : [];
-    if (!dirs.length) {
+    const projectCaptures = galleryProjectCaptureFiles();
+    if (!dirs.length && !projectCaptures.length) {
         const d = document.createElement('div');
         d.className = 'gallery-side-empty';
         d.textContent = t('No folders added for this project yet.');
         host.appendChild(d);
     } else {
         dirs.forEach(d => host.appendChild(buildGalleryDirRow(d, true)));
+        if (projectCaptures.length) {
+            const note = document.createElement('div');
+            note.className = 'gallery-side-empty';
+            note.textContent = t('Project Captures') + ' · ' +
+                t('{n} images', { n: projectCaptures.length });
+            host.appendChild(note);
+        }
     }
     const summary = document.getElementById('gallery-side-summary');
     if (summary) {
         const all = gallerySourceSizeFilteredFiles(galleryAllFiles());
-        summary.textContent = t('{dirs} folders · {n} images', { dirs: dirs.length, n: all.length });
+        summary.textContent = dirs.length
+            ? t('{dirs} folders · {n} images', { dirs: dirs.length, n: all.length })
+            : t('{n} images', { n: all.length });
     }
     // also mirror the footer counts onto the toolbar pill
     const pill = document.getElementById('gallery-toolbar-count');
@@ -5957,11 +6026,13 @@ function renderLibraryList() {
     if (folderEl) {
         folderEl.textContent = dirs.length
             ? t('{dirs} folders · {n} captures', { dirs: dirs.length, n: files.length })
-            : t('No folders yet — open Gallery to add captures.');
+            : (allFiles.length
+                ? t('Project Captures') + ' · ' + t('{n} captures', { n: files.length })
+                : t('No folders yet — open Gallery to add captures.'));
     }
     list.innerHTML = '';
     list.classList.toggle('grid-view', libraryView === 'grid');
-    if (!dirs.length) {
+    if (!dirs.length && !allFiles.length) {
         list.innerHTML = '<p class="library-empty">' + t('No screenshots folder configured.') + '</p>';
         return;
     }
@@ -6002,7 +6073,7 @@ function renderLibraryList() {
         // Thumbnail (already loaded by the Gallery scan).
         (async () => {
             try {
-                let url = _libraryThumbCache.get(f.path);
+                let url = galleryThumbUrl(f);
                 if (!url) {
                     const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path: f.path });
                     const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -6374,9 +6445,31 @@ function currentDeviceDisplayName() {
 // thumbnail / drag handle / menu chrome as the active list. Any interaction
 // (row or menu button) activates that group and selects the screenshot, so
 // the regular handlers take over; drag-reorder stays with the active group.
+function screenshotListTitle(shot) {
+    if (!shot) return t('Blank Screen');
+    const text = shot.text || {};
+    const lang = text.currentHeadlineLang || state.currentLanguage || 'en-US';
+    const headline = text.headlines && typeof text.headlines === 'object'
+        ? (text.headlines[lang] || '')
+        : (text.headline || '');
+    const title = String(headline).replace(/\s+/g, ' ').trim();
+    return title || shot.name || t('Blank Screen');
+}
+
+function updateScreenshotListTitles() {
+    document.querySelectorAll('.screenshot-item').forEach(item => {
+        const shot = item._screenshot;
+        const nameEl = item.querySelector('.screenshot-name');
+        if (!shot || !nameEl) return;
+        const title = screenshotListTitle(shot);
+        if (nameEl.textContent !== title) nameEl.textContent = title;
+    });
+}
+
 function buildInactiveGroupItem(device, shot, index) {
     const item = document.createElement('div');
     item.className = 'screenshot-item';
+    item._screenshot = shot;
 
     // Live thumbnail: same composition pipeline, this group's shot list
     const thumbHtml = `<span class="screenshot-thumb-frame"><canvas class="screenshot-thumb screenshot-thumb-canvas" width="132" height="286"></canvas></span>`;
@@ -6391,7 +6484,7 @@ function buildInactiveGroupItem(device, shot, index) {
         </div>
         ${thumbHtml}
         <div class="screenshot-info">
-            <div class="screenshot-name" data-no-i18n>${shot.name || t('Blank Screen')}</div>
+            <div class="screenshot-name" data-no-i18n>${escapeHtmlText(screenshotListTitle(shot))}</div>
                     </div>
         <div class="screenshot-menu-wrapper">
             <button class="screenshot-menu-btn" title="${t('More options')}">
@@ -7479,6 +7572,7 @@ function saveState() {
                 deviceClass: d.deviceClass,
                 autoResolved: d.autoResolved || false,
                 renderMode: d.renderMode || 'model',
+                fullscreen: d.fullscreen === true,
                 lastModelClass: d.lastModelClass || undefined,
                 captures: d.captures || {},
                 screenshot: d.screenshot,
@@ -8445,6 +8539,44 @@ function updateFrameColorSwatches(deviceType, activeColorId) {
 }
 
 // Sync UI controls with current state
+function updateFullscreenSidebarChrome() {
+    const placement = getActivePlacement();
+    const framelessFullscreen = !!placement &&
+        placement.deviceClass === 'none' && placement.fullscreen === true;
+    const lockedControls = [
+        'position-presets-section', 'screenshot-scale-section', 'screenshot-y-section',
+        'screenshot-x-section', 'shadow-toggle-section', 'shadow-options',
+        'frame-toggle-section', 'frame-options',
+        'divider-before-rotation', 'divider-before-shadow',
+        'divider-before-2d-settings', 'divider-before-corner', 'divider-before-border',
+        '2d-only-settings'
+    ];
+    for (const id of lockedControls) {
+        const control = document.getElementById(id);
+        if (control) control.hidden = framelessFullscreen;
+    }
+    const cta = document.getElementById('decomposition-sidebar-cta');
+    if (cta) cta.hidden = !framelessFullscreen;
+}
+
+// Flatten the selected design canvas (not the DOM selection overlay) so the
+// decomposition workspace can use the current design as its source image.
+window.captureCurrentCanvasForDecomposition = function () {
+    if (!Array.isArray(state.screenshots) || !state.screenshots.length) return null;
+    const shot = state.screenshots[state.selectedIndex] || getCurrentScreenshot();
+    if (!shot) return null;
+    const index = state.screenshots.indexOf(shot);
+    const dims = getCanvasDimensions();
+    const offscreen = document.createElement('canvas');
+    offscreen.width = dims.width;
+    offscreen.height = dims.height;
+    renderScreenshotToCanvas(index, offscreen, offscreen.getContext('2d'), dims, 1);
+    return {
+        dataUrl: offscreen.toDataURL('image/png'),
+        name: shot.name || 'Current canvas'
+    };
+};
+
 function syncUIWithState() {
     // Update language button
     updateLanguageButton();
@@ -8544,11 +8676,9 @@ function syncUIWithState() {
         const key = 'headline' + style.charAt(0).toUpperCase() + style.slice(1);
         btn.classList.toggle('active', txt[key] || false);
     });
-    document.querySelectorAll('#text-position button').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.position === layoutSettings.position);
-    });
-    document.getElementById('text-offset-y').value = layoutSettings.offsetY;
-    document.getElementById('text-offset-y-value').textContent = formatValue(layoutSettings.offsetY) + '%';
+    // Per-block position sliders: values come from the block rects
+    // (explicit x/y, or the computed fallback centre for legacy blocks)
+    syncTextBlockPositionInputs();
     document.getElementById('line-height').value = layoutSettings.lineHeight;
     document.getElementById('line-height-value').textContent = formatValue(layoutSettings.lineHeight) + '%';
     const currentSubheadline = txt.subheadlines ? (txt.subheadlines[subheadlineLang] || '') : (txt.subheadline || '');
@@ -8605,6 +8735,8 @@ function syncUIWithState() {
     if (use3D && typeof switchPhoneModel === 'function') {
         switchPhoneModel(device3D);
     }
+
+    updateFullscreenSidebarChrome();
 
     // Selection context: cleared by resetSelectionContext() at the switch
     // points (list select / group switch) — NOT here, since placement
@@ -8745,6 +8877,10 @@ function updateElementProperties() {
         document.getElementById('element-font-size').value = el.fontSize;
         document.getElementById('element-font-color').value = el.fontColor;
         document.getElementById('element-font-weight').value = el.fontWeight;
+        document.getElementById('element-text-align').value =
+            ['left', 'center', 'right'].includes(el.textAlign) ? el.textAlign : 'center';
+        document.getElementById('element-line-height').value =
+            (typeof el.lineHeight === 'number' && el.lineHeight > 0) ? el.lineHeight : 1.05;
         document.getElementById('element-italic-btn').classList.toggle('active', el.italic);
         document.getElementById('element-frame').value = el.frame || 'none';
         const frameOpts = document.getElementById('element-frame-options');
@@ -8886,8 +9022,8 @@ function setupElementEventListeners() {
             if (!el || el.type !== 'icon' || !el.iconShadow) return;
             el.iconShadow[prop] = parseFloat(input.value);
             if (valEl) valEl.textContent = input.value + suffix;
-            updateCanvas();
         });
+        input.addEventListener('change', () => updateCanvas());
     };
     bindIconShadow('element-icon-shadow-blur', 'blur', 'px');
     bindIconShadow('element-icon-shadow-opacity', 'opacity', '%');
@@ -8978,6 +9114,25 @@ function setupElementEventListeners() {
     if (fontWeight) {
         fontWeight.addEventListener('change', () => {
             if (selectedElementId) setElementProperty(selectedElementId, 'fontWeight', fontWeight.value);
+        });
+    }
+
+    const textAlign = document.getElementById('element-text-align');
+    if (textAlign) {
+        textAlign.addEventListener('change', () => {
+            if (selectedElementId) setElementProperty(selectedElementId, 'textAlign', textAlign.value);
+        });
+    }
+
+    const lineHeight = document.getElementById('element-line-height');
+    if (lineHeight) {
+        lineHeight.addEventListener('change', () => {
+            if (!selectedElementId) return;
+            const value = parseFloat(lineHeight.value);
+            if (!Number.isFinite(value)) return;
+            const clamped = Math.min(3, Math.max(0.5, value));
+            lineHeight.value = clamped;
+            setElementProperty(selectedElementId, 'lineHeight', clamped);
         });
     }
 
@@ -9177,7 +9332,8 @@ function setupElementCanvasDrag() {
     //   device    → corner handles map to the scale setting (aspect locked,
     //               opposite corner stays fixed)
     //   textblock → corner handles scale headlineSize / subheadlineSize
-    //               (vertical ratio; the layout-pinned edge is the anchor)
+    //               (vertical ratio; explicit x/y blocks anchor on their
+    //               centre, legacy blocks on the layout-pinned edge)
     //   element   → corners zoom width+fontSize together (text) or width
     //               alone (emoji/icon/graphic); w/e handles change the wrap
     //               width of a text element and re-flow it
@@ -9187,7 +9343,8 @@ function setupElementCanvasDrag() {
     // stay attached and the opposite corner stays fixed after rotation.
     let resizingSelection = null;
     let rotatingSelection = null;
-    let draggingTextBlock = null;
+    // draggingTextBlock lives at top level (next to draggingElement) so
+    // drawSnapGuides can see it
     // Global probe for background tasks (e.g. the debounced thumbnail
     // refresh) that must NOT run while a UI drag owns the main thread.
     window.__isUiDragActive = () =>
@@ -9233,11 +9390,19 @@ function setupElementCanvasDrag() {
         } else if (selectedTextBlock) {
             const text = getTextSettings();
             const isHeadline = selectedTextBlock === 'headline';
-            // The layout pins one edge of the headline block (top when the
-            // text sits at the top, bottom when at the bottom); the
-            // subheadline always grows downward from its top edge.
-            const position = getTextBlockRects(dims)?.position || 'top';
-            const anchorY = (!isHeadline || position === 'top') ? rect.y : rect.y + rect.h;
+            // An explicitly positioned block (independent x/y) grows around
+            // its own centre. Legacy blocks keep the layout-pinned edge:
+            // top when the text sits at the top, bottom when at the bottom;
+            // the legacy subheadline always grows downward from its top edge.
+            const layoutSettings = getEffectiveLayout(text, getTextLayoutLanguage(text));
+            const independent = isHeadline
+                ? (typeof layoutSettings.headlineX === 'number' &&
+                   typeof layoutSettings.headlineY === 'number')
+                : (typeof layoutSettings.subheadlineX === 'number' &&
+                   typeof layoutSettings.subheadlineY === 'number');
+            const anchorY = independent
+                ? rect.cy
+                : ((!isHeadline || layoutSettings.position === 'top') ? rect.y : rect.y + rect.h);
             resizingSelection = {
                 kind: 'textblock',
                 handle,
@@ -9483,12 +9648,20 @@ function setupElementCanvasDrag() {
     }
 
     function startTextBlockMove(kind, coords, blocks) {
+        // Fully independent positioning: the drag carries the BLOCK's own
+        // centre (percent of the canvas) instead of the shared offsetY
+        // anchor. The rect works for legacy blocks too — it IS the
+        // computed fallback position until the first drag materializes it.
+        const dims = getCanvasDimensions();
+        const rect = kind === 'headline' ? blocks.headline : blocks.sub;
         draggingTextBlock = {
             kind,
             startX: coords.x,
             startY: coords.y,
-            startOffsetY: blocks.offsetY,
-            position: blocks.position
+            startCenterX: rect ? (rect.cx / dims.width) * 100 : 50,
+            startCenterY: rect ? (rect.cy / dims.height) * 100 : 50,
+            curX: null,
+            curY: null
         };
         previewCanvas.style.cursor = 'grabbing';
     }
@@ -9497,19 +9670,20 @@ function setupElementCanvasDrag() {
         const r = draggingTextBlock;
         if (!r) return;
         const dims = getCanvasDimensions();
-        // Vertical only: the blocks are horizontally centered by layout.
-        // offsetY anchors the top edge (position 'top') or the bottom edge
-        // (position 'bottom'), so the drag direction inverts there.
-        const deltaPct = ((coords.y - r.startY) / dims.height) * 100;
-        const raw = r.position === 'top'
-            ? r.startOffsetY + deltaPct
-            : r.startOffsetY - deltaPct;
-        const offsetY = Math.max(0, Math.min(100, raw));
-        setTextLanguageValue('offsetY', offsetY);
-        const input = document.getElementById('text-offset-y');
-        const label = document.getElementById('text-offset-y-value');
-        if (input) input.value = offsetY;
-        if (label) label.textContent = formatValue(offsetY) + '%';
+        // Two-axis move of the block centre (percent of the canvas),
+        // clamped like element drags, with the shared 1.5% centre snap.
+        const rawX = r.startCenterX + ((coords.x - r.startX) / dims.width) * 100;
+        const rawY = r.startCenterY + ((coords.y - r.startY) / dims.height) * 100;
+        const snapped = snapToGuides(
+            Math.max(0, Math.min(100, rawX)),
+            Math.max(0, Math.min(100, rawY))
+        );
+        const key = r.kind === 'headline' ? 'headline' : 'subheadline';
+        setTextLanguageValue(key + 'X', snapped.x);
+        setTextLanguageValue(key + 'Y', snapped.y);
+        r.curX = snapped.x;
+        r.curY = snapped.y;
+        syncTextBlockPositionInputs();
         updateCanvas();
     }
 
@@ -10023,6 +10197,15 @@ function drawSnapGuides() {
         if (!el) return;
         if (Math.abs(el.x - 50) < 0.01) guides.push({ axis: 'v', pos: dims.width / 2, label: '宽度中心线' });
         if (Math.abs(el.y - 50) < 0.01) guides.push({ axis: 'h', pos: dims.height / 2, label: '高度中心线' });
+    } else if (draggingTextBlock) {
+        // Text-block drags show the same centre guides when snapped to 50
+        const r = draggingTextBlock;
+        if (typeof r.curX === 'number' && Math.abs(r.curX - 50) < 0.01) {
+            guides.push({ axis: 'v', pos: dims.width / 2, label: '宽度中心线' });
+        }
+        if (typeof r.curY === 'number' && Math.abs(r.curY - 50) < 0.01) {
+            guides.push({ axis: 'h', pos: dims.height / 2, label: '高度中心线' });
+        }
     } else if (selectedDevice && window.__threeDeviceDragging) {
         guides = computeDeviceGuides(getDeviceRect(dims), dims);
     } else {
@@ -10370,6 +10553,10 @@ function drawPlacementPlaceholder(context, dims, placement) {
 // Rects of the screenshot-level headline / subheadline blocks, mirroring
 // drawText's layout math exactly (wrap, lineHeight, top/bottom baselines).
 // Also returns the layout position/offsetY the body drag writes back to.
+// A block with explicit headlineX/Y / subheadlineX/Y (0-100 percent,
+// block-centre anchored) is fully independent; blocks without them keep
+// the legacy shared anchor (offsetY/position) so old projects render
+// unchanged until they are dragged.
 function computeTextBlockRects(text, dims) {
     const headlineEnabled = text.headlineEnabled !== false;
     const subheadlineEnabled = text.subheadlineEnabled || false;
@@ -10392,6 +10579,11 @@ function computeTextBlockRects(text, dims) {
     const result = { position: layoutSettings.position, offsetY: layoutSettings.offsetY, headline: null, sub: null };
     let currentY = textY;
 
+    const hasHeadlineXY = typeof layoutSettings.headlineX === 'number' &&
+        typeof layoutSettings.headlineY === 'number';
+    const hasSubXY = typeof layoutSettings.subheadlineX === 'number' &&
+        typeof layoutSettings.subheadlineY === 'number';
+
     // Rotation belongs to the active layout language; keep the same value
     // on both blocks so the selection/hit geometry and drawing agree.
     const headlineRotation = layoutSettings.headlineRotation || 0;
@@ -10404,18 +10596,30 @@ function computeTextBlockRects(text, dims) {
         const lines = wrapText(ctx, headline, dims.width - padding * 2);
         ctx.restore();
         const lineHeight = headlineLayout.headlineSize * (layoutSettings.lineHeight / 100);
+        const blockW = dims.width - padding * 2;
         const blockH = (lines.length - 1) * lineHeight + headlineLayout.headlineSize;
-        if (layoutSettings.position === 'top') {
+        if (hasHeadlineXY) {
+            // Independent block: centre the measured box on its own x/y
+            result.headline = {
+                x: dims.width * layoutSettings.headlineX / 100 - blockW / 2,
+                y: dims.height * layoutSettings.headlineY / 100 - blockH / 2,
+                w: blockW, h: blockH, rotation: headlineRotation
+            };
+        } else if (layoutSettings.position === 'top') {
             // baseline 'top': first line's top edge sits at textY
-            result.headline = { x: padding, y: textY, w: dims.width - padding * 2, h: blockH, rotation: headlineRotation };
-            currentY = textY + (lines.length) * lineHeight;
+            result.headline = { x: padding, y: textY, w: blockW, h: blockH, rotation: headlineRotation };
         } else {
             // baseline 'bottom': last line's bottom edge sits at textY
-            result.headline = { x: padding, y: textY - blockH, w: dims.width - padding * 2, h: blockH, rotation: headlineRotation };
-            currentY = textY + (lineHeight - headlineLayout.headlineSize);
+            result.headline = { x: padding, y: textY - blockH, w: blockW, h: blockH, rotation: headlineRotation };
         }
         result.headline.cx = result.headline.x + result.headline.w / 2;
         result.headline.cy = result.headline.y + result.headline.h / 2;
+        // Where a legacy-stacked subheadline starts: the headline's drawn
+        // bottom edge plus the inter-line "extra" gap. Equals the old
+        // per-position formulas (textY + lines*lineHeight for top,
+        // textY + lineHeight - fontSize for bottom) and also follows an
+        // explicitly positioned headline.
+        currentY = result.headline.y + blockH + (lineHeight - headlineLayout.headlineSize);
     }
 
     if (subheadline) {
@@ -10426,9 +10630,19 @@ function computeTextBlockRects(text, dims) {
         ctx.font = `${subFontStyle} ${subWeight} ${subheadlineLayout.subheadlineSize}px ${text.subheadlineFont || text.headlineFont}`;
         const lines = wrapText(ctx, subheadline, dims.width - padding * 2);
         ctx.restore();
+        const subW = dims.width - padding * 2;
         const blockH = (lines.length - 1) * subLineHeight + subheadlineLayout.subheadlineSize;
-        // Subheadline always draws downward from currentY (top baseline)
-        result.sub = { x: padding, y: currentY, w: dims.width - padding * 2, h: blockH, rotation: subheadlineRotation };
+        if (hasSubXY) {
+            // Independent block: centre the measured box on its own x/y
+            result.sub = {
+                x: dims.width * layoutSettings.subheadlineX / 100 - subW / 2,
+                y: dims.height * layoutSettings.subheadlineY / 100 - blockH / 2,
+                w: subW, h: blockH, rotation: subheadlineRotation
+            };
+        } else {
+            // Subheadline always draws downward from currentY (top baseline)
+            result.sub = { x: padding, y: currentY, w: subW, h: blockH, rotation: subheadlineRotation };
+        }
         result.sub.cx = result.sub.x + result.sub.w / 2;
         result.sub.cy = result.sub.y + result.sub.h / 2;
     }
@@ -10438,6 +10652,28 @@ function computeTextBlockRects(text, dims) {
 
 function getTextBlockRects(dims) {
     return computeTextBlockRects(getTextSettings(), dims);
+}
+
+// Sync the four per-block position sliders from the current block rects.
+// Works for legacy blocks too — they show their computed fallback centre,
+// and editing a slider materializes the explicit x/y for that block.
+function syncTextBlockPositionInputs() {
+    const dims = getCanvasDimensions();
+    const blocks = getTextBlockRects(dims);
+    const setPair = (prefix, rect) => {
+        const cx = rect ? (rect.cx / dims.width) * 100 : 50;
+        const cy = rect ? (rect.cy / dims.height) * 100 : 50;
+        const ix = document.getElementById(prefix + '-pos-x');
+        const iy = document.getElementById(prefix + '-pos-y');
+        const vx = document.getElementById(prefix + '-pos-x-value');
+        const vy = document.getElementById(prefix + '-pos-y-value');
+        if (ix) ix.value = cx;
+        if (iy) iy.value = cy;
+        if (vx) vx.textContent = formatValue(cx) + '%';
+        if (vy) vy.textContent = formatValue(cy) + '%';
+    };
+    setPair('headline', blocks?.headline);
+    setPair('subheadline', blocks?.sub);
 }
 
 // Rect of whatever is currently selected (null when nothing/nothing visible)
@@ -10794,6 +11030,23 @@ window.__hitTestDevice = function (clientX, clientY) {
     const cx = (clientX - rect.left) * dims.width / rect.width;
     const cy = (clientY - rect.top) * dims.height / rect.height;
     return !!hitTestPlacementAt(cx, cy);
+};
+
+// Client (window) coordinates → boolean, for the three.js pointer handler:
+// true when the press lands on a screenshot-level text block (headline /
+// subheadline). Those render above the device and are owned by app.js, so
+// three.js must not turn the press into a canvas pan or a device drag.
+window.__hitTestTextBlock = function (clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return false;
+    const dims = getCanvasDimensions();
+    const cx = (clientX - rect.left) * dims.width / rect.width;
+    const cy = (clientY - rect.top) * dims.height / rect.height;
+    const blocks = getTextBlockRects(dims);
+    if (!blocks) return false;
+    const p = { x: cx, y: cy };
+    return (blocks.headline && pointInFrame(p, blocks.headline)) ||
+        (blocks.sub && pointInFrame(p, blocks.sub));
 };
 
 window.__hitTestSelectionHandle = function (clientX, clientY) {
@@ -11300,8 +11553,8 @@ function setupPopoutEventListeners() {
             if (!p) return;
             p.shadow[prop] = parseFloat(input.value);
             if (valEl) valEl.textContent = formatValue(parseFloat(input.value)) + suffix;
-            updateCanvas();
         });
+        input.addEventListener('change', () => updateCanvas());
     };
     bindPopoutShadow('popout-shadow-blur', 'blur', 'px');
     bindPopoutShadow('popout-shadow-opacity', 'opacity', '%');
@@ -11708,7 +11961,7 @@ function setupEventListeners() {
                 if (ss.use3D && typeof updateScreenTexture === 'function') {
                     updateScreenTexture(getActivePlacement());
                 }
-                updateCanvas();
+                updateCanvas({ skipStateSave: true });
                 previewStrip.querySelectorAll('.preview-tile').forEach((t, k) => {
                     t.classList.toggle('active', k === index);
                 });
@@ -12448,19 +12701,28 @@ function setupEventListeners() {
                 try {
                     let dataUrl, name;
                     if (libraryPath) {
-                        const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path: libraryPath });
-                        const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-                        dataUrl = await new Promise((resolve, reject) => {
-                            const reader = new FileReader();
-                            reader.onloadend = () => resolve(reader.result);
-                            reader.onerror = reject;
-                            reader.readAsDataURL(new Blob([view]));
-                        });
-                        name = libraryPath.split(/[\\/]/).pop();
-                        try {
-                            const meta = await window.__TAURI__.core.invoke('file_meta', { path: libraryPath });
-                            fileMeta = meta;
-                        } catch (e2) { /* meta is optional */ }
+                        if (libraryPath.startsWith(GALLERY_PROJECT_CAPTURE_PATH_PREFIX)) {
+                            const capture = state.captures.find(cap =>
+                                cap.id === libraryPath.slice(GALLERY_PROJECT_CAPTURE_PATH_PREFIX.length));
+                            if (!capture) return;
+                            dataUrl = capture.src;
+                            name = capture.name || t('Capture');
+                            fileMeta = { modifiedMs: capture.mtimeMs ?? null };
+                        } else {
+                            const bytes = await window.__TAURI__.core.invoke('read_binary_file', { path: libraryPath });
+                            const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+                            dataUrl = await new Promise((resolve, reject) => {
+                                const reader = new FileReader();
+                                reader.onloadend = () => resolve(reader.result);
+                                reader.onerror = reject;
+                                reader.readAsDataURL(new Blob([view]));
+                            });
+                            name = libraryPath.split(/[\\/]/).pop();
+                            try {
+                                const meta = await window.__TAURI__.core.invoke('file_meta', { path: libraryPath });
+                                fileMeta = meta;
+                            } catch (e2) { /* meta is optional */ }
+                        }
                     } else {
                         fileMeta = extFile ? { modifiedMs: extFile.lastModified } : null;
                         dataUrl = await new Promise((resolve, reject) => {
@@ -12877,25 +13139,27 @@ function setupEventListeners() {
     document.getElementById('shadow-blur').addEventListener('input', (e) => {
         setScreenshotSetting('shadow.blur', parseFloat(e.target.value));
         document.getElementById('shadow-blur-value').textContent = formatValue(e.target.value) + 'px';
-        updateCanvas();
     });
 
     document.getElementById('shadow-opacity').addEventListener('input', (e) => {
         setScreenshotSetting('shadow.opacity', parseFloat(e.target.value));
         document.getElementById('shadow-opacity-value').textContent = formatValue(e.target.value) + '%';
-        updateCanvas();
     });
 
     document.getElementById('shadow-x').addEventListener('input', (e) => {
         setScreenshotSetting('shadow.x', parseFloat(e.target.value));
         document.getElementById('shadow-x-value').textContent = formatValue(e.target.value) + 'px';
-        updateCanvas();
     });
 
     document.getElementById('shadow-y').addEventListener('input', (e) => {
         setScreenshotSetting('shadow.y', parseFloat(e.target.value));
         document.getElementById('shadow-y-value').textContent = formatValue(e.target.value) + 'px';
-        updateCanvas();
+    });
+
+    // Shadow sliders are expensive to repaint at every drag step; commit the
+    // canvas update once when the slider releases (or an edited number blurs).
+    ['shadow-blur', 'shadow-opacity', 'shadow-x', 'shadow-y'].forEach(id => {
+        document.getElementById(id).addEventListener('change', () => updateCanvas());
     });
 
     // Frame toggle
@@ -12957,7 +13221,12 @@ function setupEventListeners() {
                     offsetY: typeof text.offsetY === 'number' ? text.offsetY : 12,
                     lineHeight: text.lineHeight || 110,
                     headlineRotation: text.headlineRotation || 0,
-                    subheadlineRotation: text.subheadlineRotation || 0
+                    subheadlineRotation: text.subheadlineRotation || 0,
+                    // Explicit per-block positions ride along when set
+                    headlineX: typeof text.headlineX === 'number' ? text.headlineX : undefined,
+                    headlineY: typeof text.headlineY === 'number' ? text.headlineY : undefined,
+                    subheadlineX: typeof text.subheadlineX === 'number' ? text.subheadlineX : undefined,
+                    subheadlineY: typeof text.subheadlineY === 'number' ? text.subheadlineY : undefined
                 };
             });
         }
@@ -13002,6 +13271,7 @@ function setupEventListeners() {
         const text = getTextSettings();
         if (!text.headlines) text.headlines = { 'en-US': '' };
         text.headlines[text.currentHeadlineLang || 'en-US'] = e.target.value;
+        updateScreenshotListTitles();
         scheduleCanvasRender();
     });
 
@@ -13037,20 +13307,32 @@ function setupEventListeners() {
         });
     });
 
-    document.querySelectorAll('#text-position button').forEach(btn => {
-        btn.addEventListener('click', () => {
-            document.querySelectorAll('#text-position button').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            setTextLanguageValue('position', btn.dataset.position);
+    // Per-block independent positions. The sliders write the explicit
+    // per-language x/y fields (percent of the canvas, block centre);
+    // legacy blocks show their computed fallback centre and materialize
+    // the explicit value on first edit.
+    const bindTextPositionInput = (id, prefix, axis) => {
+        document.getElementById(id).addEventListener('input', (e) => {
+            // Materialize BOTH axes at the current fallback centre first:
+            // a first edit on a legacy block pins the untouched axis where
+            // the block visually is, then the edited axis applies on top.
+            // No-op once the block is already explicit.
+            const dims = getCanvasDimensions();
+            const blocks = getTextBlockRects(dims);
+            const blockRect = prefix === 'headline' ? blocks?.headline : blocks?.sub;
+            if (blockRect) {
+                setTextLanguageValue(prefix + 'X', (blockRect.cx / dims.width) * 100);
+                setTextLanguageValue(prefix + 'Y', (blockRect.cy / dims.height) * 100);
+            }
+            setTextLanguageValue(prefix + axis, parseFloat(e.target.value));
+            syncTextBlockPositionInputs();
             updateCanvas();
         });
-    });
-
-    document.getElementById('text-offset-y').addEventListener('input', (e) => {
-        setTextLanguageValue('offsetY', parseFloat(e.target.value));
-        document.getElementById('text-offset-y-value').textContent = formatValue(e.target.value) + '%';
-        updateCanvas();
-    });
+    };
+    bindTextPositionInput('headline-pos-x', 'headline', 'X');
+    bindTextPositionInput('headline-pos-y', 'headline', 'Y');
+    bindTextPositionInput('subheadline-pos-x', 'subheadline', 'X');
+    bindTextPositionInput('subheadline-pos-y', 'subheadline', 'Y');
 
     document.getElementById('line-height').addEventListener('input', (e) => {
         setTextLanguageValue('lineHeight', parseFloat(e.target.value));
@@ -14519,11 +14801,9 @@ function updateTextUI(text) {
         const key = 'headline' + style.charAt(0).toUpperCase() + style.slice(1);
         btn.classList.toggle('active', text[key] || false);
     });
-    document.querySelectorAll('#text-position button').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.position === layoutSettings.position);
-    });
-    document.getElementById('text-offset-y').value = layoutSettings.offsetY;
-    document.getElementById('text-offset-y-value').textContent = formatValue(layoutSettings.offsetY) + '%';
+    // Per-block position sliders: values come from the block rects
+    // (explicit x/y, or the computed fallback centre for legacy blocks)
+    syncTextBlockPositionInputs();
     document.getElementById('line-height').value = layoutSettings.lineHeight;
     document.getElementById('line-height-value').textContent = formatValue(layoutSettings.lineHeight) + '%';
     document.getElementById('subheadline-text').value = subheadlineText;
@@ -15099,6 +15379,7 @@ function updateScreenshotList(selectionOnlyRefresh = false) {
 
     state.screenshots.forEach((screenshot, index) => {
         const item = document.createElement('div');
+        item._screenshot = screenshot;
         const isTransferTarget = state.transferTarget === index;
         const isTransferMode = state.transferTarget !== null;
         item.className = 'screenshot-item' +
@@ -15182,7 +15463,7 @@ function updateScreenshotList(selectionOnlyRefresh = false) {
             </div>
             ${thumbHtml}
             <div class="screenshot-info">
-                <div class="screenshot-name" data-no-i18n>${screenshot.name}</div>
+                <div class="screenshot-name" data-no-i18n>${escapeHtmlText(screenshotListTitle(screenshot))}</div>
             </div>
             ${buttonsHtml}
         `;
@@ -15318,7 +15599,7 @@ function updateScreenshotList(selectionOnlyRefresh = false) {
             if (ss.use3D && typeof updateScreenTexture === 'function') {
                 updateScreenTexture(getActivePlacement());
             }
-            updateCanvas();
+            updateCanvas({ skipStateSave: true });
         });
 
         // Menu button handler
@@ -15888,8 +16169,13 @@ function scheduleCanvasRender(delay = 200) {
 }
 
 
-function updateCanvas() {
-    scheduleStateSave(); // Persist shortly after the interaction settles
+function updateCanvas(options) {
+    // Pure view changes (for example selecting another screenshot) do not
+    // modify project content. Their callers can skip the very expensive
+    // full-state/IndexedDB/package save for that single pass.
+    if (!options || options.skipStateSave !== true) {
+        scheduleStateSave(); // Persist shortly after the interaction settles
+    }
     const dims = getCanvasDimensions();
     // Draft mode: while a UI drag owns the pointer, render at 1x even if
     // the view is supersampled — every drag frame repainted the whole
@@ -16100,6 +16386,7 @@ function updateCanvas() {
     // zooms never re-render anything; content changes refresh only the
     // SELECTED row (a cheap copy of the drawn canvas) — other rows keep
     // their cached thumbs until their own content actually changes.
+    updateScreenshotListTitles();
     scheduleThumbnailRefresh(true);
 }
 
@@ -16518,6 +16805,14 @@ function drawTextToContext(context, dims, txt) {
 
     if (!headline && !subheadline) return;
 
+    // Fully independent per-block positions (see computeTextBlockRects).
+    // Explicit blocks draw from their own rect (top edge, centre x);
+    // legacy blocks keep the shared offsetY/position anchor below.
+    const hasHeadlineXY = typeof layoutSettings.headlineX === 'number' &&
+        typeof layoutSettings.headlineY === 'number';
+    const hasSubXY = typeof layoutSettings.subheadlineX === 'number' &&
+        typeof layoutSettings.subheadlineY === 'number';
+
     const padding = dims.width * 0.08;
     const textY = layoutSettings.position === 'top'
         ? dims.height * (layoutSettings.offsetY / 100)
@@ -16540,26 +16835,33 @@ function drawTextToContext(context, dims, txt) {
         const lines = wrapText(context, headline, dims.width - padding * 2);
         const lineHeight = headlineLayout.headlineSize * (layoutSettings.lineHeight / 100);
 
-        // For bottom positioning, offset currentY so lines draw correctly
-        if (layoutSettings.position === 'bottom') {
+        // Explicit block: first line's top edge is the rect's top edge
+        // (same wrap measurement, so lines match the selection frame)
+        const topAnchored = hasHeadlineXY || layoutSettings.position === 'top';
+        if (hasHeadlineXY) {
+            currentY = textBlocks.headline.y;
+            context.textBaseline = 'top';
+        } else if (layoutSettings.position === 'bottom') {
+            // For bottom positioning, offset currentY so lines draw correctly
             currentY -= (lines.length - 1) * lineHeight;
         }
 
+        const textCX = hasHeadlineXY ? textBlocks.headline.cx : dims.width / 2;
         let lastLineY;
         lines.forEach((line, i) => {
             const y = currentY + i * lineHeight;
             lastLineY = y;
-            context.fillText(line, dims.width / 2, y);
+            context.fillText(line, textCX, y);
 
             // Calculate text metrics for decorations
             const textWidth = context.measureText(line).width;
             const fontSize = headlineLayout.headlineSize;
             const lineThickness = Math.max(2, fontSize * 0.05);
-            const x = dims.width / 2 - textWidth / 2;
+            const x = textCX - textWidth / 2;
 
             // Draw underline
             if (txt.headlineUnderline) {
-                const underlineY = layoutSettings.position === 'top'
+                const underlineY = topAnchored
                     ? y + fontSize * 0.9
                     : y + fontSize * 0.1;
                 context.fillRect(x, underlineY, textWidth, lineThickness);
@@ -16567,28 +16869,25 @@ function drawTextToContext(context, dims, txt) {
 
             // Draw strikethrough
             if (txt.headlineStrikethrough) {
-                const strikeY = layoutSettings.position === 'top'
+                const strikeY = topAnchored
                     ? y + fontSize * 0.4
                     : y - fontSize * 0.4;
                 context.fillRect(x, strikeY, textWidth, lineThickness);
             }
         });
 
-        // Track where subheadline should start (below the bottom edge of headline)
-        // The gap between headline and subheadline should be (lineHeight - fontSize)
-        // This is the "extra" spacing beyond the text itself
+        // Track where a legacy-stacked subheadline should start (below the
+        // bottom edge of the headline; the gap is the "extra" spacing beyond
+        // the text itself). An explicit headline still cascades — the sub
+        // follows until it gets its own explicit position too.
         const gap = lineHeight - headlineLayout.headlineSize;
-        if (layoutSettings.position === 'top') {
-            // For top: lastLineY is top of last line, add fontSize to get bottom, then add gap
-            currentY = lastLineY + headlineLayout.headlineSize + gap;
-        } else {
-            // For bottom: lastLineY is already the bottom of last line, just add gap
-            currentY = lastLineY + gap;
-        }
+        currentY = topAnchored
+            ? lastLineY + headlineLayout.headlineSize + gap
+            : lastLineY + gap;
         context.restore();
     }
 
-    // Draw subheadline (always below headline visually)
+    // Draw subheadline (legacy: below the headline; explicit: anywhere)
     if (subheadline) {
         const subFontStyle = txt.subheadlineItalic ? 'italic' : 'normal';
         const subWeight = txt.subheadlineWeight || '400';
@@ -16601,22 +16900,30 @@ function drawTextToContext(context, dims, txt) {
         const lines = wrapText(context, subheadline, dims.width - padding * 2);
         const subLineHeight = subheadlineLayout.subheadlineSize * 1.4;
 
-        // Subheadline starts after headline with gap determined by headline lineHeight
-        // For bottom position, switch to 'top' baseline so subheadline draws downward
-        const subY = currentY;
-        if (layoutSettings.position === 'bottom') {
+        // Legacy: subheadline starts after the headline with the gap
+        // determined by the headline lineHeight. Explicit: it draws from
+        // its own rect, wherever that is.
+        let subY = currentY;
+        let subCX = dims.width / 2;
+        if (hasSubXY) {
+            subY = textBlocks.sub.y;
+            subCX = textBlocks.sub.cx;
+        }
+        // For bottom position, switch to 'top' baseline so a legacy
+        // subheadline draws downward
+        if (hasSubXY || layoutSettings.position === 'bottom') {
             context.textBaseline = 'top';
         }
 
         lines.forEach((line, i) => {
             const y = subY + i * subLineHeight;
-            context.fillText(line, dims.width / 2, y);
+            context.fillText(line, subCX, y);
 
             // Calculate text metrics for decorations
             const textWidth = context.measureText(line).width;
             const fontSize = subheadlineLayout.subheadlineSize;
             const lineThickness = Math.max(2, fontSize * 0.05);
-            const x = dims.width / 2 - textWidth / 2;
+            const x = subCX - textWidth / 2;
 
             // Draw underline (using 'top' baseline for subheadline)
             if (txt.subheadlineUnderline) {
@@ -16699,12 +17006,15 @@ function drawElementsToContext(context, dims, elements, layer) {
             const fontStyle = el.italic ? 'italic' : 'normal';
             context.font = `${fontStyle} ${el.fontWeight} ${el.fontSize}px ${el.font}`;
             context.fillStyle = el.fontColor;
-            context.textAlign = 'center';
+            const align = ['left', 'center', 'right'].includes(el.textAlign) ? el.textAlign : 'center';
+            context.textAlign = align;
             context.textBaseline = 'middle';
 
             // Word-wrap text within element width (respects manual line breaks)
             const lines = wrapText(context, elText, elWidth);
-            const lineHeight = el.fontSize * 1.05;
+            const lineHeightFactor = (typeof el.lineHeight === 'number' && el.lineHeight > 0)
+                ? el.lineHeight : 1.05;
+            const lineHeight = el.fontSize * lineHeightFactor;
             const totalHeight = (lines.length - 1) * lineHeight + el.fontSize;
 
             // Draw frame behind text if enabled
@@ -16714,8 +17024,9 @@ function drawElementsToContext(context, dims, elements, layer) {
 
             // Draw text lines
             const startY = -(totalHeight / 2) + el.fontSize / 2;
+            const lineX = align === 'left' ? -elWidth / 2 : align === 'right' ? elWidth / 2 : 0;
             lines.forEach((line, i) => {
-                context.fillText(line, 0, startY + i * lineHeight);
+                context.fillText(line, lineX, startY + i * lineHeight);
             });
         }
 
@@ -17228,10 +17539,15 @@ async function renderShotToBlob(index, lang, dims, pxScale) {
     const prevLang = state.currentLanguage;
     const prevHeadline = shot.text.currentHeadlineLang;
     const prevSub = shot.text.currentSubheadlineLang;
+    const prevLayout = shot.text.currentLayoutLang;
 
     state.currentLanguage = lang;
     shot.text.currentHeadlineLang = lang;
     shot.text.currentSubheadlineLang = lang;
+    // Layout (per-language positions/sizes) must follow the export
+    // language too, or the export draws with whatever layout language
+    // happened to be active in the editor
+    shot.text.currentLayoutLang = lang;
     scaleShotAbsoluteValues(shot, pxScale);
 
     try {
@@ -17252,6 +17568,7 @@ async function renderShotToBlob(index, lang, dims, pxScale) {
         state.currentLanguage = prevLang;
         shot.text.currentHeadlineLang = prevHeadline;
         shot.text.currentSubheadlineLang = prevSub;
+        shot.text.currentLayoutLang = prevLayout;
     }
 }
 

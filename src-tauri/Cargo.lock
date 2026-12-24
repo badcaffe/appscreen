@@ -636,6 +636,7 @@ name = "deerworks"
 version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
+ "cc",
  "notify",
  "objc2",
  "objc2-app-kit",

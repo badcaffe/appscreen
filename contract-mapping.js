@@ -174,6 +174,57 @@ function referenceDimsForShot(record, dev, shot) {
     return base;
 }
 
+// Frameless screenshot placements (the decomposition workspace emits these)
+// need more than the legacy single-capture shortcut: one Capture element and
+// one slot per placement, plus enough app-specific state to restore each
+// placement's exact transform after reopening.
+function framelessPlacementPlan(record, shot, dims) {
+    if (!Array.isArray(shot.devices) || !shot.devices.length) return null;
+    if (!shot.devices.every(placement => placement.deviceClass === 'none')) return null;
+    const langs = Object.keys(shot.localizedImages || {}).filter(lang => shot.localizedImages[lang]?.src);
+    if (!langs.length) return null;
+    const pool = new Map((record.captures || []).map(capture => [capture.id, capture]));
+    const plan = [];
+    for (let i = 0; i < shot.devices.length; i++) {
+        const placement = shot.devices[i];
+        const captures = {};
+        for (const lang of langs) {
+            const captureId = placement.captures && placement.captures[lang];
+            const capture = captureId ? pool.get(captureId) : null;
+            if (!capture || !capture.src || !capture.width || !capture.height) return null;
+            captures[lang] = capture;
+        }
+        plan.push({
+            placement,
+            index: i,
+            slotId: i === 0 ? 'main_screen' : `screen_${i}`,
+            elementId: i === 0 ? 'main_shot' : `screen_shot_${i}`,
+            captures
+        });
+    }
+    return plan;
+}
+
+function plainPlacementRect(dims, settings, captureWidth, captureHeight) {
+    const scale = (Number(settings.scale) || 80) / 100;
+    let imageWidth = dims.width * scale;
+    let imageHeight = (captureHeight / captureWidth) * imageWidth;
+    if (imageHeight > dims.height * scale) {
+        imageHeight = dims.height * scale;
+        imageWidth = (captureWidth / captureHeight) * imageHeight;
+    }
+    const x = (dims.width - imageWidth) / 2 +
+        ((settings.x || 0) / 100) * ((dims.width + imageWidth) / 2);
+    const y = (dims.height - imageHeight) / 2 +
+        ((settings.y || 0) / 100) * ((dims.height + imageHeight) / 2);
+    return {
+        x: Math.round(x), y: Math.round(y),
+        width: Math.max(1, Math.round(imageWidth)),
+        height: Math.max(1, Math.round(imageHeight)),
+        cornerRadius: (settings.cornerRadius || 0) * (imageWidth / 400)
+    };
+}
+
 // Per-screenshot orientation map keyed 'dev/index' (survives reorders
 // within a session; the order is stable across saves)
 function shotOrientations(record) {
@@ -343,6 +394,7 @@ async function serializeProject(record, meta) {
     const designDirs = {};        // `${dev}/${i}` -> { dir, design }
     const bindings = {};          // `${dev}/${i}` -> [{ key, values: {lang} }]
     const shotsByDev = {};        // dev -> [shot...] (live references)
+    const framelessPlans = {};    // `${dev}/${i}` -> per-frameless-placement IO plan
 
     for (const dev of Object.keys(record.deviceGroups || {})) {
         const screenshots = (record.deviceGroups[dev] || {}).screenshots || [];
@@ -352,6 +404,8 @@ async function serializeProject(record, meta) {
         screenshots.forEach((shot, i) => {
             const dims = referenceDimsForShot(record, dev, shot);
             const shotKey = `${dev}/${i}`;
+            const placementPlan = framelessPlacementPlan(record, shot, dims);
+            if (placementPlan) framelessPlans[shotKey] = placementPlan;
             if (!map.designIds[shotKey]) map.designIds[shotKey] = ulid();
             const designId = map.designIds[shotKey];
 
@@ -382,6 +436,19 @@ async function serializeProject(record, meta) {
                     }
                 }
             };
+            if (placementPlan) {
+                design.extensions.deerworks.framelessPlacements = placementPlan.map(plan => ({
+                    slotId: plan.slotId,
+                    elementId: plan.elementId,
+                    placementId: plan.placement.id,
+                    deviceClass: plan.placement.deviceClass || 'none',
+                    renderMode: plan.placement.renderMode || 'plain',
+                    fullscreen: plan.placement.fullscreen === true,
+                    screenshot: clone(plan.placement.screenshot) || {},
+                    popouts: clone(plan.placement.popouts) || [],
+                    captureIds: {}
+                }));
+            }
 
             const text = shot.text || {};
             const layout = (text.perLanguageLayout && text.languageSettings &&
@@ -389,24 +456,68 @@ async function serializeProject(record, meta) {
             const topOffset = typeof layout.offsetY === 'number' ? layout.offsetY : 12;
             const headlineH = Math.round(dims.height * 0.12);
             const subheadH = Math.round(dims.height * 0.08);
+            // Explicit per-block positions (headlineX/Y, subheadlineX/Y —
+            // 0-100 percent, block-centre anchored) split the two blocks
+            // into independent individuals; without them the shared
+            // offsetY/position anchor math below applies.
+            const hasHeadlineXY = typeof layout.headlineX === 'number' &&
+                typeof layout.headlineY === 'number';
+            const hasSubXY = typeof layout.subheadlineX === 'number' &&
+                typeof layout.subheadlineY === 'number';
 
             const headlinePresent = text.headlines &&
                 Object.keys(text.headlines).some(l => text.headlines[l]);
             const subheadPresent = text.subheadlines &&
                 Object.keys(text.subheadlines).some(l => text.subheadlines[l]);
 
+            // Approximate element frames: exact x/y for independent blocks,
+            // legacy anchor math (plus the fixed 12%/8% block heights)
+            // otherwise. App state round-trips through extensions.deerworks,
+            // so these frames only feed contract-side consumers.
+            const headlineFrame = () => {
+                const width = Math.round(dims.width * 0.84);
+                if (hasHeadlineXY) {
+                    return {
+                        x: Math.round(dims.width * layout.headlineX / 100 - width / 2),
+                        y: Math.round(dims.height * layout.headlineY / 100 - headlineH / 2),
+                        width,
+                        height: headlineH
+                    };
+                }
+                return {
+                    x: Math.round(dims.width * 0.08),
+                    y: layout.position === 'bottom'
+                        ? Math.round(dims.height * (1 - topOffset / 100) - headlineH - (subheadPresent ? subheadH : 0))
+                        : Math.round(dims.height * topOffset / 100),
+                    width,
+                    height: headlineH
+                };
+            };
+            const subheadFrame = () => {
+                const width = Math.round(dims.width * 0.8);
+                if (hasSubXY) {
+                    return {
+                        x: Math.round(dims.width * layout.subheadlineX / 100 - width / 2),
+                        y: Math.round(dims.height * layout.subheadlineY / 100 - subheadH / 2),
+                        width,
+                        height: subheadH
+                    };
+                }
+                return {
+                    x: Math.round(dims.width * 0.1),
+                    y: layout.position === 'bottom'
+                        ? Math.round(dims.height * (1 - topOffset / 100) - subheadH)
+                        : Math.round(dims.height * topOffset / 100) + headlineH,
+                    width,
+                    height: subheadH
+                };
+            };
+
             if (headlinePresent) {
                 design.elements.push({
                     id: 'headline',
                     type: 'text',
-                    frame: {
-                        x: Math.round(dims.width * 0.08),
-                        y: layout.position === 'bottom'
-                            ? Math.round(dims.height * (1 - topOffset / 100) - headlineH - (subheadPresent ? subheadH : 0))
-                            : Math.round(dims.height * topOffset / 100),
-                        width: Math.round(dims.width * 0.84),
-                        height: headlineH
-                    },
+                    frame: headlineFrame(),
                     content: { kind: 'textBinding', key: `s${i}_headline` },
                     style: { fontRole: 'headline', textAlign: 'center' },
                     extensions: { deerworks: { field: 'headline', text: appTextSettings(text, ['headlines', 'subheadlines']) } }
@@ -416,39 +527,57 @@ async function serializeProject(record, meta) {
                 design.elements.push({
                     id: 'subheadline',
                     type: 'text',
-                    frame: {
-                        x: Math.round(dims.width * 0.1),
-                        y: layout.position === 'bottom'
-                            ? Math.round(dims.height * (1 - topOffset / 100) - subheadH)
-                            : Math.round(dims.height * topOffset / 100) + headlineH,
-                        width: Math.round(dims.width * 0.8),
-                        height: subheadH
-                    },
+                    frame: subheadFrame(),
                     content: { kind: 'textBinding', key: `s${i}_subheadline` },
                     style: { fontRole: 'subheadline', textAlign: 'center' },
                     extensions: { deerworks: { field: 'subheadline' } }
                 });
             }
 
-            // The screenshot itself (capture element); frame keeps the exact
-            // device aspect so CAPTURE_ASPECT_MISMATCH stays silent.
-            const shotCfg = shot.screenshot || {};
-            const scale = typeof shotCfg.scale === 'number' ? shotCfg.scale : 80;
-            const shotW = Math.max(1, Math.round(dims.width * scale / 100));
-            const shotH = Math.max(1, Math.round(shotW * dims.height / dims.width));
-            design.elements.push({
-                id: 'main_shot',
-                type: 'capture',
-                frame: {
-                    x: Math.round(dims.width / 2 - shotW / 2 + dims.width * ((shotCfg.x || 0) / 100)),
-                    y: Math.round(dims.height / 2 - shotH / 2 + dims.height * ((shotCfg.y || 0) / 100)),
-                    width: shotW,
-                    height: shotH
-                },
-                slotId: 'main_screen',
-                fit: 'contain',
-                extensions: { deerworks: { field: 'shot' } }
-            });
+            if (placementPlan) {
+                // A single Design can own several independent Capture slots.
+                // This is the multi-device path used by the decomposition
+                // workspace (frameless screens, current locale only).
+                const firstLang = Object.keys(placementPlan[0].captures)[0];
+                placementPlan.forEach(plan => {
+                    const capture = plan.captures[firstLang];
+                    const rect = plainPlacementRect(dims, plan.placement.screenshot || {},
+                        capture.width, capture.height);
+                    design.elements.push({
+                        id: plan.elementId,
+                        type: 'capture',
+                        frame: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+                        slotId: plan.slotId,
+                        fit: 'contain',
+                        ...(rect.cornerRadius > 0.01
+                            ? { style: { cornerRadius: Math.round(rect.cornerRadius * 100) / 100 } }
+                            : {}),
+                        extensions: {
+                            deerworks: { field: 'shot', placementSlot: plan.slotId }
+                        }
+                    });
+                });
+            } else {
+                // The screenshot itself (capture element); frame keeps the exact
+                // device aspect so CAPTURE_ASPECT_MISMATCH stays silent.
+                const shotCfg = shot.screenshot || {};
+                const scale = typeof shotCfg.scale === 'number' ? shotCfg.scale : 80;
+                const shotW = Math.max(1, Math.round(dims.width * scale / 100));
+                const shotH = Math.max(1, Math.round(shotW * dims.height / dims.width));
+                design.elements.push({
+                    id: 'main_shot',
+                    type: 'capture',
+                    frame: {
+                        x: Math.round(dims.width / 2 - shotW / 2 + dims.width * ((shotCfg.x || 0) / 100)),
+                        y: Math.round(dims.height / 2 - shotH / 2 + dims.height * ((shotCfg.y || 0) / 100)),
+                        width: shotW,
+                        height: shotH
+                    },
+                    slotId: 'main_screen',
+                    fit: 'contain',
+                    extensions: { deerworks: { field: 'shot' } }
+                });
+            }
 
             // App elements in their layer order.
             (shot.elements || []).forEach((el, j) => {
@@ -523,12 +652,31 @@ async function serializeProject(record, meta) {
         });
         let i = 0;
         for (const shot of shotsByDev[dev]) {
-            for (const [lang, li] of Object.entries(shot.localizedImages || {})) {
-                if (!li || !li.src) continue;
-                const parsed = dataURLToBytes(li.src);
+            const shotKey = `${dev}/${i}`;
+            const plan = framelessPlans[shotKey];
+            const sources = [];
+            if (plan) {
+                plan.forEach(planEntry => {
+                    for (const [lang, capture] of Object.entries(planEntry.captures)) {
+                        sources.push({
+                            lang, src: capture.src, name: capture.name,
+                            first: planEntry.index === 0,
+                            planEntry
+                        });
+                    }
+                });
+            } else {
+                for (const [lang, li] of Object.entries(shot.localizedImages || {})) {
+                    if (li && li.src) sources.push({ lang, src: li.src, name: li.name, first: true });
+                }
+            }
+            for (const source of sources) {
+                const parsed = dataURLToBytes(source.src);
                 if (!parsed) continue;
                 const sha = await digest(parsed.bytes);
-                const key = `${dev}/${i}/${lang}`;
+                const key = source.planEntry && !source.first
+                    ? `${dev}/${i}/${source.planEntry.slotId}/${source.lang}`
+                    : `${dev}/${i}/${source.lang}`;
                 // Immutability: same content keeps its id; new content is a
                 // new Capture object (§3).
                 if (!map.captureIds[key] || map.captureHashes[key] !== sha) {
@@ -538,19 +686,28 @@ async function serializeProject(record, meta) {
                 if (!map.captureCapturedAt[key]) map.captureCapturedAt[key] = isoNow();
                 const captureId = map.captureIds[key];
                 const ext = MIME_EXT[parsed.mime] || 'png';
-                const dir = `Captures/cap-${dev}-${i}-${slug(lang)}-${captureId}`;
+                const dir = `Captures/cap-${dev}-${i}-${slug(source.lang)}-${captureId}`;
                 docs[`${dir}/capture.json`] = {
                     id: captureId,
                     source: {
                         type: 'import',
                         deviceClass: dev,
-                        locale: lang,
+                        locale: source.lang,
                         capturedAt: map.captureCapturedAt[key]
                     },
                     image: { path: `img/screen.${ext}`, sha256: sha },
-                    extensions: { deerworks: { key, contentSha: sha, name: li.name || shot.name } }
+                    extensions: {
+                        deerworks: {
+                            key, contentSha: sha, name: source.name || shot.name
+                        }
+                    }
                 };
                 binaries[`${dir}/img/screen.${ext}`] = parsed.bytes;
+                if (source.planEntry) {
+                    const design = designDirs[shotKey].design;
+                    const saved = design.extensions.deerworks.framelessPlacements[source.planEntry.index];
+                    if (saved) saved.captureIds[source.lang] = captureId;
+                }
             }
             i++;
         }
@@ -603,18 +760,31 @@ async function serializeProject(record, meta) {
                 if (!imageLangs[dev].has(lang)) return;
                 const designInfo = designDirs[`${dev}/${i}`];
                 if (!designInfo) return;
-                // The capture for (shot, lang) was created in pass 3.
-                const captureEntry = Object.entries(docs).find(([rel, d]) =>
-                    rel.startsWith('Captures/') && d.extensions &&
-                    docExt(d).key === `${dev}/${i}/${lang}`);
-                if (!captureEntry) return;
+                let slotBindings = {};
+                const frameless = designInfo.design.extensions &&
+                    designInfo.design.extensions.deerworks &&
+                    designInfo.design.extensions.deerworks.framelessPlacements;
+                if (Array.isArray(frameless)) {
+                    for (const placementInfo of frameless) {
+                        if (placementInfo.captureIds && placementInfo.captureIds[lang]) {
+                            slotBindings[placementInfo.slotId] = placementInfo.captureIds[lang];
+                        }
+                    }
+                } else {
+                    // The capture for (shot, lang) was created in pass 3.
+                    const captureEntry = Object.entries(docs).find(([rel, d]) =>
+                        rel.startsWith('Captures/') && d.extensions &&
+                        docExt(d).key === `${dev}/${i}/${lang}`);
+                    if (captureEntry) slotBindings.main_screen = captureEntry[1].id;
+                }
+                if (!Object.keys(slotBindings).length) return;
                 const itemKey = `${dev}/${lang}/${i}`;
                 if (!map.itemIds[itemKey]) map.itemIds[itemKey] = ulid();
                 items.push({
                     id: map.itemIds[itemKey],
                     designRef: designInfo.design.id,
                     order: i,
-                    slotBindings: { main_screen: captureEntry[1].id },
+                    slotBindings,
                     extensions: { deerworks: { key: itemKey } }
                 });
             });
@@ -743,6 +913,7 @@ function deserializePackage(project, binaries) {
         currentLanguage: mx.currentLanguage || (index.set[0] ? index.set[0].locale : 'en-US'),
         defaultLocale: manifest.defaultLocale || 'en-US',
         projectLanguages: Object.keys(index.strings).sort(),
+        captures: [],
         defaults: clone(defaults) || {},
         name: mx.name || 'Project'
     };
@@ -772,6 +943,69 @@ function deserializePackage(project, binaries) {
             map.captureCapturedAt[cext.key] = cdoc.source.capturedAt;
         }
         return { dataURL: captureDataURL(cdoc), name: cext.name || null };
+    };
+
+    // Restore every frameless Capture slot. The Design's capture elements and
+    // SetItem.slotBindings remain the semantic source; the placement settings
+    // (exact scale/position/radius) are app-specific and live in extensions.
+    const addFramelessDevices = (shot, design, item, lang) => {
+        const dext = docExt(design);
+        const placements = dext.framelessPlacements;
+        if (!Array.isArray(placements) || !placements.length) return false;
+        if (!Array.isArray(shot.devices)) shot.devices = [];
+        for (let i = 0; i < placements.length; i++) {
+            const saved = placements[i];
+            if (!shot.devices[i]) {
+                shot.devices[i] = {
+                    id: saved.placementId || `restored_${design.id}_${i}`,
+                    deviceClass: saved.deviceClass || 'none',
+                    renderMode: saved.renderMode || 'plain',
+                    autoResolved: false,
+                    captures: {},
+                    screenshot: deepMerge(baseScreenshot, saved.screenshot || {}),
+                    popouts: clone(saved.popouts) || []
+                };
+            }
+            shot.devices[i].fullscreen = saved.fullscreen === true;
+            const captureId = item.slotBindings && item.slotBindings[saved.slotId];
+            if (!captureId) continue;
+            const captureEntry = index.capture.get(captureId);
+            if (!captureEntry) continue;
+            const cdoc = captureEntry.doc;
+            const cext = docExt(cdoc);
+            const dataURL = captureDataURL(cdoc);
+            if (!dataURL) continue;
+            shot.devices[i].captures[lang] = captureId;
+            if (cext.key) {
+                map.captureIds[cext.key] = cdoc.id;
+                map.captureHashes[cext.key] = cext.contentSha || cdoc.image.sha256;
+                map.captureCapturedAt[cext.key] = cdoc.source.capturedAt;
+            }
+            if (!record.captures.some(c => c.id === captureId)) {
+                const dir = captureDirOf(project, cdoc.id);
+                const bytes = dir ? bytesAt(`${dir}/${cdoc.image.path}`) : null;
+                const dims = bytes ? (engine.readImageDimensions(bytes) || {}) : {};
+                record.captures.push({
+                    id: captureId,
+                    lang,
+                    src: dataURL,
+                    name: cext.name || design.name,
+                    width: dims.width || 0,
+                    height: dims.height || 0
+                });
+            }
+            if (i === 0) {
+                shot.localizedImages[lang] = {
+                    src: dataURL,
+                    name: cext.name || design.name
+                };
+            }
+        }
+        if (shot.devices[0]) {
+            shot.screenshot = shot.devices[0].screenshot;
+            shot.popouts = shot.devices[0].popouts;
+        }
+        return true;
     };
 
     for (const set of index.set) {
@@ -805,6 +1039,7 @@ function deserializePackage(project, binaries) {
             if (existing && existing.dev === dev) {
                 // Merge this locale into the existing shot.
                 const shot = existing.shot;
+                addFramelessDevices(shot, design, item, lang);
                 const captured = boundCapture(item, lang);
                 if (captured && captured.dataURL) {
                     shot.localizedImages[lang] = { src: captured.dataURL, name: captured.name || design.name };
@@ -825,6 +1060,7 @@ function deserializePackage(project, binaries) {
                 popouts: clone(dext.popouts) || [],
                 overrides: dext.overrides ? clone(dext.overrides) : undefined
             };
+            addFramelessDevices(shot, design, item, lang);
 
             // The capture bound into the design's main slot.
             const captured = boundCapture(item, lang);
@@ -989,6 +1225,8 @@ function baseElementDefaults() {
         fontSize: 60,
         fontWeight: '600',
         fontColor: '#ffffff',
+        textAlign: 'center',
+        lineHeight: 1.05,
         italic: false,
         frame: 'none',
         frameColor: '#ffffff',

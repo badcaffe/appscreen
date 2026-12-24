@@ -1670,6 +1670,13 @@ function setup3DCanvasInteraction() {
         const onHandle = typeof window.__hitTestSelectionHandle === 'function' &&
             window.__hitTestSelectionHandle(e.clientX, e.clientY);
         if (onHandle) return;
+        // Screenshot-level text blocks also belong to app.js (they render
+        // above the device and drag via its mousedown path). Without this
+        // the press would be classified as "not on device" and start a
+        // canvas pan under the text block's own drag.
+        const onTextBlock = typeof window.__hitTestTextBlock === 'function' &&
+            window.__hitTestTextBlock(e.clientX, e.clientY);
+        if (onTextBlock) return;
         // Ctrl/⌘+drag always pans; a press on empty canvas (no device
         // under the pointer) pans too — the device only moves when the
         // press lands on it
@@ -1707,15 +1714,10 @@ function setup3DCanvasInteraction() {
 
     canvas.addEventListener('pointermove', (e) => {
         if (!isDragging3D || typeof state === 'undefined') return;
-        if (isPanningCanvas) {
-            // Ctrl/⌘+drag: pan the canvas view
-            window.appCanvasPanBy?.(e.clientX - lastMouseX, e.clientY - lastMouseY);
-            lastMouseX = e.clientX;
-            lastMouseY = e.clientY;
-            return;
-        }
-        if (!isDragging3D || typeof state === 'undefined') return;
-        // Don't move the screenshot while dragging an element
+        // Don't move the screenshot while dragging an element, and don't
+        // pan either — app.js owns the press the moment it marks an
+        // element drag (also covers an element/popout pressed OUTSIDE the
+        // device rect, where the pan branch would otherwise run below)
         const wrapper = document.getElementById('canvas-wrapper');
         if (wrapper && wrapper.classList.contains('element-dragging')) {
             isDragging3D = false;
@@ -1727,6 +1729,13 @@ function setup3DCanvasInteraction() {
             document.body.classList.remove('canvas-panning');
             document.getElementById('canvas-wrapper')?.classList.remove('device-dragging');
             canvas.style.cursor = '';
+            return;
+        }
+        if (isPanningCanvas) {
+            // Ctrl/⌘+drag: pan the canvas view
+            window.appCanvasPanBy?.(e.clientX - lastMouseX, e.clientY - lastMouseY);
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
             return;
         }
 

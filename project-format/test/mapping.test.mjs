@@ -96,6 +96,41 @@ test('deserialize restores the app record (round trip)', async () => {
     assert.ok(contractMap.projectId);
 });
 
+test('independent text-block positions round-trip through the package', async () => {
+    const w = loadSandbox();
+    const engine = w.DeerWorksEngine;
+    const mapping = w.ContractMapping;
+    const original = buildSampleRecord();
+    const shot0 = original.deviceGroups['iphone-di-large'].screenshots[0];
+    // Explicit per-block positions: percent of the canvas, block-centre
+    // anchored. They ride in extensions.deerworks.text (no schema change).
+    shot0.text.headlineX = 42.5;
+    shot0.text.headlineY = 18;
+    shot0.text.subheadlineX = 61.25;
+    shot0.text.subheadlineY = 83.5;
+
+    const { docs, binaries } = await mapping.serializeProject(original, { name: 'Demo', fileCreatedAt: '2026-12-13T00:00:00Z' });
+    const adapter = engine.createMemoryAdapter('mem', { ...docs, ...binaries });
+    const validated = await engine.validateProject('mem', adapter);
+    assert.deepEqual([...validated.errors], [], 'precondition: valid package');
+
+    const { record } = mapping.deserializePackage(validated.project, binaries);
+    const shot = record.deviceGroups['iphone-di-large'].screenshots[0];
+    assert.equal(shot.text.headlineX, 42.5);
+    assert.equal(shot.text.headlineY, 18);
+    assert.equal(shot.text.subheadlineX, 61.25);
+    assert.equal(shot.text.subheadlineY, 83.5);
+    // The approximate headline element frame centres on the explicit x/y.
+    const designDoc = Object.values(docs).find(d => d.elements &&
+        d.elements.some(e => e.id === 'headline'));
+    assert.ok(designDoc, 'design doc with headline element');
+    const headlineFrame = designDoc.elements.find(e => e.id === 'headline').frame;
+    assert.ok(headlineFrame, 'headline frame present');
+    assert.ok(Number.isFinite(headlineFrame.x) && Number.isFinite(headlineFrame.y),
+        'headline frame positioned');
+    assert.equal(record.name, 'Demo');
+});
+
 test('ULID stability: reserializing the restored record keeps the same ids', async () => {
     const w = loadSandbox();
     const engine = w.DeerWorksEngine;

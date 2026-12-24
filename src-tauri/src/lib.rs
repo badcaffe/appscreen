@@ -1,6 +1,149 @@
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{Emitter, Manager};
 
+#[cfg(target_os = "macos")]
+mod vision_ocr {
+    use std::ffi::{CStr, CString};
+    use std::os::raw::c_char;
+
+    unsafe extern "C" {
+        fn deerworks_vision_recognize_text(
+            bytes: *const u8,
+            length: usize,
+            languages_json: *const c_char,
+            out_json: *mut *mut c_char,
+            out_error: *mut *mut c_char,
+        ) -> i32;
+        fn deerworks_vision_detect_rectangles(
+            bytes: *const u8,
+            length: usize,
+            out_json: *mut *mut c_char,
+            out_error: *mut *mut c_char,
+        ) -> i32;
+        fn deerworks_vision_free_result(value: *mut c_char);
+    }
+
+    /// Run Apple Vision text recognition on an upright image. The browser
+    /// normalizes EXIF orientation before sending bytes to this bridge.
+    pub fn recognize(image_bytes: &[u8], languages: &[String]) -> Result<serde_json::Value, String> {
+        let languages_json = serde_json::to_string(languages).map_err(|e| e.to_string())?;
+        let languages_json = CString::new(languages_json).map_err(|e| e.to_string())?;
+        let mut out_json: *mut c_char = std::ptr::null_mut();
+        let mut out_error: *mut c_char = std::ptr::null_mut();
+        let code = unsafe {
+            deerworks_vision_recognize_text(
+                image_bytes.as_ptr(),
+                image_bytes.len(),
+                languages_json.as_ptr(),
+                &mut out_json,
+                &mut out_error,
+            )
+        };
+        let result = if code == 0 && !out_json.is_null() {
+            let bytes = unsafe { CStr::from_ptr(out_json) }.to_bytes();
+            serde_json::from_slice::<serde_json::Value>(bytes)
+                .map_err(|e| format!("Vision returned invalid JSON: {e}"))
+        } else if !out_error.is_null() {
+            Err(unsafe { CStr::from_ptr(out_error) }.to_string_lossy().into_owned())
+        } else {
+            Err("Apple Vision failed without an error message".to_string())
+        };
+        unsafe {
+            if !out_json.is_null() {
+                deerworks_vision_free_result(out_json);
+            }
+            if !out_error.is_null() {
+                deerworks_vision_free_result(out_error);
+            }
+        }
+        result
+    }
+
+    /// Return raw quadrilateral candidates. Device-registry filtering and
+    /// nested frame/screen selection are deliberately left to the editor.
+    pub fn detect_rectangles(image_bytes: &[u8]) -> Result<serde_json::Value, String> {
+        let mut out_json: *mut c_char = std::ptr::null_mut();
+        let mut out_error: *mut c_char = std::ptr::null_mut();
+        let code = unsafe {
+            deerworks_vision_detect_rectangles(
+                image_bytes.as_ptr(),
+                image_bytes.len(),
+                &mut out_json,
+                &mut out_error,
+            )
+        };
+        let result = if code == 0 && !out_json.is_null() {
+            let bytes = unsafe { CStr::from_ptr(out_json) }.to_bytes();
+            serde_json::from_slice::<serde_json::Value>(bytes)
+                .map_err(|e| format!("Vision returned invalid JSON: {e}"))
+        } else if !out_error.is_null() {
+            Err(unsafe { CStr::from_ptr(out_error) }.to_string_lossy().into_owned())
+        } else {
+            Err("Apple Vision failed without an error message".to_string())
+        };
+        unsafe {
+            if !out_json.is_null() {
+                deerworks_vision_free_result(out_json);
+            }
+            if !out_error.is_null() {
+                deerworks_vision_free_result(out_error);
+            }
+        }
+        result
+    }
+}
+
+/// Recognize promotion text with Apple Vision. This command is intentionally
+/// narrow: only image bytes + recognition languages go in, only line-level
+/// observations come out. All filtering, grouping and file placement remain
+/// in JavaScript and none of this working state is written to the project.
+#[tauri::command(async)]
+fn vision_recognize_text(
+    image_base64: String,
+    languages: Option<Vec<String>>,
+) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use base64::Engine as _;
+        let encoded = image_base64
+            .split_once(',')
+            .map(|(_, rest)| rest)
+            .unwrap_or(&image_base64);
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded.as_bytes())
+            .map_err(|e| format!("Invalid image data: {e}"))?;
+        let langs = languages.unwrap_or_else(|| vec!["en-US".to_string(), "zh-Hans".to_string()]);
+        vision_ocr::recognize(&bytes, &langs)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (image_base64, languages);
+        Err("Flattened screenshot decomposition is available on macOS only".to_string())
+    }
+}
+
+/// Find device-like screen candidates in the whole flattened image.
+#[tauri::command(async)]
+fn vision_detect_rectangles(image_base64: String) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use base64::Engine as _;
+        let encoded = image_base64
+            .split_once(',')
+            .map(|(_, rest)| rest)
+            .unwrap_or(&image_base64);
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded.as_bytes())
+            .map_err(|e| format!("Invalid image data: {e}"))?;
+        vision_ocr::detect_rectangles(&bytes)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = image_base64;
+        Err("Flattened screenshot decomposition is available on macOS only".to_string())
+    }
+}
+
 // Read the user's Apple App Store storefront (country/region) via
 // StoreKit. This is the region the AI availability policy is based on;
 // it may change over time, so it is queried on demand and never cached
@@ -1553,7 +1696,9 @@ pub fn run() {
             set_app_locale,
             set_native_theme,
             is_dev_build,
-            open_devtools_window
+            open_devtools_window,
+            vision_recognize_text,
+            vision_detect_rectangles
         ])
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

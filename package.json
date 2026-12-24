@@ -18,7 +18,7 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "test": "node --test project-format/test/*.test.mjs",
+    "test": "node --test project-format/test/*.test.mjs test/*.test.mjs",
     "test:contract": "node docs/design/DataContract/v1/validate-schema.mjs",
     "build:contract-engine": "node scripts/build-contract-engine.mjs"
   },
