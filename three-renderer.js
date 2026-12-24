@@ -509,7 +509,7 @@ function loadPhoneModel() {
 
                 // Refresh canvas now that model is loaded (needed for side previews too)
                 if (typeof updateCanvas === 'function') {
-                    updateCanvas();
+                    updateCanvas({ skipStateSave: true });
                 }
             }
 
@@ -604,7 +604,7 @@ function adoptModel(built, deviceType) {
         setThreeJSRotation(rotation3D.x, rotation3D.y, rotation3D.z);
     }
     if (typeof updateCanvas === 'function' && !window.suppressSwitchModelUpdate) {
-        updateCanvas();
+        updateCanvas({ skipStateSave: true });
     }
 }
 
@@ -668,7 +668,7 @@ function finishCrossFade() {
             updateScreenTexture();
         }
     }
-    if (typeof updateCanvas === 'function') updateCanvas();
+    if (typeof updateCanvas === 'function') updateCanvas({ skipStateSave: true });
 }
 
 function startCrossFade(oldPivot, built, deviceType, previousDeviceType) {
@@ -695,7 +695,7 @@ function startCrossFade(oldPivot, built, deviceType, previousDeviceType) {
         if (!st) return;
         const t = Math.min(1, (now - st.startedAt) / CROSS_FADE_MS);
         st.alpha = t * t * (3 - 2 * t); // smoothstep
-        if (typeof updateCanvas === 'function') updateCanvas();
+        if (typeof updateCanvas === 'function') updateCanvas({ skipStateSave: true });
         if (t < 1) {
             st.raf = requestAnimationFrame(step);
         } else {
@@ -890,6 +890,31 @@ function createRoundedScreenImage(image, cornerRadius, deviceType) {    const ca
     if (cutoutCfg.screenCutout) drawScreenCutout(ctx, w, h, cutoutCfg.screenCutout);
 
     return canvas;
+}
+
+// The rounded screenshot texture is expensive to build: createRoundedScreenImage
+// allocates a full 1320×2868 canvas and THREE then uploads it as a GPU texture.
+// Selection redraws use the same screenshot + corner radius + model, so reuse
+// the last texture instead of allocating/disposing a ~15MB canvas every frame
+// (that allocation churn caused periodic GC pauses during rapid selections).
+let _roundedScreenTexture = null;
+function getRoundedScreenTexture(image, cornerRadius, deviceType) {
+    const src = image && image.src;
+    const cached = _roundedScreenTexture;
+    if (cached && cached.image === image && cached.src === src &&
+        cached.cornerRadius === cornerRadius && cached.deviceType === deviceType) {
+        return cached.texture;
+    }
+    if (cached && cached.texture) {
+        try { cached.texture.dispose(); } catch (e) { /* ignore */ }
+    }
+    const roundedImage = createRoundedScreenImage(image, cornerRadius, deviceType);
+    const texture = new THREE.Texture(roundedImage);
+    texture.needsUpdate = true;
+    texture.encoding = THREE.sRGBEncoding;
+    texture.flipY = true;
+    _roundedScreenTexture = { image, src, cornerRadius, deviceType, texture };
+    return texture;
 }
 
 // Paint the physical display cutout (Dynamic Island / punch hole) over the
@@ -1162,8 +1187,14 @@ function renderThreeJSToCanvas(targetCanvas, width, height, deviceType, placemen
     // zoomed 3D layer is rendered at the same pixel density as the buffer
     // it is composited into (not a 1x layer stretched by ctx.scale(k)).
     const factor = Math.max(1, superFactor > 1 ? superFactor : threeRenderSupersample);
-    const oldSize = { width: 400, height: 700 };
-    threeRenderer.setSize(Math.round(dims.width * factor), Math.round(dims.height * factor));
+    // Keep the WebGL render target at its last size. Resizing back to the
+    // tiny default after every frame forced two GPU buffer reallocations per
+    // pointer frame (setSize measured ~20ms/frame on a phone drag).
+    const renderW = Math.round(dims.width * factor);
+    const renderH = Math.round(dims.height * factor);
+    if (threeRenderer.domElement.width !== renderW || threeRenderer.domElement.height !== renderH) {
+        threeRenderer.setSize(renderW, renderH);
+    }
     threeCamera.aspect = dims.width / dims.height;
     threeCamera.updateProjectionMatrix();
     threeCamera.updateMatrixWorld();
@@ -1186,10 +1217,10 @@ function renderThreeJSToCanvas(targetCanvas, width, height, deviceType, placemen
     if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(threeRenderer.domElement, 0, 0, dims.width, dims.height);
 
-    // Restore size, background, and model transforms
-    threeRenderer.setSize(oldSize.width, oldSize.height);
-    threeCamera.aspect = oldSize.width / oldSize.height;
-    threeCamera.updateProjectionMatrix();
+    // Restore background and model transforms. The renderer buffer and
+    // camera aspect stay at the last target: every render sets its own
+    // target size/aspect, and re-allocating the buffer per frame was the
+    // dominant drag cost.
     threeScene.background = originalBackground;
     phonePivot.position.copy(originalPosition);
     phonePivot.scale.copy(originalScale);
@@ -1258,7 +1289,7 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
             loadCachedPhoneModel(screenshotDeviceType).then(() => {
                 // Trigger a re-render once model is loaded
                 if (typeof updateCanvas === 'function') {
-                    updateCanvas();
+                    updateCanvas({ skipStateSave: true });
                 }
             });
             return;
@@ -1294,11 +1325,7 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
     const oldMaterial = screenPlaneToUse ? screenPlaneToUse.material : null;
     if (screenshotImage && screenPlaneToUse) {
         const cornerRadius = Math.round(screenshotImage.width * config.cornerRadiusFactor);
-        const roundedImage = createRoundedScreenImage(screenshotImage, cornerRadius, screenshotDeviceType);
-        const newTexture = new THREE.Texture(roundedImage);
-        newTexture.needsUpdate = true;
-        newTexture.encoding = THREE.sRGBEncoding;
-        newTexture.flipY = true;
+        const newTexture = getRoundedScreenTexture(screenshotImage, cornerRadius, screenshotDeviceType);
 
         const newMaterial = new THREE.MeshBasicMaterial({
             map: newTexture,
@@ -1312,6 +1339,7 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
             depthTest: !!config.screenDepthTest,
             depthWrite: false
         });
+        newMaterial.__deerSharedTexture = true;
         screenPlaneToUse.renderOrder = 10;
         screenPlaneToUse.material = newMaterial;
     } else if (screenPlaneToUse) {
@@ -1370,11 +1398,14 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
     // Temporarily resize renderer. Export/side previews are rendered with
     // 2x supersampling: 4x MSAA alone leaves visible steps on edges that are
     // nearly horizontal/vertical; the downsample adds the missing coverage.
-    const oldSize = { width: 400, height: 700 };
     // qualityFactor: 1 for the live preview loop, 2 (default) for exports
     // and side previews so nearly-horizontal edges keep their coverage
     const ssFactor = qualityFactor || 2;
-    threeRenderer.setSize(dims.width * ssFactor, dims.height * ssFactor);
+    const renderW = Math.round(dims.width * ssFactor);
+    const renderH = Math.round(dims.height * ssFactor);
+    if (threeRenderer.domElement.width !== renderW || threeRenderer.domElement.height !== renderH) {
+        threeRenderer.setSize(renderW, renderH);
+    }
     threeCamera.aspect = dims.width / dims.height;
     threeCamera.updateProjectionMatrix();
     threeCamera.updateMatrixWorld();
@@ -1400,10 +1431,9 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
     if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(threeRenderer.domElement, 0, 0, dims.width, dims.height);
 
-    // Restore everything
-    threeRenderer.setSize(oldSize.width, oldSize.height);
-    threeCamera.aspect = oldSize.width / oldSize.height;
-    threeCamera.updateProjectionMatrix();
+    // Restore scene/model state; keep the renderer at its last target size
+    // (see renderThreeJSToCanvas) to avoid re-allocating the WebGL buffer
+    // on every drag frame.
     threeScene.background = originalBackground;
     pivotToUse.position.copy(originalPosition);
     pivotToUse.scale.copy(originalScale);
@@ -1413,7 +1443,11 @@ function renderThreeJSForScreenshot(targetCanvas, width, height, screenshotIndex
     if (oldMaterial && screenPlaneToUse) {
         // Dispose the temporary material
         if (screenPlaneToUse.material !== oldMaterial) {
-            screenPlaneToUse.material.map?.dispose();
+            // getRoundedScreenTexture reuses its texture across frames; only
+            // per-call (blank-screen) materials own their map.
+            if (!screenPlaneToUse.material.__deerSharedTexture) {
+                screenPlaneToUse.material.map?.dispose();
+            }
             screenPlaneToUse.material.dispose();
         }
         screenPlaneToUse.material = oldMaterial;
@@ -1503,6 +1537,10 @@ function updateThreeJSBackground() {
 function disposeThreeJS() {
     if (screenTexture) {
         screenTexture.dispose();
+    }
+    if (_roundedScreenTexture && _roundedScreenTexture.texture) {
+        try { _roundedScreenTexture.texture.dispose(); } catch (e) { /* ignore */ }
+        _roundedScreenTexture = null;
     }
     if (threeRenderer) {
         threeRenderer.dispose();
@@ -1843,7 +1881,7 @@ function setup3DCanvasInteraction() {
             // app.js restores the hover cursor on the next mousemove
             canvas.style.cursor = '';
             // Redraw so the snapped position and guides take effect
-            if (typeof updateCanvas === 'function') updateCanvas();
+            if (typeof updateCanvas === 'function') updateCanvas({ skipStateSave: true });
         }
     };
     canvas.addEventListener('pointerup', endCanvasDrag);

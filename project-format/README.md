@@ -62,7 +62,9 @@ npm run test:contract                             # 仅 Schema strict 编译检�
   + `contract-mapping.js` 以 classic script 接入 index.html;引擎纯逻辑通过 **fs 适配器**
   (`src/adapters/{node-fs,memory-fs,tauri-fs}.mjs`)在 Node 测试与 WKWebView 下共用同一实现。
 - Rust 侧新增 `list_dir / path_is_file / path_kind / canonicalize_path / read_package_tree /
-  write_package_tree / remove_path / rename_path`(lib.rs,root 包含性检查,逐文件 tmp+rename 原子写)。
+  list_package_tree / write_package_tree / remove_path / rename_path`(lib.rs,root 包含性检查,逐文件
+  tmp+rename 原子写)。`write_package_tree` 与 `read_package_tree` 走 async + `spawn_blocking`,
+  不在 Tauri 主线程做 base64/文件 IO;保存查 stale 文件只用 `list_package_tree` 列路径,不读内容。
 - 保存链(app.js `writeProjectFileToDisk`):映射器序列化 → **校验门**(内存适配器跑完整
   validateProject,失败弹诊断面板且**拒绝写盘**)→ `write_package_tree` → 废弃 Captures/Assets 目录清理
   → `contractMap`(稳定 ULID)随记录持久化;legacy 单文件首次保存自动改名 `.legacy` 并原路径建包。

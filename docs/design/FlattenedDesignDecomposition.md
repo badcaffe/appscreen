@@ -112,6 +112,11 @@ original design left room for interpretation.
   own top/left axes: when a phone frame has an outer bezel and an inner screen
   edge, the inner screen edge is selected. Their corner radius uses the
   device-class estimate until the user adjusts it.
+  When a rectangular Capture is manually resized (for example the top edge is
+  raised after detection), the corner radius is measured again against the
+  new bounds so the rounded crop mask still matches the visible screen corner.
+  A radius set with the slider is treated as a manual override and is kept
+  across later resizes.
   A screen clipped by one image edge (its visible box no longer matches a
   device aspect) is extended using the whole image's aspect ratio, and pixels
   outside the source image are filled neutral gray in the extracted Capture.

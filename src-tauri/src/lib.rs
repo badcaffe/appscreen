@@ -979,7 +979,15 @@ struct PackageFileEntry {
 
 /// Walk a package directory and return every file (rel path + base64).
 #[tauri::command]
-fn read_package_tree(root: String) -> Result<Vec<PackageFileEntry>, String> {
+async fn read_package_tree(root: String) -> Result<Vec<PackageFileEntry>, String> {
+    // Reading and base64-encoding a full package is CPU/IO-heavy; keep it
+    // off the Tauri main thread too (used when opening a project).
+    tauri::async_runtime::spawn_blocking(move || read_package_tree_sync(root))
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+}
+
+fn read_package_tree_sync(root: String) -> Result<Vec<PackageFileEntry>, String> {
     use base64::Engine as _;
     let root_path = std::path::PathBuf::from(&root);
     if !root_path.is_dir() {
@@ -1034,7 +1042,17 @@ struct PackageFileIn {
 /// needed. Every file is written atomically (tmp + rename). Existing files
 /// are overwritten; nothing else is touched.
 #[tauri::command]
-fn write_package_tree(root: String, files: Vec<PackageFileIn>) -> Result<(), String> {
+async fn write_package_tree(root: String, files: Vec<PackageFileIn>) -> Result<(), String> {
+    // Async + spawn_blocking: a synchronous Tauri command runs on the main
+    // thread. Decoding the base64 payloads and writing the files there
+    // stalled clicks/paint while an autosave was running. Do the file work
+    // on a blocking worker instead of the UI thread.
+    tauri::async_runtime::spawn_blocking(move || write_package_tree_sync(root, files))
+        .await
+        .map_err(|e| format!("task failed: {e}"))?
+}
+
+fn write_package_tree_sync(root: String, files: Vec<PackageFileIn>) -> Result<(), String> {
     use base64::Engine as _;
     let root_path = std::path::PathBuf::from(&root);
     std::fs::create_dir_all(&root_path).map_err(|e| e.to_string())?;
@@ -1055,6 +1073,40 @@ fn write_package_tree(root: String, files: Vec<PackageFileIn>) -> Result<(), Str
         })?;
     }
     Ok(())
+}
+
+/// List every file path in a package without reading or base64-encoding any
+/// contents. Saving only needs this to find stale contract files; the old
+/// `read_package_tree` path loaded and serialized the whole multi-hundred-MB
+/// package (plus another base64 copy) on the main thread just to get paths.
+#[tauri::command]
+fn list_package_tree(root: String) -> Result<Vec<String>, String> {
+    fn walk(dir: &std::path::Path, rel: &str, out: &mut Vec<String>) -> Result<(), String> {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let child_rel = if rel.is_empty() { name } else { format!("{}/{}", rel, name) };
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, &child_rel, out)?;
+            } else if path.is_file() {
+                out.push(child_rel);
+            }
+        }
+        Ok(())
+    }
+
+    let root_path = std::path::PathBuf::from(&root);
+    if !root_path.is_dir() {
+        return Err(format!("not a directory: {}", root));
+    }
+    let mut out = Vec::new();
+    walk(&root_path, "", &mut out)?;
+    Ok(out)
 }
 
 /// Remove a file or directory inside the package root.
@@ -1688,6 +1740,7 @@ pub fn run() {
             probe_save_location,
             file_meta,
             read_package_tree,
+            list_package_tree,
             write_package_tree,
             remove_path,
             rename_path,

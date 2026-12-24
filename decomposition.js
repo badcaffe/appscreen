@@ -458,6 +458,45 @@
 
         for (const capture of session.captures) drawCaptureOverlay(ctx, capture);
 
+        // Aspect-snap guide: while an edge drag is locked onto the source
+        // image's own aspect ratio, mark that edge (even outside the image)
+        // and label the device proportions it reconstructs.
+        if (session.aspectSnap) {
+            const snap = session.aspectSnap;
+            const r = snap.rect;
+            const px2 = 1 / Math.max(session.displayScale, 0.0001);
+            ctx.save();
+            ctx.strokeStyle = '#30d158';
+            ctx.fillStyle = '#30d158';
+            ctx.lineWidth = 1.5 * px2;
+            ctx.setLineDash([6 * px2, 4 * px2]);
+            ctx.font = `600 ${12 * px2}px -apple-system, BlinkMacSystemFont, sans-serif`;
+            if (snap.handleName === 'n' || snap.handleName === 's') {
+                const y = snap.handleName === 'n' ? r.y : r.y + r.height;
+                ctx.beginPath();
+                ctx.moveTo(r.x, y);
+                ctx.lineTo(r.x + r.width, y);
+                ctx.stroke();
+                ctx.textBaseline = 'middle';
+                ctx.fillText(snap.label, r.x, snap.handleName === 'n'
+                    ? y - 10 * px2
+                    : y + 10 * px2);
+            } else {
+                const x = snap.handleName === 'w' ? r.x : r.x + r.width;
+                ctx.beginPath();
+                ctx.moveTo(x, r.y);
+                ctx.lineTo(x, r.y + r.height);
+                ctx.stroke();
+                ctx.textBaseline = 'top';
+                ctx.textAlign = snap.handleName === 'w' ? 'left' : 'right';
+                ctx.fillText(snap.label, snap.handleName === 'w'
+                    ? x + 10 * px2
+                    : x - 10 * px2, r.y);
+                ctx.textAlign = 'left';
+            }
+            ctx.restore();
+        }
+
         if (session.drag && (session.drag.mode === 'draw-rect' || session.drag.mode === 'draw-text')) {
             const r = Core.normalizeRect(session.drag.start, session.drag.current);
             ctx.save();
@@ -682,8 +721,89 @@
         return { x: left, y: top, width: right - left, height: bottom - top };
     }
 
+    // ---------------------------------------------------------------
+    // Aspect snap: while an edge handle drags, the frame snapping to the
+    // SOURCE IMAGE's own aspect ratio completes a device that the image
+    // boundary had cropped — the guide marks where the cropped edge
+    // "should" be, even outside the source image. Only the dragged edge
+    // moves; the other three frame lines stay put.
+    // ---------------------------------------------------------------
+    const ASPECT_SNAP_TOLERANCE_PX = 10;
+
+    function aspectSnapDeviceInfo(ratio) {
+        const dims = (typeof deviceDimensions !== 'undefined') ? deviceDimensions : {};
+        let best = null;
+        for (const [key, value] of Object.entries(dims)) {
+            if (!value || !value.width || !value.height || key === 'custom') continue;
+            const deviceRatio = Math.min(value.width, value.height) /
+                Math.max(value.width, value.height);
+            const diff = Math.abs(deviceRatio - ratio);
+            if (!best || diff < best.diff) {
+                best = {
+                    diff,
+                    label: (typeof PLACEABLE_LABELS !== 'undefined' && PLACEABLE_LABELS[key]) ||
+                        (typeof DEVICE_NAMES !== 'undefined' && DEVICE_NAMES[key]) || key
+                };
+            }
+        }
+        return best;
+    }
+
+    function applyAspectSnap(capture, handleName) {
+        session.aspectSnap = null;
+        // Corner handles move two axes at once — an aspect match has no
+        // unique target there, so only the four edge handles snap.
+        if (!['n', 's', 'e', 'w'].includes(handleName)) return;
+        if (!(session.width > 0) || !(session.height > 0)) return;
+        const rect = capture.rect;
+        const wb = workBounds();
+        const tolerance = ASPECT_SNAP_TOLERANCE_PX / Math.max(session.displayScale, 0.0001);
+        const currentEdge = { n: rect.y, s: rect.y + rect.height,
+            w: rect.x, e: rect.x + rect.width }[handleName];
+        let snapped = null;
+        let edge = 0;
+        if (handleName === 'n' || handleName === 's') {
+            // Match the frame's height/width to the image's height/width;
+            // the opposite horizontal edge stays fixed
+            const target = handleName === 'n'
+                ? rect.y + rect.height - rect.width * (session.height / session.width)
+                : rect.y + rect.width * (session.height / session.width);
+            if (target < wb.top || target > wb.bottom) return;
+            if (Math.abs(currentEdge - target) > tolerance) return;
+            snapped = {
+                x: rect.x, width: rect.width,
+                y: handleName === 'n' ? target : rect.y,
+                height: handleName === 'n' ? rect.y + rect.height - target : target - rect.y
+            };
+            edge = target;
+        } else {
+            const target = handleName === 'w'
+                ? rect.x + rect.width - rect.height * (session.width / session.height)
+                : rect.x + rect.height * (session.width / session.height);
+            if (target < wb.left || target > wb.right) return;
+            if (Math.abs(currentEdge - target) > tolerance) return;
+            snapped = {
+                y: rect.y, height: rect.height,
+                x: handleName === 'w' ? target : rect.x,
+                width: handleName === 'w' ? rect.x + rect.width - target : target - rect.x
+            };
+            edge = target;
+        }
+        if (snapped.width < 6 || snapped.height < 6) return;
+        capture.rect = snapped;
+        // Label the device whose screen proportions the matched ratio
+        // reconstructs; fall back to the plain ratio when nothing matches.
+        const frameRatio = Math.min(snapped.width, snapped.height) /
+            Math.max(snapped.width, snapped.height);
+        const device = aspectSnapDeviceInfo(frameRatio);
+        const label = device && device.diff <= 0.002 ? device.label
+            : `${Math.round(session.width)} : ${Math.round(session.height)}`;
+        session.aspectSnap = { handleName, rect: snapped, edge, label };
+    }
+
     function onPointerDown(event) {
         if (!session.img || session.busy || event.button !== 0) return;
+        session.aspectSnap = null;
         event.preventDefault();
         dom['decomposition-canvas'].focus();
         try { dom['decomposition-canvas'].setPointerCapture(event.pointerId); } catch (e) { /* noop */ }
@@ -763,6 +883,9 @@
         if (!session.drag) return;
         event.preventDefault();
         const drag = session.drag;
+        // Recomputed per move in the rect-resize branch below; cleared here
+        // so pan/draw/move/quad drags never leave a stale guide behind
+        session.aspectSnap = null;
         if (drag.mode === 'pan') {
             const scroll = dom['decomposition-canvas-scroll'];
             scroll.scrollLeft = drag.startScrollLeft - (event.clientX - drag.startClientX);
@@ -805,6 +928,7 @@
             capture.rect = Core.boundsOfPoints(capture.points);
         } else if (capture.kind === 'rect' && drag.handle.type === 'rect') {
             capture.rect = resizeRect(drag.startRect, drag.handle.name, dx, dy);
+            applyAspectSnap(capture, drag.handle.name);
             capture.points = Core.rectPoints(capture.rect);
         }
         redraw();
@@ -814,6 +938,7 @@
         const drag = session.drag;
         if (!drag) return;
         session.drag = null;
+        session.aspectSnap = null;
         try { dom['decomposition-canvas'].releasePointerCapture(event.pointerId); } catch (e) { /* noop */ }
         if (drag.mode === 'pan') {
             dom['decomposition-canvas-scroll'].classList.remove('panning');
@@ -825,7 +950,10 @@
             const rect = Core.normalizeRect(drag.start, point);
             if (rect.width >= 6 && rect.height >= 6) {
                 if (drag.mode === 'draw-rect') {
-                    newCapture(rect, 'rect');
+                    const capture = newCapture(rect, 'rect');
+                    if (refitCaptureCornerRadius(capture)) {
+                        capture.thumb = makeCaptureThumbnail(capture);
+                    }
                     setStatus(T('Capture marked. Set a corner radius if the screen has rounded corners.'));
                     session.activePanel = 'captures';
                     refreshAll();
@@ -837,7 +965,14 @@
             }
         } else {
             const capture = session.captures.find(c => c.id === drag.captureId);
-            if (capture) capture.thumb = makeCaptureThumbnail(capture);
+            if (capture) {
+                // The automatic radius was measured for the detection-time
+                // bounds. After the user moves a handle (e.g. correcting the
+                // top edge), re-fit the rounding to the NEW bounds before
+                // rebuilding the preview thumbnail.
+                if (drag.mode === 'resize') refitCaptureCornerRadius(capture);
+                capture.thumb = makeCaptureThumbnail(capture);
+            }
             refreshRelations();
             renderCaptureList();
             if (session.activePanel === 'text') renderTextPanel();
@@ -905,6 +1040,7 @@
         if (!capture) return;
         const max = Math.min(capture.rect.width, capture.rect.height) / 2;
         capture.cornerRadius = clamp(Number.isFinite(value) ? value : 0, 0, Math.max(0, max));
+        capture.cornerRadiusManual = true;
         redraw();
         clearTimeout(_captureThumbTimer);
         _captureThumbTimer = setTimeout(() => {
@@ -914,6 +1050,20 @@
                 `[data-capture-id="${capture.id}"] .decomposition-capture-thumb`);
             if (thumb && capture.thumb) thumb.src = capture.thumb;
         }, 140);
+    }
+
+    function refitCaptureCornerRadius(capture) {
+        if (!capture || capture.kind !== 'rect' || capture.cornerRadiusManual || !session.colorData) return false;
+        const candidate = {
+            bounds: capture.rect,
+            aspect: capture.rect.width / Math.max(1, capture.rect.height)
+        };
+        const fallback = Core.suggestScreenCornerRadius(candidate, deviceDimensions);
+        const measured = Core.measureScreenCornerRadius(
+            candidate, session.colorData.imageData, session.colorData.scale, fallback);
+        if (!Number.isFinite(measured) || Math.abs(measured - capture.cornerRadius) < 0.5) return false;
+        capture.cornerRadius = measured;
+        return true;
     }
 
     // ---------------------------------------------------------------
@@ -2095,6 +2245,7 @@
         canvas.addEventListener('pointerup', onPointerUp);
         canvas.addEventListener('pointercancel', () => {
             session.drag = null;
+            session.aspectSnap = null;
             dom['decomposition-canvas-scroll'].classList.remove('panning');
             document.body.classList.remove('decomposition-panning');
             redraw();

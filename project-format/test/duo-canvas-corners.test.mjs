@@ -47,6 +47,23 @@ const placementCaptureDuoShape = new Function(
     extractFunction(appSource, 'placementCaptureDuoShape') + '\nreturn placementCaptureDuoShape;'
 )();
 
+const isDuoFoldedThumbSize = new Function(
+    extractFunction(appSource, 'isDuoFoldedThumbSize') + '\nreturn isDuoFoldedThumbSize;'
+)();
+
+const shotCaptureLooksFoldedDuo = new Function(
+    'getCaptureById', 'isDuoFoldedThumbSize',
+    extractFunction(appSource, 'shotCaptureLooksFoldedDuo') + '\nreturn shotCaptureLooksFoldedDuo;'
+)((id) => testCaptures.find((c) => c.id === id), isDuoFoldedThumbSize);
+let testCaptures = [];
+
+const materializeDuoFoldStatesFactory = new Function(
+    'state', 'getDuoFoldedForShot', 'shotCaptureLooksFoldedDuo',
+    extractFunction(appSource, 'materializeDuoFoldStates') + '\nreturn materializeDuoFoldStates;'
+);
+const materializeDuoFoldStates = (state, getDuoFoldedForShot, shotCaptureLooksFoldedDuo) =>
+    materializeDuoFoldStatesFactory(state, getDuoFoldedForShot, shotCaptureLooksFoldedDuo)();
+
 test('Duo folded portrait canvas keeps two small + two large corners', () => {
     const radii = canvasCornerRadii('iphone-duo', { width: 1398, height: 2034 });
     assert.deepEqual(radii, [SMALL, BIG, BIG, SMALL]);
@@ -98,6 +115,42 @@ test('frameless Duo captures get the real Duo screen shape in both fold states',
     // Other sizes / real device placements keep the user's cornerRadius.
     assert.equal(placementCaptureDuoShape({ deviceClass: 'none' }, { naturalWidth: 1320, naturalHeight: 2868 }), null);
     assert.equal(placementCaptureDuoShape({ deviceClass: 'iphone-duo' }, { naturalWidth: 2853, naturalHeight: 2007 }), null);
+});
+
+test('frameless Duo placements infer folded from their capture-pool dimensions', () => {
+    testCaptures = [
+        { id: 'folded', width: 1398, height: 2034 },
+        { id: 'unfolded', width: 2853, height: 2007 }
+    ];
+    const shotWithCapture = (id) => ({
+        devices: [{ deviceClass: 'none', captures: { 'en-US': id } }],
+        localizedImages: {}
+    });
+    assert.equal(shotCaptureLooksFoldedDuo(shotWithCapture('folded')), true);
+    assert.equal(shotCaptureLooksFoldedDuo(shotWithCapture('unfolded')), false);
+});
+
+test('stale Duo folded=false values are healed without overriding a landscape choice', () => {
+    const shots = [
+        { duoFolded: false, orientation: 'portrait', foldedCapture: true },
+        { duoFolded: false, orientation: 'landscape', foldedCapture: true },
+        { duoFolded: false, orientation: 'portrait', foldedCapture: false },
+        { duoFolded: undefined, orientation: 'portrait', foldedCapture: true }
+    ];
+    const state = { deviceGroups: { 'iphone-duo': { screenshots: shots } } };
+    materializeDuoFoldStates(
+        state,
+        (shot) => !!shot.foldedCapture,
+        (shot) => !!shot.foldedCapture
+    );
+    assert.deepEqual(shots.map((s) => s.duoFolded), [true, false, false, true]);
+});
+
+test('an explicit group Duo choice is not auto-healed', () => {
+    const shots = [{ duoFolded: false, orientation: 'portrait', foldedCapture: true }];
+    const state = { deviceGroups: { 'iphone-duo': { duoFolded: false, screenshots: shots } } };
+    materializeDuoFoldStates(state, () => true, () => true);
+    assert.equal(shots[0].duoFolded, false);
 });
 
 test('unfolded Duo screen shape is four equal corners (not the folded silhouette)', () => {

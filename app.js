@@ -128,6 +128,12 @@ const state = {
 };
 
 const baseTextDefaults = JSON.parse(JSON.stringify(state.defaults.text));
+// getText() runs on every hover hit-test (via getTextBlockRects), often many
+// times per mouse move. Remember which objects have already been normalized
+// so the fast path can return the same object instead of deep-cloning all
+// text settings with JSON on every read. New/imported/cloned objects still
+// go through the full normalization once.
+const _normalizedTextSettings = new WeakSet();
 
 // Runtime-only state (not persisted)
 let selectedElementId = null;
@@ -361,6 +367,7 @@ function getEffectiveLayout(text, lang) {
 }
 
 function normalizeTextSettings(text) {
+    if (text && typeof text === 'object' && _normalizedTextSettings.has(text)) return text;
     const merged = JSON.parse(JSON.stringify(baseTextDefaults));
     if (text) {
         Object.assign(merged, text);
@@ -385,6 +392,7 @@ function normalizeTextSettings(text) {
         getTextLanguageSettings(merged, lang);
     });
 
+    _normalizedTextSettings.add(merged);
     return merged;
 }
 
@@ -470,7 +478,7 @@ async function loadDeviceFrameManifest() {
             byPath[f.frame.split('/').pop()] = f;
         });
         deviceFrameMetaByPath = byPath;
-        if (typeof updateCanvas === 'function') updateCanvas();
+        if (typeof updateCanvas === 'function') updateCanvas({ skipStateSave: true });
     } catch (e) {
         console.warn('device frame manifest unavailable:', e);
     }
@@ -490,7 +498,7 @@ function getDeviceFrameImg(path) {
     if (!img) {
         img = new Image();
         img.onload = () => {
-            if (typeof updateCanvas === 'function') updateCanvas();
+            if (typeof updateCanvas === 'function') updateCanvas({ skipStateSave: true });
             scheduleThumbnailRefresh(false);
         };
         img.src = path;
@@ -2555,6 +2563,7 @@ let _gridUnit = 16; // content-px spacing of the workspace dot grid
 let _thumbRefreshTimer = null;
 let _thumbRefreshSelectedOnly = false;
 let _selectionOverlayRaf = 0;
+let _selectionOverlayDrawing = false;
 const previewStrip = document.querySelector('.preview-strip');
 const canvasWrapper = document.getElementById('canvas-wrapper');
 
@@ -2764,7 +2773,149 @@ function decodeBase64ToText(b64) {
     return new TextDecoder().decode(decodeBase64ToBytes(b64));
 }
 
+// .deer package saves: ContractMapping.serializeProject + validation + base64
+// building run in a worker instead of blocking the UI for hundreds of ms.
+let _deerSaveWorker = null;
+let _deerSaveWorkerBroken = false;
+let _deerSaveWait = null;
+let _deerSaveJobSeq = 0;
+
+function getDeerSaveWorker() {
+    if (typeof Worker !== 'function' || _deerSaveWorkerBroken) return null;
+    if (_deerSaveWorker) return _deerSaveWorker;
+    try {
+        const worker = new Worker('deer-save-worker.js');
+        worker.onmessage = (event) => {
+            const msg = event.data || {};
+            const waiter = _deerSaveWait;
+            if (!waiter || waiter.id !== msg.id) return;
+            _deerSaveWait = null;
+            if (msg.type === 'deer-error') {
+                const err = new Error(msg.message || 'Deer package save failed');
+                err.validation = !!msg.validation;
+                err.errors = msg.errors || [];
+                err.warnings = msg.warnings || [];
+                waiter.reject(err);
+            } else {
+                waiter.resolve(msg);
+            }
+        };
+        worker.onerror = (event) => {
+            _deerSaveWorkerBroken = true;
+            _deerSaveWorker = null;
+            const waiter = _deerSaveWait;
+            _deerSaveWait = null;
+            if (waiter) waiter.reject(new Error(event.message || 'Deer package save worker failed'));
+            console.error('Deer package save worker failed:', event.message || event);
+        };
+        _deerSaveWorker = worker;
+        return worker;
+    } catch (e) {
+        _deerSaveWorkerBroken = true;
+        console.error('Deer package save worker unavailable:', e);
+        return null;
+    }
+}
+
+function deerWorkerRequest(worker, msg) {
+    return new Promise((resolve, reject) => {
+        _deerSaveWait = { id: msg.id, resolve, reject };
+        worker.postMessage(msg);
+    });
+}
+
 async function writeProjectFileToDisk() {
+    const meta = getProjectMeta();
+    if (!meta?.filePath || !window.__TAURI__) return false;
+    if (!contractEngineAvailable()) return writeProjectFileToDiskLegacy();
+    const worker = getDeerSaveWorker();
+    if (!worker) return writeProjectFileToDiskLegacy();
+
+    const t0 = performance.now();
+    const prevGalleryKey = galleryProjectKey();
+    const id = ++_deerSaveJobSeq;
+    let ready;
+    try {
+        ready = await deerWorkerRequest(worker, {
+            type: 'serialize', id, projectId: currentProjectId,
+            meta: { name: meta.name, fileCreatedAt: meta.fileCreatedAt }
+        });
+    } catch (e) {
+        if (e.validation) {
+            await showContractDiagnostics(
+                t('Contract validation failed — the project was not saved'), e.errors || [], e.warnings || []);
+            return false;
+        }
+        throw e;
+    }
+
+    const contractMap = ready.contractMap;
+    // A brand-new project gets its stable contract id on its first save;
+    // move any locally stored gallery list onto that new key.
+    if (typeof adoptGalleryProjectKey === 'function') adoptGalleryProjectKey(prevGalleryKey, contractMap.projectId);
+    // Live-state propagation is critical: saveState() rebuilds the IndexedDB
+    // record from `state`, so a null state.contractMap would clobber the map
+    // above and the NEXT save would reallocate every ULID (orphaning docs).
+    if (currentProjectId === ready.projectId) state.contractMap = contractMap;
+
+    const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+
+    // Legacy single-file binding: retire the file and convert in place so
+    // the same path remains the project identity.
+    try {
+        const kind = await invoke('path_kind', { path: meta.filePath });
+        if (kind === 'file') {
+            const backup = meta.filePath + '.legacy';
+            await invoke('rename_path', { from: meta.filePath, to: backup });
+            showAppAlert(t('Converted the legacy project file to a .deer package.'), 'success');
+        }
+    } catch (e) {
+        console.warn('legacy conversion check failed:', e);
+    }
+
+    // Full sync: the package mirrors THIS save exactly. Contract files left
+    // over from earlier saves are removed after all new files are written.
+    const nextRels = new Set(ready.rels || []);
+    let staleRels = [];
+    try {
+        const existing = await invoke('list_package_tree', { root: meta.filePath });
+        const contractRoots = ['Designs/', 'Captures/', 'Assets/', 'Localizations/', 'ScreenshotSets/', 'Typography/'];
+        staleRels = existing
+            .filter(rel => !nextRels.has(rel) &&
+                (contractRoots.some(r => rel.startsWith(r)) || rel === 'manifest.json'));
+    } catch (e) { /* package does not exist yet (first save / legacy conversion) */ }
+
+    // Pull small batches from the worker and await each Tauri write. The
+    // awaits give input/paint tasks a chance between batches; serialization
+    // and validation (the expensive CPU work) already ran off-thread.
+    let done = ready.fileCount === 0;
+    while (!done) {
+        const batch = await deerWorkerRequest(worker, { type: 'next', id });
+        if (batch.files && batch.files.length) {
+            await invoke('write_package_tree', { root: meta.filePath, files: batch.files });
+        }
+        done = !!batch.done;
+    }
+    for (const rel of staleRels) {
+        try { await invoke('remove_path', { root: meta.filePath, rel }); } catch (e) { /* keep going */ }
+    }
+    // Prune now-empty Localizations locale dirs.
+    for (const rel of staleRels) {
+        if (rel.startsWith('Localizations/')) {
+            const localeDir = rel.split('/').slice(0, 2).join('/');
+            try { await invoke('remove_path', { root: meta.filePath, rel: localeDir }); } catch (e) { /* non-empty or gone */ }
+        }
+    }
+
+    // Persist the contract map (stable ULIDs) with the record — the worker
+    // holds the snapshot it serialized, so this is another off-thread put.
+    await deerWorkerRequest(worker, { type: 'finalize', id });
+
+    console.log(`package saved: ${ready.fileCount} files in ${Math.round(performance.now() - t0)}ms`);
+    return true;
+}
+
+async function writeProjectFileToDiskLegacy() {
     const meta = getProjectMeta();
     if (!meta?.filePath || !window.__TAURI__) return false;
     const record = await loadCurrentRecord();
@@ -2831,10 +2982,9 @@ async function writeProjectFileToDisk() {
     const nextRels = new Set(files.map(f => f.relPath));
     let staleRels = [];
     try {
-        const existing = await invoke('read_package_tree', { root: meta.filePath });
+        const existing = await invoke('list_package_tree', { root: meta.filePath });
         const contractRoots = ['Designs/', 'Captures/', 'Assets/', 'Localizations/', 'ScreenshotSets/', 'Typography/'];
         staleRels = existing
-            .map(e => e.relPath)
             .filter(rel => !nextRels.has(rel) &&
                 (contractRoots.some(r => rel.startsWith(r)) || rel === 'manifest.json'));
     } catch (e) { /* package does not exist yet (first save / legacy conversion) */ }
@@ -2871,6 +3021,9 @@ function scheduleProjectFileSave() {
         if (_fileSaveInFlight) { _fileSaveQueued = true; return; }
         _fileSaveInFlight = true;
         try {
+            // The project package is serialized from the IndexedDB record;
+            // wait for a chunked async state write to commit first.
+            await _lastStateSavePromise;
             await writeProjectFileToDisk();
         } catch (e) {
             console.error('Auto-save to project package failed:', e);
@@ -5471,6 +5624,10 @@ function setGalleryMode(on) {
         const pv = document.getElementById('preview-popover');
         if (pv && pv.classList.contains('open')) document.getElementById('preview-popover-close')?.click();
         document.getElementById('zoom-preset-menu')?.classList.remove('open');
+        // The selection SVG is a body-level fixed overlay (outside
+        // .canvas-area), so the gallery-mode CSS cannot hide it — WebKit
+        // would keep painting its stale viewBox over the Gallery.
+        hideCanvasSelectionOverlay();
         if (typeof updatePanelHeader === 'function') updatePanelHeader(gallerySubpage);
         // The grid was rendered while hidden (clientWidth 0), so apply the
         // cell geometry now that the page is visible.
@@ -6184,7 +6341,9 @@ function isDuoFoldedThumbSize(w, h) {
 function shotCaptureLooksFoldedDuo(shot) {
     if (!shot) return false;
     for (const d of (shot.devices || [])) {
-        if (d.deviceClass !== 'iphone-duo') continue;
+        // Frameless (including Decomposer) placements no longer have
+        // deviceClass 'iphone-duo', but they still reference the same Duo
+        // captures. Check their capture IDs too so the fold state isn't lost.
         for (const cid of Object.values(d.captures || {})) {
             const cap = getCaptureById(cid);
             const w = cap?.width || cap?.image?.width || 0;
@@ -6225,7 +6384,17 @@ function materializeDuoFoldStates() {
     for (const [dev, group] of Object.entries(state.deviceGroups || {})) {
         if (dev !== 'iphone-duo') continue;
         for (const shot of (group.screenshots || [])) {
-            if (typeof shot.duoFolded !== 'boolean') shot.duoFolded = getDuoFoldedForShot(shot);
+            if (typeof shot.duoFolded !== 'boolean') {
+                shot.duoFolded = getDuoFoldedForShot(shot);
+            } else if (shot.duoFolded === false && typeof group.duoFolded !== 'boolean' &&
+                shot.orientation !== 'landscape' &&
+                shotCaptureLooksFoldedDuo(shot)) {
+                // Older builds persisted false before the image onload made
+                // capture-size inference possible. A deliberate Unfolded
+                // choice sets orientation to landscape, so portrait + folded
+                // capture is safe to heal here.
+                shot.duoFolded = true;
+            }
         }
     }
 }
@@ -7538,9 +7707,99 @@ function initSync() {
     init();
 }
 
+// IndexedDB state saves are streamed in small chunks to a worker. The
+// structured clone of the ~100MB record is what used to block the main thread
+// for 100-170ms inside store.put(); the chunked postMessage keeps each task
+// short and the worker owns the actual put.
+let _stateSaveWorker = null;
+let _stateSaveWorkerBroken = false;
+let _stateSaveSeq = 0;
+let _lastStateSavePromise = Promise.resolve(true);
+const _stateSaveAckWaiters = new Map();
+
+function getStateSaveWorker() {
+    if (_stateSaveWorkerBroken || typeof Worker !== 'function') return null;
+    if (_stateSaveWorker) return _stateSaveWorker;
+    try {
+        const worker = new Worker('state-save-worker.js');
+        worker.onmessage = (event) => {
+            const msg = event.data || {};
+            if (msg.type !== 'state-saved' && msg.type !== 'state-save-error') return;
+            const waiter = _stateSaveAckWaiters.get(msg.jobId);
+            if (!waiter) return;
+            _stateSaveAckWaiters.delete(msg.jobId);
+            if (msg.type === 'state-saved') waiter.resolve(true);
+            else {
+                console.error('State save worker error:', msg.message);
+                waiter.resolve(false);
+            }
+        };
+        worker.onerror = (event) => {
+            _stateSaveWorkerBroken = true;
+            console.error('State save worker failed:', event.message || event);
+            for (const waiter of _stateSaveAckWaiters.values()) waiter.resolve(false);
+            _stateSaveAckWaiters.clear();
+        };
+        _stateSaveWorker = worker;
+        return worker;
+    } catch (e) {
+        _stateSaveWorkerBroken = true;
+        console.error('State save worker unavailable:', e);
+        return null;
+    }
+}
+
+function cancelOlderStateSaves(jobId) {
+    for (const [id, waiter] of _stateSaveAckWaiters) {
+        if (id === jobId) continue;
+        _stateSaveAckWaiters.delete(id);
+        waiter.resolve(false);
+    }
+}
+
+async function streamStateSnapshotToWorker(worker, snapshot, jobId) {
+    let resolveAck;
+    const ack = new Promise((resolve) => { resolveAck = resolve; });
+    _stateSaveAckWaiters.set(jobId, { resolve: resolveAck });
+    cancelOlderStateSaves(jobId);
+
+    const header = Object.assign({}, snapshot, { captures: [], deviceGroups: {} });
+    for (const [dev, group] of Object.entries(snapshot.deviceGroups || {})) {
+        header.deviceGroups[dev] = Object.assign({}, group, { screenshots: [] });
+    }
+    worker.postMessage({ type: 'begin', jobId, header });
+
+    let sliceStart = performance.now();
+    const yieldIfNeeded = async () => {
+        if (performance.now() - sliceStart < 6) return;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        sliceStart = performance.now();
+    };
+    const cancelled = () => jobId !== _stateSaveSeq;
+
+    for (const capture of (snapshot.captures || [])) {
+        if (cancelled()) return false;
+        worker.postMessage({ type: 'captures', jobId, items: [capture] });
+        await yieldIfNeeded();
+    }
+    for (const [dev, group] of Object.entries(snapshot.deviceGroups || {})) {
+        for (const shot of (group.screenshots || [])) {
+            if (cancelled()) return false;
+            worker.postMessage({ type: 'screenshots', jobId, dev, items: [shot] });
+            await yieldIfNeeded();
+        }
+    }
+    if (cancelled()) return false;
+    worker.postMessage({ type: 'commit', jobId });
+    return ack;
+}
+
 // Save state to IndexedDB for current project
 function saveState() {
-    if (!db || !currentProjectId) return;
+    if (!db || !currentProjectId) return Promise.resolve(false);
+    // Resolve any Duo shots whose fold state was still unset (and heal stale
+    // false values) before they reach IndexedDB or the contract serializer.
+    if (typeof materializeDuoFoldStates === 'function') materializeDuoFoldStates();
 
     // Convert screenshots to base64 for storage, including per-screenshot settings and localized images
     const serializeScreenshots = (list) => list.map(s => {
@@ -7631,13 +7890,31 @@ function saveState() {
         saveProjectsMeta();
     }
 
+    const worker = getStateSaveWorker();
+    if (worker) {
+        const jobId = ++_stateSaveSeq;
+        const pending = streamStateSnapshotToWorker(worker, stateToSave, jobId)
+            .then((ok) => {
+                if (ok && jobId === _stateSaveSeq) scheduleProjectFileSave();
+                return ok;
+            })
+            .catch((e) => {
+                console.error('Error saving state:', e);
+                return false;
+            });
+        _lastStateSavePromise = pending;
+        return pending;
+    }
+    // Fallback for environments without workers: the old direct put.
     try {
         const transaction = db.transaction([PROJECTS_STORE], 'readwrite');
         const store = transaction.objectStore(PROJECTS_STORE);
         store.put(stateToSave);
         scheduleProjectFileSave();
+        return Promise.resolve(true);
     } catch (e) {
         console.error('Error saving state:', e);
+        return Promise.resolve(false);
     }
 }
 
@@ -7935,6 +8212,13 @@ function loadState() {
 
                     // Restore the capture pool (v5); legacy records start empty
                     state.captures = parsed.captures || [];
+
+                    // The localized screenshot Images are still loading in
+                    // parallel here. Capture records already carry their
+                    // pixel dimensions, so materialize the Duo fold state
+                    // before the first canvas render (instead of later with
+                    // no image objects and inferring unfolded incorrectly).
+                    if (typeof materializeDuoFoldStates === 'function') materializeDuoFoldStates();
 
                     // Load defaults (new format) or use migrated settings
                     if (parsed.defaults) {
@@ -8303,7 +8587,7 @@ async function switchProject(projectId) {
     if (!projectId || !projects.some(p => p.id === projectId)) return;
     if (galleryActive) setGalleryMode(false);
     // Save current project first
-    saveState();
+    await saveState();
 
     currentProjectId = projectId;
     saveProjectsMeta();
@@ -9318,12 +9602,13 @@ function setupElementCanvasDrag() {
             if (typeof setSnapGuideVisibility === 'function') {
                 setSnapGuideVisibility(false, false);
             }
-            updateCanvas(); // redraw without guides
+            updateCanvas({ skipStateSave: true }); // redraw without guides
         }
         if (draggingTextBlock) {
             if (typeof setSnapGuideVisibility === 'function') {
                 setSnapGuideVisibility(false, false);
             }
+            draggingTextBlock = null;
         }
     }
 
@@ -9685,6 +9970,7 @@ function setupElementCanvasDrag() {
         r.curY = snapped.y;
         syncTextBlockPositionInputs();
         updateCanvas();
+        drawSnapGuides();
     }
 
     // Claim helpers: exactly one of the four selection targets is active
@@ -9709,9 +9995,11 @@ function setupElementCanvasDrag() {
         selectedTextBlock = kind;
         if (changed) {
             refreshSelectionPanels();
-            updateCanvas();
+            updateCanvas({ skipStateSave: true });
         }
         startTextBlockMove(kind, coords, blocks);
+        const textTab = document.querySelector('.app-toolbar .tab[data-tab="text"]');
+        if (textTab && !textTab.classList.contains('active')) textTab.click();
     }
 
     // Double-click: jump the right sidebar to the matching panel — Text
@@ -9780,7 +10068,7 @@ function setupElementCanvasDrag() {
             updateElementsList();
             updateElementProperties();
             canvasWrapper.classList.add('element-dragging');
-            if (needsRedraw) updateCanvas();
+            if (needsRedraw) updateCanvas({ skipStateSave: true });
 
             const popoutsTab = document.querySelector('.tab[data-tab="popouts"]');
             if (popoutsTab && !popoutsTab.classList.contains('active')) {
@@ -9812,7 +10100,7 @@ function setupElementCanvasDrag() {
             updatePopoutsList();
             updatePopoutProperties();
             canvasWrapper.classList.add('element-dragging');
-            if (needsRedraw) updateCanvas();
+            if (needsRedraw) updateCanvas({ skipStateSave: true });
 
             const elementsTab = document.querySelector('.tab[data-tab="elements"]');
             if (elementsTab && !elementsTab.classList.contains('active')) {
@@ -9909,7 +10197,6 @@ function setupElementCanvasDrag() {
     window.addEventListener('mouseup', () => {
         if (resizingSelection) resizingSelection = null;
         if (rotatingSelection) rotatingSelection = null;
-        if (draggingTextBlock) draggingTextBlock = null;
         clearDrag();
     });
 
@@ -9944,7 +10231,7 @@ function setupElementCanvasDrag() {
             updatePopoutProperties();
             updateElementsList();
             updateElementProperties();
-            updateCanvas();
+            updateCanvas({ skipStateSave: true });
             return;
         }
 
@@ -9967,7 +10254,7 @@ function setupElementCanvasDrag() {
             updateElementProperties();
             updatePopoutsList();
             updatePopoutProperties();
-            updateCanvas();
+            updateCanvas({ skipStateSave: true });
             return;
         }
 
@@ -10019,7 +10306,6 @@ function setupElementCanvasDrag() {
     previewCanvas.addEventListener('touchend', () => {
         resizingSelection = null;
         rotatingSelection = null;
-        draggingTextBlock = null;
         clearDrag();
     });
 
@@ -10049,7 +10335,6 @@ function setupElementCanvasDrag() {
         selectionOverlay.addEventListener('touchend', () => {
             resizingSelection = null;
             rotatingSelection = null;
-            draggingTextBlock = null;
             clearDrag();
         });
     }
@@ -10195,17 +10480,16 @@ function drawSnapGuides() {
     if (draggingElement) {
         const el = draggingElement.isPopout ? getSelectedPopout() : getSelectedElement();
         if (!el) return;
-        if (Math.abs(el.x - 50) < 0.01) guides.push({ axis: 'v', pos: dims.width / 2, label: '宽度中心线' });
-        if (Math.abs(el.y - 50) < 0.01) guides.push({ axis: 'h', pos: dims.height / 2, label: '高度中心线' });
+        const rect = draggingElement.isPopout
+            ? getPopoutRect(el, dims)
+            : getElementRect(el, dims);
+        if (rect) guides = computeDeviceGuides(rect, dims);
     } else if (draggingTextBlock) {
-        // Text-block drags show the same centre guides when snapped to 50
+        // Text-block drags use the same alignment guide targets as mockups.
         const r = draggingTextBlock;
-        if (typeof r.curX === 'number' && Math.abs(r.curX - 50) < 0.01) {
-            guides.push({ axis: 'v', pos: dims.width / 2, label: '宽度中心线' });
-        }
-        if (typeof r.curY === 'number' && Math.abs(r.curY - 50) < 0.01) {
-            guides.push({ axis: 'h', pos: dims.height / 2, label: '高度中心线' });
-        }
+        const blocks = getTextBlockRects(dims);
+        const rect = blocks ? blocks[r.kind === 'headline' ? 'headline' : 'sub'] : null;
+        if (rect) guides = computeDeviceGuides(rect, dims);
     } else if (selectedDevice && window.__threeDeviceDragging) {
         guides = computeDeviceGuides(getDeviceRect(dims), dims);
     } else {
@@ -10557,6 +10841,8 @@ function drawPlacementPlaceholder(context, dims, placement) {
 // block-centre anchored) is fully independent; blocks without them keep
 // the legacy shared anchor (offsetY/position) so old projects render
 // unchanged until they are dragged.
+let _textBlockRectsMemoKey = null;
+let _textBlockRectsMemo = null;
 function computeTextBlockRects(text, dims) {
     const headlineEnabled = text.headlineEnabled !== false;
     const subheadlineEnabled = text.subheadlineEnabled || false;
@@ -10570,6 +10856,25 @@ function computeTextBlockRects(text, dims) {
     const headline = headlineEnabled && text.headlines ? (text.headlines[headlineLang] || '') : '';
     const subheadline = subheadlineEnabled && text.subheadlines ? (text.subheadlines[subheadlineLang] || '') : '';
     if (!headline && !subheadline) return null;
+
+    // Hover hit-testing calls getTextBlockRects for every mousemove. Measuring
+    // and wrapping both blocks each time creates enough temporary objects to
+    // trigger periodic GC pauses in WKWebView. Cache on the complete layout
+    // input signature (no TTL): any text/layout/dims edit produces a new key.
+    // The returned rects are read-only to callers.
+    const memoKey = [
+        dims.width, dims.height,
+        headlineEnabled ? 1 : 0, subheadlineEnabled ? 1 : 0,
+        headlineLang, subheadlineLang, layoutLang, headline, subheadline,
+        headlineLayout.headlineSize, subheadlineLayout.subheadlineSize,
+        text.headlineItalic ? 1 : 0, text.headlineWeight, text.headlineFont,
+        text.subheadlineItalic ? 1 : 0, text.subheadlineWeight, text.subheadlineFont || text.headlineFont,
+        layoutSettings.position, layoutSettings.offsetY, layoutSettings.lineHeight,
+        layoutSettings.headlineRotation || 0, layoutSettings.subheadlineRotation || 0,
+        layoutSettings.headlineX, layoutSettings.headlineY,
+        layoutSettings.subheadlineX, layoutSettings.subheadlineY
+    ].join('\u0001');
+    if (_textBlockRectsMemo && memoKey === _textBlockRectsMemoKey) return _textBlockRectsMemo;
 
     const padding = dims.width * 0.08;
     const textY = layoutSettings.position === 'top'
@@ -10647,6 +10952,8 @@ function computeTextBlockRects(text, dims) {
         result.sub.cy = result.sub.y + result.sub.h / 2;
     }
 
+    _textBlockRectsMemoKey = memoKey;
+    _textBlockRectsMemo = result;
     return result;
 }
 
@@ -10783,6 +11090,19 @@ function hitTestSelectionHandle(canvasX, canvasY) {
     return best;
 }
 
+// The selection SVG is a direct child of <body>, outside .canvas-area: the
+// gallery/account-mode rule that hides the canvas and its children does not
+// reach it. Hiding the canvas otherwise leaves this fixed overlay showing
+// its last (canvas-coordinate) viewBox — WebKit still paints that, leaving
+// the dashed selection frame over the Gallery. Hide it with the canvas view;
+// updateCanvas() redraws it when the canvas comes back.
+function hideCanvasSelectionOverlay() {
+    const overlay = document.getElementById('canvas-selection-overlay');
+    if (!overlay) return;
+    overlay.style.display = 'none';
+    overlay.innerHTML = '';
+}
+
 // Selection frame + handles render into a fixed-position SVG above the
 // canvas (#canvas-selection-overlay) instead of onto the canvas itself:
 // canvas content is clipped at the canvas bounds, so a device or element
@@ -10793,6 +11113,13 @@ function hitTestSelectionHandle(canvasX, canvasY) {
 function drawSelectionOverlay() {
     const overlay = document.getElementById('canvas-selection-overlay');
     if (!overlay) return;
+    // Gallery/Account replace the canvas with a page of their own (the
+    // canvas is display:none) — this SVG lives outside .canvas-area, so it
+    // is hidden here instead of by the mode CSS.
+    if (galleryActive || accountPageActive) {
+        hideCanvasSelectionOverlay();
+        return;
+    }
     const dims = getCanvasDimensions();
     const rect = getSelectionRect();
     if (!rect || rect.w <= 0 || rect.h <= 0) {
@@ -10936,32 +11263,33 @@ function positionSelectionOverlay() {
 }
 
 function scheduleSelectionOverlaySync() {
-    if (_selectionOverlayRaf) return;
-    let lastViewKey = '';
-    const tick = () => {
+    if (_selectionOverlayRaf || _selectionOverlayDrawing) return;
+    // Reconcile the SVG chrome once, on demand. (An earlier tick chain
+    // re-armed a fresh closure after drawSelectionOverlay(), which reset
+    // lastViewKey to '' — so its "view changed" check passed every frame
+    // and the entire overlay + measured text geometry was rebuilt at 60fps.)
+    _selectionOverlayRaf = requestAnimationFrame(() => {
         _selectionOverlayRaf = 0;
         const overlay = document.getElementById('canvas-selection-overlay');
         if (!overlay || overlay.style.display === 'none') return;
-        // Full redraw ONLY when the view changed (zoom / window resize):
-        // chrome is sized in screen px there and must be recomputed.
-        // Otherwise just keep the box glued to the canvas — redrawing the
-        // whole overlay every frame starves the main thread.
-        const cr = canvas.getBoundingClientRect();
-        const viewKey = cr.width + 'x' + cr.height + '@' + Math.round(cr.left) + ',' + Math.round(cr.top);
-        if (viewKey !== lastViewKey) {
-            lastViewKey = viewKey;
-            drawSelectionOverlay(); // schedules its own next tick
-        } else {
-            positionSelectionOverlay();
+        _selectionOverlayDrawing = true;
+        try {
+            drawSelectionOverlay();
+        } finally {
+            _selectionOverlayDrawing = false;
         }
-        // Exactly ONE self-rescheduling chain: drawSelectionOverlay may
-        // already have queued the next tick — scheduling again here would
-        // double the pending callbacks every frame (exponential freeze).
-        if (!_selectionOverlayRaf) {
-            _selectionOverlayRaf = requestAnimationFrame(tick);
-        }
-    };
-    _selectionOverlayRaf = requestAnimationFrame(tick);
+    });
+}
+
+// The overlay chrome is sized in screen pixels, so re-sync it when the
+// view geometry changes. These events replace the old perpetual rAF poll.
+window.addEventListener('scroll', () => scheduleSelectionOverlaySync(), true);
+window.addEventListener('resize', () => scheduleSelectionOverlaySync());
+if (typeof ResizeObserver === 'function') {
+    const selectionOverlayViewObserver = new ResizeObserver(() => scheduleSelectionOverlaySync());
+    selectionOverlayViewObserver.observe(canvas);
+    const canvasArea = document.querySelector('.canvas-area');
+    if (canvasArea) selectionOverlayViewObserver.observe(canvasArea);
 }
 
 // Selection state mutators shared by the mouse and touch handlers
@@ -10982,7 +11310,11 @@ function clearCanvasSelection() {
     updatePopoutProperties();
     // Focus falls back to the first placement — refresh the inspector
     syncUIWithState();
-    updateCanvas();
+    updateCanvas({ skipStateSave: true });
+    // Clicking the bare canvas ends object selection: bring the inspector
+    // back to its Canvas (background) tab.
+    const canvasTab = document.querySelector('.app-toolbar .tab[data-tab="background"]');
+    if (canvasTab && !canvasTab.classList.contains('active')) canvasTab.click();
 }
 
 // Select (focus) a specific device placement: drives the inspector,
@@ -11003,8 +11335,10 @@ function selectCanvasPlacement(placement) {
         updatePopoutProperties();
         // The Device inspector now edits this placement — refresh sliders
         syncUIWithState();
-        updateCanvas();
+        updateCanvas({ skipStateSave: true });
     }
+    const mockupsTab = document.querySelector('.app-toolbar .tab[data-tab="screenshot"]');
+    if (mockupsTab && !mockupsTab.classList.contains('active')) mockupsTab.click();
 }
 
 // Topmost-first placement hit test in canvas px (array order = paint
@@ -12307,6 +12641,8 @@ function setupEventListeners() {
     let _zoomSettleTimer = null;
     let _lastAppliedZoom = null;
     function applyCanvasZoom() {
+        // Zoom/pan moves the canvas under the SVG selection chrome.
+        if (typeof scheduleSelectionOverlaySync === 'function') scheduleSelectionOverlaySync();
         // The view transform goes on the whole preview strip, so the main
         // canvas AND the side previews zoom/pan together (the strip is the
         // shared positioning context for all five canvases)
@@ -16142,7 +16478,17 @@ function updateDuoFoldUI() {
 
 function scheduleStateSave() {
     clearTimeout(_stateSaveTimer);
-    _stateSaveTimer = setTimeout(() => saveState(), 250);
+    _stateSaveTimer = setTimeout(() => {
+        // Holding a drag pauses pointermove events, but the 250ms debounce
+        // can still fire mid-drag and put a ~150ms full-state save on the
+        // main thread. Keep deferring until the drag ends; clearDrag() calls
+        // updateCanvas(), which re-arms this timer on release.
+        if (typeof window.__isUiDragActive === 'function' && window.__isUiDragActive()) {
+            scheduleStateSave();
+            return;
+        }
+        saveState();
+    }, 250);
 }
 
 // Canvas buffer supersample for view zoom: at zoom > 1 the display needs
@@ -16314,12 +16660,11 @@ function updateCanvas(options) {
             // for its capture before a model exists
             const pipeline = placementRenderPipeline(canvasShot, placement, pss);
             if (pipeline === 'model3d') {
-                // Drag draft: while a UI drag owns the pointer, render the
-                // 3D placement at HALF resolution into a reused offscreen
-                // (no shadow blur) and blit it scaled — a full-canvas
-                // three.js render + shadow filter per pointer event is what
-                // made 3D device drags feel sluggish. The settle render
-                // after the drag restores full quality + shadow.
+                // While a UI drag owns the pointer we still draw the
+                // full-resolution 3D frame (the renderer now keeps its
+                // target size, so this is ~1-2ms), but skip the expensive
+                // shadow pass. The settle render after the drag restores
+                // shadow/quality.
                 const dragging = typeof window.__isUiDragActive === 'function' && window.__isUiDragActive();
                 const shadow = pss.shadow;
                 if (!dragging && shadow && shadow.enabled && shadow.opacity > 0) {
@@ -16339,14 +16684,12 @@ function updateCanvas(options) {
                     ctx.shadowOffsetY = shadow.y;
                     ctx.drawImage(tmp, 0, 0, dims.width, dims.height);
                     ctx.restore();
-                } else if (dragging) {
-                    if (!window.__draft3DCanvas) window.__draft3DCanvas = document.createElement('canvas');
-                    const off = window.__draft3DCanvas;
-                    off.width = Math.round(dims.width * 0.5);
-                    off.height = Math.round(dims.height * 0.5);
-                    renderThreeJSForScreenshot(off, off.width, off.height, state.selectedIndex, placement, 1);
-                    ctx.drawImage(off, 0, 0, dims.width, dims.height);
                 } else {
+                    // Once the WebGL render target is cached on its last
+                    // size, a full-resolution 3D frame is only ~1-2ms. The
+                    // old half-resolution drag canvas forced a renderer
+                    // setSize (and GPU buffer realloc) between drag and
+                    // settle, which cost far more than it saved.
                     renderThreeJSForScreenshot(canvas, dims.width, dims.height, state.selectedIndex, placement, k);
                 }
             } else if (pipeline === 'surface' && cap?.image?.complete) {
@@ -18487,11 +18830,20 @@ function setAccountPage(on) {
     const sd = document.getElementById('statusbar-device');
     if (sd) sd.textContent = workspaceStatusLabel();
     if (on) {
+        // The body-level selection SVG is hidden with the canvas by
+        // drawSelectionOverlay(), but do it immediately so the account
+        // page never paints a leftover frame from the editor.
+        hideCanvasSelectionOverlay();
         // Paint first (cached snapshot), then refresh from ASC in the
         // background — the cached list stays visible while updating.
         renderAccountPage();
         if (galleryActive && typeof setGalleryMode === 'function') setGalleryMode(false);
         loadAccountData(true);
+    } else if (typeof drawSelectionOverlay === 'function') {
+        // Back to the canvas: selection chrome was hidden while the account
+        // page replaced the canvas — repaint it (callers don't always
+        // trigger updateCanvas on this path).
+        drawSelectionOverlay();
     }
 }
 
