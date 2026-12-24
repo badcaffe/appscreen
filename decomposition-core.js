@@ -747,6 +747,112 @@
             .slice(0, options.maxCount || 8);
     }
 
+    // Vision will not return a rectangle cut by the image boundary (it is not
+    // a closed quadrilateral). It can instead return a large panel inside the
+    // screen (for example a bottom sheet). When that candidate's full width
+    // continues above or below it (still in contrast with the side
+    // background) up to the image edge, recover the visible screen boundary
+    // and let completeClippedScreen() finish it using the image's own aspect
+    // ratio.
+    function extendClippedScreenCandidate(candidate, imageData, scale, options = {}) {
+        if (!candidate || !candidate.bounds || candidate.clipped || !imageData ||
+            !imageData.data || !(scale > 0)) return candidate;
+        const b = candidate.bounds;
+        const fullW = options.imageWidth ?? imageData.width / scale;
+        const fullH = options.imageHeight ?? imageData.height / scale;
+        const ratios = options.aspectRatios || [];
+        const tolerance = options.tolerance ?? 0.08;
+        const imageAspect = Math.min(fullW, fullH) / Math.max(fullW, fullH);
+        let imageAspectDifference = null;
+        for (const ratio of ratios) {
+            if (!(ratio > 0)) continue;
+            const difference = Math.abs(imageAspect - ratio) / ratio;
+            if (imageAspectDifference === null || difference < imageAspectDifference) {
+                imageAspectDifference = difference;
+            }
+        }
+        if (imageAspectDifference === null || imageAspectDifference > tolerance) return candidate;
+
+        const W = imageData.width, H = imageData.height;
+        const leftPx = clamp(Math.round(b.x * scale), 0, W - 1);
+        const rightPx = clamp(Math.round((b.x + b.width) * scale), leftPx + 1, W);
+        const topPx = clamp(Math.round(b.y * scale), 0, H);
+        const bottomPx = clamp(Math.round((b.y + b.height) * scale), 0, H);
+        if (leftPx < 3 || W - rightPx < 3 || rightPx - leftPx < 12) return candidate;
+
+        const data = imageData.data;
+        const median = list => {
+            list.sort((a, b2) => a - b2);
+            return list[list.length >> 1];
+        };
+        const colorAtBand = (y, x0, x1) => {
+            const rs = [], gs = [], bs = [];
+            const step = Math.max(1, Math.floor((x1 - x0) / 40));
+            for (let x = x0; x < x1; x += step) {
+                const i = (y * W + x) * 4;
+                rs.push(data[i]); gs.push(data[i + 1]); bs.push(data[i + 2]);
+            }
+            return [median(rs), median(gs), median(bs)];
+        };
+        const rowContrast = y => {
+            const inside = colorAtBand(y, leftPx, rightPx);
+            const left = colorAtBand(y, 0, Math.max(1, leftPx - 2));
+            const right = colorAtBand(y, Math.min(W - 1, rightPx + 2), W);
+            const outer = [median([left[0], right[0]]), median([left[1], right[1]]),
+                median([left[2], right[2]])];
+            return Math.hypot(inside[0] - outer[0], inside[1] - outer[1], inside[2] - outer[2]);
+        };
+        const minContrast = options.extensionMinContrast ?? 4;
+        const reached = [];
+        if (topPx > 0) {
+            let reachesTop = true;
+            // Walk up through every row. Any background gap ends the run:
+            // then this was an ordinary inner panel, not a clipped screen.
+            for (let y = topPx - 1; y >= 0; y--) {
+                if (rowContrast(y) < minContrast) { reachesTop = false; break; }
+            }
+            if (reachesTop) reached.push('top');
+        }
+        if (bottomPx < H) {
+            let reachesBottom = true;
+            for (let y = bottomPx; y < H; y++) {
+                if (rowContrast(y) < minContrast) { reachesBottom = false; break; }
+            }
+            if (reachesBottom) reached.push('bottom');
+        }
+
+        // Exactly one clipped side is recoverable without guessing both ends.
+        if (reached.length !== 1) return candidate;
+        const visibleBounds = reached[0] === 'top'
+            ? { x: b.x, y: 0, width: b.width, height: b.height + b.y }
+            : { x: b.x, y: b.y, width: b.width, height: fullH - b.y };
+        const completion = completeClippedScreen(visibleBounds, fullW, fullH, options.boundaryTolerance);
+        if (!completion) return candidate;
+        const visibleArea = visibleBounds.width * visibleBounds.height;
+        const areaFraction = completion.area / (fullW * fullH);
+        if (areaFraction < (options.minAreaFraction ?? 0.12) ||
+            areaFraction > (options.maxAreaFraction ?? 0.92) ||
+            visibleArea / completion.area < 0.25) return candidate;
+
+        return {
+            ...candidate,
+            points: completion.points,
+            bounds: completion.rect,
+            area: completion.area,
+            areaFraction,
+            visibleArea,
+            visibleAreaFraction: visibleArea / (fullW * fullH),
+            aspect: imageAspect,
+            ratioDifference: imageAspectDifference,
+            clipped: true,
+            clippedSides: completion.clippedSides,
+            center: {
+                x: completion.rect.x + completion.rect.width / 2,
+                y: completion.rect.y + completion.rect.height / 2
+            }
+        };
+    }
+
     function suggestScreenCornerRadius(candidate, deviceDimensions) {
         let best = null;
         for (const [key, dims] of Object.entries(deviceDimensions || {})) {
@@ -1277,7 +1383,8 @@
         splitGroup, reportConfidence, sampleTextColor, rgbaToHex, colorDistance,
         computeCanvasFit, placementSettingsForRect, quadrilateralOutputSize, fitFontSizeToWidth,
         solveLinearSystem, homographyBetween, applyHomography, warpImageDataToQuad,
-        fitBackground, filterScreenCandidates, suggestScreenCornerRadius, completeClippedScreen,
+        fitBackground, filterScreenCandidates, extendClippedScreenCandidate,
+        suggestScreenCornerRadius, completeClippedScreen,
         refineScreenCandidate, measureScreenCornerRadius, visionOcrLanguagesForLocales
     };
 });

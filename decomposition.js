@@ -1164,18 +1164,25 @@
                     ? Core.refineScreenCandidate(candidate, session.colorData.imageData,
                         session.colorData.scale)
                     : candidate;
-                const fallbackRadius = Core.suggestScreenCornerRadius(refined, deviceDimensions);
+                const screenCandidate = session.colorData
+                    ? Core.extendClippedScreenCandidate(refined, session.colorData.imageData,
+                        session.colorData.scale, {
+                            imageWidth: session.width, imageHeight: session.height,
+                            aspectRatios: screenAspectRatios()
+                        })
+                    : refined;
+                const fallbackRadius = Core.suggestScreenCornerRadius(screenCandidate, deviceDimensions);
                 // The pixel radius walk assumes an axis-aligned rectangle.
                 // A truly rotated candidate stays a quad and keeps the
                 // device-class radius estimate until the user adjusts it.
-                const cornerRadius = session.colorData && refined.rectified
-                    ? Core.measureScreenCornerRadius(refined, session.colorData.imageData,
+                const cornerRadius = session.colorData && screenCandidate.rectified && !screenCandidate.clipped
+                    ? Core.measureScreenCornerRadius(screenCandidate, session.colorData.imageData,
                         session.colorData.scale, fallbackRadius)
                     : fallbackRadius;
-                newCapture(refined.bounds,
-                    refined.clipped || refined.rectified ? 'rect' : 'quad', refined.points, {
+                newCapture(screenCandidate.bounds,
+                    screenCandidate.clipped || screenCandidate.rectified ? 'rect' : 'quad', screenCandidate.points, {
                     cornerRadius,
-                    clippedSides: refined.clippedSides
+                    clippedSides: screenCandidate.clippedSides
                 });
             }
             if (session.captures[0]) session.selectedCaptureId = session.captures[0].id;

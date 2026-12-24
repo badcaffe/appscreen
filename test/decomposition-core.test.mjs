@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import core from '../decomposition-core.js';
 
 test('Vision normalized bounds convert from bottom-left to top-left image pixels', () => {
@@ -577,4 +578,97 @@ test('near-edge interior decoration lines do not replace the real screen edge', 
     }, { width: W, height: H, data }, 1);
     assert.deepEqual(refined.bounds, bounds);
     assert.equal(refined.rectified, undefined);
+});
+
+function clippedScreenFixture({ screenTop = 0 } = {}) {
+    const W = 200, H = 400;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < data.length; i += 4) {
+        data[i] = 80; data[i + 1] = 100; data[i + 2] = 120; data[i + 3] = 255;
+    }
+    for (let y = screenTop; y < 260; y++) {
+        for (let x = 30; x < 170; x++) {
+            const i = (y * W + x) * 4;
+            data[i] = 20; data[i + 1] = 24; data[i + 2] = 28;
+        }
+    }
+    return {
+        candidate: {
+            bounds: { x: 30, y: 100, width: 140, height: 160 },
+            points: core.rectPoints({ x: 30, y: 100, width: 140, height: 160 }),
+            aspect: 140 / 160
+        },
+        imageData: { width: W, height: H, data }
+    };
+}
+
+test('a screen-like band continuing to the image top is extended and aspect-completed', () => {
+    // Matches APP_IPHONE_67_4: Vision only found an inner sheet whose
+    // width is the same as the screen behind it. Its band reaches image y=0,
+    // so the top is a clipped screen edge and must be completed to the
+    // image's own screen aspect ratio (图三).
+    const { candidate, imageData } = clippedScreenFixture();
+    const result = core.extendClippedScreenCandidate(candidate, imageData, 1, {
+        imageWidth: imageData.width, imageHeight: imageData.height,
+        aspectRatios: [imageData.width / imageData.height]
+    });
+    assert.notEqual(result, candidate);
+    assert.equal(result.clipped, true);
+    assert.deepEqual([...result.clippedSides], ['top']);
+    assert.ok(Math.abs(result.bounds.y - (-20)) < 1e-6, `top should be -20, got ${result.bounds.y}`);
+    assert.ok(Math.abs(result.bounds.height - 280) < 1e-6);
+    assert.ok(Math.abs(result.aspect - 0.5) < 1e-9);
+    assert.ok(Math.abs(result.bounds.height - result.bounds.width / 0.5) < 1e-6);
+});
+
+test('an inner card whose area above is ordinary background is not extended', () => {
+    const { candidate, imageData } = clippedScreenFixture({ screenTop: 100 });
+    const result = core.extendClippedScreenCandidate(candidate, imageData, 1, {
+        imageWidth: imageData.width, imageHeight: imageData.height,
+        aspectRatios: [imageData.width / imageData.height]
+    });
+    assert.equal(result, candidate);
+    assert.equal(result.clipped, undefined);
+});
+
+test('a screen-like band continuing to the image bottom is extended and aspect-completed', () => {
+    // Matches 460x1022bb.webp: Vision found the screen's upper portion; the
+    // same-width screen band continues down to the image's bottom edge.
+    const W = 200, H = 400;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < data.length; i += 4) {
+        data[i] = 80; data[i + 1] = 100; data[i + 2] = 120; data[i + 3] = 255;
+    }
+    for (let y = 180; y < H; y++) {
+        for (let x = 30; x < 170; x++) {
+            const i = (y * W + x) * 4;
+            data[i] = 20; data[i + 1] = 24; data[i + 2] = 28;
+        }
+    }
+    const bounds = { x: 30, y: 180, width: 140, height: 120 };
+    const candidate = { bounds, points: core.rectPoints(bounds), aspect: 140 / 100 };
+    const result = core.extendClippedScreenCandidate(candidate,
+        { width: W, height: H, data }, 1, {
+            imageWidth: W, imageHeight: H, aspectRatios: [W / H]
+        });
+    assert.equal(result.clipped, true);
+    assert.deepEqual([...result.clippedSides], ['bottom']);
+    assert.ok(Math.abs(result.bounds.y - 180) < 1e-6);
+    assert.ok(Math.abs(result.bounds.height - 280) < 1e-6);
+    assert.ok(Math.abs(result.bounds.y + result.bounds.height - 460) < 1e-6);
+    assert.ok(Math.abs(result.aspect - 0.5) < 1e-9);
+});
+
+test('the clipped-screen extension only applies when the image aspect is a known screen ratio', () => {
+    const { candidate, imageData } = clippedScreenFixture();
+    const result = core.extendClippedScreenCandidate(candidate, imageData, 1, {
+        imageWidth: imageData.width, imageHeight: imageData.height,
+        aspectRatios: [0.75]
+    });
+    assert.equal(result, candidate);
+});
+
+test('automatic screen analysis applies clipped-screen extension after refinement', () => {
+    const source = fs.readFileSync(new URL('../decomposition.js', import.meta.url), 'utf8');
+    assert.match(source, /Core\.extendClippedScreenCandidate\(refined/);
 });
