@@ -837,3 +837,197 @@ test('rotated edge fitting corrects a guide quad whose tilt differs from the rea
             `corner ${i} should follow the real 2° screen, not the 4° guide`);
     });
 });
+
+test('rotated edge fitting finds a dark-blue screen using the bezel run, not luminance contrast alone', () => {
+    const W = 400, H = 500, cx = 200, cy = 250;
+    const angle = 3 * Math.PI / 180;
+    const map = (x, y) => ({
+        x: cx + Math.cos(angle) * x - Math.sin(angle) * y,
+        y: cy + Math.sin(angle) * x + Math.cos(angle) * y
+    });
+    const rect = (hw, hh) => [map(-hw, -hh), map(hw, -hh), map(hw, hh), map(-hw, hh)];
+    const screen = rect(110, 140);
+    const outer = rect(123, 155);
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const i = (y * W + x) * 4;
+            const bezel = core.pointInPolygon(x + 0.5, y + 0.5, outer);
+            const inScreen = core.pointInPolygon(x + 0.5, y + 0.5, screen);
+            const color = inScreen ? [20, 27, 80] : bezel ? [0, 0, 0] : [240, 238, 236];
+            data[i] = color[0]; data[i + 1] = color[1]; data[i + 2] = color[2]; data[i + 3] = 255;
+        }
+    }
+    const refined = core.refineScreenCandidate({
+        points: outer, bounds: core.boundsOfPoints(outer)
+    }, { width: W, height: H, data }, 1);
+    assert.equal(refined.edgeFitted, true);
+    refined.points.forEach((point, i) => {
+        assert.ok(Math.hypot(point.x - screen[i].x, point.y - screen[i].y) < 3,
+            `corner ${i} should be on the dark-blue display edge`);
+    });
+});
+
+test('a white sticker over the top-left corner is bypassed by extrapolating the top and left edge lines', () => {
+    const W = 400, H = 500, cx = 200, cy = 250;
+    const angle = 3 * Math.PI / 180;
+    const map = (x, y) => ({
+        x: cx + Math.cos(angle) * x - Math.sin(angle) * y,
+        y: cy + Math.sin(angle) * x + Math.cos(angle) * y
+    });
+    const rect = (hw, hh) => [map(-hw, -hh), map(hw, -hh), map(hw, hh), map(-hw, hh)];
+    const screen = rect(110, 140);
+    const outer = rect(123, 155);
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const i = (y * W + x) * 4;
+            const bezel = core.pointInPolygon(x + 0.5, y + 0.5, outer);
+            const inScreen = core.pointInPolygon(x + 0.5, y + 0.5, screen);
+            const color = inScreen ? [20, 27, 80] : bezel ? [0, 0, 0] : [240, 238, 236];
+            data[i] = color[0]; data[i + 1] = color[1]; data[i + 2] = color[2]; data[i + 3] = 255;
+            if (Math.hypot(x + 0.5 - screen[0].x, y + 0.5 - screen[0].y) < 45) {
+                data[i] = 240; data[i + 1] = 238; data[i + 2] = 236;
+            }
+        }
+    }
+    const refined = core.refineScreenCandidate({
+        points: outer, bounds: core.boundsOfPoints(outer)
+    }, { width: W, height: H, data }, 1);
+    assert.equal(refined.edgeFitted, true);
+    refined.points.forEach((point, i) => {
+        assert.ok(Math.hypot(point.x - screen[i].x, point.y - screen[i].y) < 4,
+            `corner ${i} should be recovered by the top/left line intersection`);
+    });
+});
+
+test('a near-rectangular 2D screen gets a soft perpendicularity prior on its top edge', () => {
+    const W = 400, H = 500;
+    const screen = [
+        { x: 100, y: 100 }, { x: 299.84, y: 97 },
+        { x: 315.13, y: 388.73 }, { x: 115.68, y: 399.18 }
+    ];
+    const center = { x: 207.66, y: 246.23 };
+    const outer = screen.map(p => ({ x: center.x + (p.x - center.x) * 1.1, y: center.y + (p.y - center.y) * 1.1 }));
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const i = (y * W + x) * 4;
+            const inScreen = core.pointInPolygon(x + 0.5, y + 0.5, screen);
+            const bezel = core.pointInPolygon(x + 0.5, y + 0.5, outer);
+            const color = inScreen ? [20, 27, 80] : bezel ? [0, 0, 0] : [240, 238, 236];
+            data[i] = color[0]; data[i + 1] = color[1]; data[i + 2] = color[2]; data[i + 3] = 255;
+        }
+    }
+    const fit = core.fitRotatedScreenEdges({ points: outer }, { width: W, height: H, data }, 1);
+    assert.ok(fit);
+    assert.equal(fit.planarAdjusted, true);
+    const topSlope = (fit.points[1].y - fit.points[0].y) / (fit.points[1].x - fit.points[0].x);
+    // The measured top was -0.015; vertical sides ask for about -0.0524.
+    assert.ok(topSlope < -0.04, `top slope should be pulled toward perpendicular, got ${topSlope}`);
+    assert.ok(Math.abs(topSlope + 0.0524) < 0.01);
+});
+
+test('a clearly perspective trapezoid is not forced into a right-angled rectangle', () => {
+    const W = 500, H = 500;
+    const screen = [
+        { x: 80, y: 100 }, { x: 280, y: 100 },
+        { x: 330, y: 400 }, { x: 30, y: 400 }
+    ];
+    const center = { x: 180, y: 250 };
+    const outer = screen.map(p => ({ x: center.x + (p.x - center.x) * 1.06, y: center.y + (p.y - center.y) * 1.06 }));
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const i = (y * W + x) * 4;
+            const inScreen = core.pointInPolygon(x + 0.5, y + 0.5, screen);
+            const bezel = core.pointInPolygon(x + 0.5, y + 0.5, outer);
+            const color = inScreen ? [20, 27, 80] : bezel ? [0, 0, 0] : [240, 238, 236];
+            data[i] = color[0]; data[i + 1] = color[1]; data[i + 2] = color[2]; data[i + 3] = 255;
+        }
+    }
+    const fit = core.fitRotatedScreenEdges({ points: outer }, { width: W, height: H, data }, 1);
+    assert.ok(fit);
+    assert.equal(fit.planarAdjusted, false);
+    const topSlope = (fit.points[1].y - fit.points[0].y) / (fit.points[1].x - fit.points[0].x);
+    assert.ok(Math.abs(topSlope) < 0.02, `perspective top should remain its measured slope, got ${topSlope}`);
+});
+
+test('stacked top/bottom screen halves from the creators screenshot merge into one full screen candidate', () => {
+    const W = 1320, H = 2868;
+    // Actual Vision rectangles: the video area above and the Comments sheet
+    // below (both ~26% of the image and not independently screen-shaped).
+    const top = [
+        { x: 179.61574137210846, y: 598.7035746574402 },
+        { x: 1137.4234628677368, y: 598.7519524097443 },
+        { x: 1140.9698009490967, y: 1640.3826538324356 },
+        { x: 171.17031276226044, y: 1645.5082168579102 }
+    ];
+    const bottom = [
+        { x: 182.87238657474518, y: 1617.3699724674225 },
+        { x: 1128.2848405838013, y: 1614.3720048666 },
+        { x: 1130.43865442276, y: 2661.8893000781536 },
+        { x: 186.07437014579773, y: 2663.3491372168064 }
+    ];
+    const ratios = [0.46, 0.4603, 0.4621, 0.4622, 0.5625, 0.625,
+        0.6985, 0.7035, 0.7496, 0.75, 0.8387];
+    const result = core.filterScreenCandidates([
+        { confidence: 1, points: bottom }, { confidence: 1, points: top }
+    ], { imageWidth: W, imageHeight: H, aspectRatios: ratios });
+    assert.equal(result.length, 1, 'the two halves must become one screen, not two captures');
+    assert.ok(Array.isArray(result[0].mergedFrom) && result[0].mergedFrom.length === 2);
+    assert.ok(Math.abs(result[0].bounds.x - 179.62) < 1);
+    assert.ok(Math.abs(result[0].bounds.y - 598.70) < 1);
+    assert.ok(Math.abs(result[0].bounds.width - 957.81) < 1);
+    assert.ok(Math.abs(result[0].bounds.height - 2064.65) < 1);
+    assert.ok(Math.abs(result[0].aspect - 0.4608) < 0.01);
+});
+
+test('a clipped screen still measures its visible rounded corners instead of using the device fallback', () => {
+    const W = 300, H = 500;
+    const l = 20, t = 20, w = 260, h = 460, radius = 45;
+    const data = new Uint8ClampedArray(W * H * 4);
+    const polygon = [];
+    const addQuad = (p0, c, p1) => {
+        for (let i = 0; i < 24; i++) {
+            const u = i / 24, omu = 1 - u;
+            polygon.push({
+                x: omu * omu * p0[0] + 2 * omu * u * c[0] + u * u * p1[0],
+                y: omu * omu * p0[1] + 2 * omu * u * c[1] + u * u * p1[1]
+            });
+        }
+    };
+    addQuad([l + radius, t], [l, t], [l, t + radius]);
+    addQuad([l, t + h - radius], [l, t + h], [l + radius, t + h]);
+    addQuad([l + w - radius, t + h], [l + w, t + h], [l + w, t + h - radius]);
+    addQuad([l + w, t + radius], [l + w, t], [l + w - radius, t]);
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const i = (y * W + x) * 4;
+            const inside = core.pointInPolygon(x + 0.5, y + 0.5, polygon);
+            data[i] = inside ? 200 : 30;
+            data[i + 1] = inside ? 180 : 40;
+            data[i + 2] = inside ? 150 : 50;
+            data[i + 3] = 255;
+        }
+    }
+    const measured = core.measureScreenCornerRadius({
+        bounds: { x: l, y: t, width: w, height: h + 200 }, aspect: w / (h + 200),
+        clipped: true, clippedSides: ['bottom']
+    }, { width: W, height: H, data }, 1, 7);
+    assert.ok(Math.abs(measured - radius) <= 5,
+        `clipped screen should still measure ~${radius}, got ${measured}`);
+    assert.notEqual(measured, 7);
+});
+
+test('automatic screen analysis measures the corner radius even when the screen is clipped', () => {
+    const source = fs.readFileSync(new URL('../decomposition.js', import.meta.url), 'utf8');
+    assert.match(source, /const cornerRadius = session\.colorData && screenCandidate\.rectified\s*\n?\s*\? Core\.measureScreenCornerRadius\(/);
+    assert.doesNotMatch(source, /cornerRadius = session\.colorData && screenCandidate\.rectified && !screenCandidate\.clipped/);
+});
+
+test('Decompose capture handles use the smaller 9px square after screen detection', () => {
+    const source = fs.readFileSync(new URL('../decomposition.js', import.meta.url), 'utf8');
+    assert.match(source, /const size = 4\.5 \/ Math\.max\(session\.displayScale, 0\.0001\);/);
+    assert.doesNotMatch(source, /const size = 7 \/ Math\.max\(session\.displayScale, 0\.0001\);/);
+});

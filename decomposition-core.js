@@ -558,11 +558,93 @@
     // Select likely device screens from Vision's broad rectangle candidates.
     // The registry ratios are passed in so device categories stay owned by
     // DeerWorks rather than becoming hard-coded aspect-sniffing rules here.
+    // Vision sometimes splits a screen into its top video area and a bottom
+    // comments sheet instead of returning one closed screen rectangle. Two
+    // large, nearly equal-width quads stacked directly on top of each other
+    // are one screen: merge their outer corners before applying the usual
+    // screen-aspect filter. Separate devices in a poster have a real gap and
+    // usually a different alignment, so they stay separate.
+    function mergeStackedScreenHalves(candidates, options = {}) {
+        const W = options.imageWidth, H = options.imageHeight;
+        if (!(W > 0) || !(H > 0)) return candidates;
+        const valid = [];
+        for (let index = 0; index < (candidates || []).length; index++) {
+            const candidate = candidates[index];
+            if (!candidate || !Array.isArray(candidate.points) || candidate.points.length !== 4) continue;
+            if ((candidate.confidence ?? 1) < (options.minConfidence ?? 0.25)) continue;
+            const points = candidate.points.map(p => ({ x: p.x, y: p.y }));
+            const area = polygonArea(points);
+            if (!(area > 0)) continue;
+            const bounds = boundsOfPoints(points);
+            valid.push({ candidate, index, points, area, bounds });
+        }
+        const tolerance = Math.min(options.tolerance ?? 0.08, 0.04);
+        let best = null;
+        for (let i = 0; i < valid.length; i++) {
+            for (let j = i + 1; j < valid.length; j++) {
+                let upper = valid[i], lower = valid[j];
+                if (upper.bounds.y > lower.bounds.y) [upper, lower] = [lower, upper];
+                const ub = upper.bounds, lb = lower.bounds;
+                const avgWidth = (ub.width + lb.width) / 2;
+                const avgHeight = (ub.height + lb.height) / 2;
+                if (!(avgWidth > 20) || !(avgHeight > 20)) continue;
+                if (Math.min(upper.area, lower.area) / (W * H) <
+                    (options.mergeMinPartAreaFraction ?? 0.08)) continue;
+                const overlapX = Math.min(ub.x + ub.width, lb.x + lb.width) -
+                    Math.max(ub.x, lb.x);
+                if (overlapX < Math.min(ub.width, lb.width) * 0.85) continue;
+                if (Math.abs(ub.width - lb.width) / avgWidth > 0.08) continue;
+                if (Math.abs((ub.x + ub.width / 2) - (lb.x + lb.width / 2)) >
+                    avgWidth * 0.05) continue;
+                const gap = lb.y - (ub.y + ub.height);
+                if (gap > avgHeight * 0.05 || gap < -avgHeight * 0.35) continue;
+                const top = orderQuad(upper.points), bottom = orderQuad(lower.points);
+                if (top.length !== 4 || bottom.length !== 4) continue;
+                // Outer corners only: top edge from the upper half, bottom
+                // edge from the lower half. The shared seam is not a border.
+                const points = [top[0], top[1], bottom[2], bottom[3]];
+                const area = polygonArea(points);
+                if (!(area > Math.max(upper.area, lower.area) * 1.5)) continue;
+                const areaFraction = area / (W * H);
+                if (areaFraction < (options.minAreaFraction ?? 0.12) ||
+                    areaFraction > (options.maxAreaFraction ?? 0.92)) continue;
+                const averageWidth = (edgeLength(points[0], points[1]) + edgeLength(points[3], points[2])) / 2;
+                const averageHeight = (edgeLength(points[0], points[3]) + edgeLength(points[1], points[2])) / 2;
+                const aspect = Math.min(averageWidth, averageHeight) /
+                    Math.max(averageWidth, averageHeight);
+                let ratioDifference = null;
+                for (const ratio of options.aspectRatios || []) {
+                    if (!(ratio > 0)) continue;
+                    const difference = Math.abs(aspect - ratio) / ratio;
+                    if (ratioDifference === null || difference < ratioDifference) ratioDifference = difference;
+                }
+                if (ratioDifference === null || ratioDifference > tolerance) continue;
+                if (!best || ratioDifference < best.ratioDifference) {
+                    best = {
+                        ratioDifference, points,
+                        from: [upper.index, lower.index],
+                        confidence: Math.max(upper.candidate.confidence ?? 0,
+                            lower.candidate.confidence ?? 0)
+                    };
+                }
+            }
+        }
+        if (!best) return candidates;
+        const merged = {
+            confidence: best.confidence, points: best.points, mergedFrom: best.from
+        };
+        const out = candidates.slice();
+        for (const index of best.from) out[index] = null;
+        out.push(merged);
+        return out;
+    }
+
     function filterScreenCandidates(candidates, options) {
         const W = options.imageWidth;
         const H = options.imageHeight;
         const ratios = options.aspectRatios || [];
         const tolerance = options.tolerance ?? 0.08;
+        candidates = mergeStackedScreenHalves(candidates, options);
         // Device screens in a flattened marketing image are a major region,
         // not decorative cards/chips. Five 6–9% photo cards in a poster must
         // not become Captures when the real phone screen is large.
@@ -1059,7 +1141,7 @@
     // inside/outside color contrast.
     function measureScreenCornerRadius(candidate, imageData, scale, fallback = 0, options = {}) {
         if (!candidate || !candidate.bounds || !imageData || !imageData.data ||
-            candidate.clipped || !(scale > 0)) return fallback;
+            !(scale > 0)) return fallback;
         const b = candidate.bounds;
         const imgW = imageData.width, imgH = imageData.height;
         const l = clamp(Math.round(b.x * scale), 0, imgW - 1);
@@ -1155,11 +1237,11 @@
         const search = Math.max(3, Math.round(minDim * (options.rotatedEdgeSearchFraction ?? 0.08)));
         const sw = imageData.width, sh = imageData.height;
         const data = imageData.data;
-        const lumAt = (x, y) => {
+        const rgbAt = (x, y) => {
             const ix = clamp(Math.round(x * scale), 0, sw - 1);
             const iy = clamp(Math.round(y * scale), 0, sh - 1);
             const i = (iy * sw + ix) * 4;
-            return data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+            return [data[i], data[i + 1], data[i + 2]];
         };
         const pointAt = (side, t, depth) => {
             if (side === 'top') return [tl.x + ux * w * t + vx * depth, tl.y + uy * w * t + vy * depth];
@@ -1185,16 +1267,24 @@
         const collect = side => {
             const points = [];
             for (const t of sampleT(side)) {
-                let prev = lumAt(...pointAt(side, t, -search));
-                let bestJump = 0, bestDepth = -search;
-                for (let depth = -search + 1; depth <= search; depth++) {
-                    const current = lumAt(...pointAt(side, t, depth));
-                    const jump = current - prev;
-                    if (jump > bestJump) { bestJump = jump; bestDepth = depth - 1; }
-                    prev = current;
+                // Walk in from outside: find the black bezel band, then stop
+                // when it ends at the screen. Requiring a dark bezel run (and
+                // low chroma) keeps white text/photo edges inside a bright
+                // screen out, while still finding a dark-blue screen whose
+                // luminance barely differs from black.
+                let sawDark = false, darkRun = 0, boundary = null;
+                for (let depth = -search; depth <= search; depth++) {
+                    const c = rgbAt(...pointAt(side, t, depth));
+                    const luminance = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114;
+                    const chroma = Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2]);
+                    const dark = luminance < (options.rotatedBezelMaxLuminance ?? 50) &&
+                        chroma < (options.rotatedBezelMaxChroma ?? 18);
+                    if (dark) { sawDark = true; darkRun++; }
+                    else if (sawDark && darkRun >= 2) { boundary = depth - 1; break; }
+                    else { darkRun = 0; }
                 }
-                if (bestJump >= (options.rotatedEdgeMinContrast ?? 60)) {
-                    const [x, y] = pointAt(side, t, bestDepth);
+                if (boundary !== null) {
+                    const [x, y] = pointAt(side, t, boundary);
                     points.push({ x, y });
                 }
             }
@@ -1228,12 +1318,24 @@
             const denominator = n * sxx - sx * sx;
             if (!(Math.abs(denominator) > 1e-6)) return null;
             const slope = (n * sxy - sx * sy) / denominator;
-            return { slope, intercept: (sy - slope * sx) / n };
+            return { slope, intercept: (sy - slope * sx) / n, meanA: sx / n, meanB: sy / n };
         };
-        const top = fitLine(collect('top'), false);
-        const bottom = fitLine(collect('bottom'), false);
-        const left = fitLine(collect('left'), true);
-        const right = fitLine(collect('right'), true);
+        const sampled = {
+            top: collect('top'), bottom: collect('bottom'),
+            left: collect('left'), right: collect('right')
+        };
+        const top = fitLine(sampled.top, false);
+        const bottom = fitLine(sampled.bottom, false);
+        const left = fitLine(sampled.left, true);
+        const right = fitLine(sampled.right, true);
+        if (options.edgeDebug) {
+            options.edgeDebug.push({
+                counts: Object.fromEntries(Object.entries(sampled).map(([key, value]) => [key, value.length])),
+                fits: {
+                    top: !!top, bottom: !!bottom, left: !!left, right: !!right
+                }
+            });
+        }
         if (!top || !bottom || !left || !right) return null;
         const cross = (horizontal, vertical) => {
             // y = horizontal.slope*x + horizontal.intercept
@@ -1242,8 +1344,59 @@
                 (1 - horizontal.slope * vertical.slope);
             return { x: vertical.slope * y + vertical.intercept, y };
         };
-        const points = [cross(top, left), cross(top, right), cross(bottom, right), cross(bottom, left)];
+        let points = [cross(top, left), cross(top, right), cross(bottom, right), cross(bottom, left)];
         if (points.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
+        const angleDifference = (a, b) => Math.abs(Math.atan(a) - Math.atan(b)) * 180 / Math.PI;
+        const sideLengths = [
+            Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y),
+            Math.hypot(points[2].x - points[1].x, points[2].y - points[1].y),
+            Math.hypot(points[3].x - points[2].x, points[3].y - points[2].y),
+            Math.hypot(points[0].x - points[3].x, points[0].y - points[3].y)
+        ];
+        const oppositeLengthError = Math.max(
+            Math.abs(sideLengths[0] - sideLengths[2]) / ((sideLengths[0] + sideLengths[2]) / 2),
+            Math.abs(sideLengths[1] - sideLengths[3]) / ((sideLengths[1] + sideLengths[3]) / 2)
+        );
+        const topAngle = Math.atan(top.slope);
+        const bottomAngle = Math.atan(bottom.slope);
+        const leftLean = Math.atan(left.slope);
+        const rightLean = Math.atan(right.slope);
+        const orthoErrorDeg = Math.max(
+            Math.abs(topAngle + leftLean), Math.abs(topAngle + rightLean),
+            Math.abs(bottomAngle + leftLean), Math.abs(bottomAngle + rightLean)
+        ) * 180 / Math.PI;
+        const parallelErrorDeg = Math.max(
+            angleDifference(top.slope, bottom.slope),
+            angleDifference(left.slope, right.slope)
+        );
+        // A wildly perspective phone would have visibly non-parallel sides
+        // and unequal opposite edges. Only a near-rectangular quad is treated
+        // as a flat 2D screen that should have right-angled corners.
+        const looksPlanar = orthoErrorDeg <= (options.planarMaxAngleError ?? 5) &&
+            parallelErrorDeg <= (options.planarMaxParallelError ?? 5) &&
+            oppositeLengthError <= (options.planarMaxLengthDifference ?? 0.05);
+        let planarAdjusted = false;
+        if (looksPlanar) {
+            // Soft orthogonality prior: blend most of the way to a horizontal
+            // edge perpendicular to both side edges, but leave some weight on
+            // the measured boundary instead of making it a hard constraint.
+            const weight = clamp(options.rotatedPlanarPriorWeight ?? 0.85, 0, 1);
+            const targetSlope = -((left.slope + right.slope) / 2);
+            for (const line of [top, bottom]) {
+                line.slope = line.slope * (1 - weight) + targetSlope * weight;
+                // Keep the line anchored at the mean of its fitted inliers.
+                line.intercept = line.meanB - line.slope * line.meanA;
+            }
+            points = [cross(top, left), cross(top, right), cross(bottom, right), cross(bottom, left)];
+            if (points.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
+            planarAdjusted = true;
+        }
+        if (options.edgeDebug) {
+            options.edgeDebug.push({
+                orthoErrorDeg, parallelErrorDeg, oppositeLengthError,
+                looksPlanar, planarAdjusted
+            });
+        }
         const area = polygonArea(points);
         const candidateArea = polygonArea(candidate.points);
         if (!(area > candidateArea * 0.5) || area > candidateArea * 1.6 || area < 500) return null;
@@ -1257,7 +1410,7 @@
             areaFraction: area / ((sw / scale) * (sh / scale)),
             aspect: Math.min(fittedWidth, fittedHeight) / Math.max(fittedWidth, fittedHeight),
             center: { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 },
-            rotatedTrimmed: true
+            rotatedTrimmed: true, edgeFitted: true, planarAdjusted
         };
     }
 
@@ -1701,8 +1854,9 @@
         splitGroup, reportConfidence, sampleTextColor, rgbaToHex, colorDistance,
         computeCanvasFit, placementSettingsForRect, quadrilateralOutputSize, fitFontSizeToWidth,
         solveLinearSystem, homographyBetween, applyHomography, warpImageDataToQuad,
-        fitBackground, filterScreenCandidates, extendClippedScreenCandidate, detectScreenFromEdges,
+        fitBackground, filterScreenCandidates, mergeStackedScreenHalves, extendClippedScreenCandidate, detectScreenFromEdges,
         suggestScreenCornerRadius, completeClippedScreen,
-        refineScreenCandidate, measureScreenCornerRadius, visionOcrLanguagesForLocales
+        refineScreenCandidate, measureScreenCornerRadius, visionOcrLanguagesForLocales,
+        fitRotatedScreenEdges
     };
 });

@@ -45,8 +45,49 @@
         boundary: false, inside: false
     };
     const MISSING_PIXEL_FILL = '#808080';
+    const MISSING_PIXEL_FILL_LIGHT = '#c0c0c0';
     const MISSING_PIXEL_RGBA = [128, 128, 128, 255];
+    const MISSING_PIXEL_RGBA_LIGHT = [192, 192, 192, 255];
+    // Checkerboard cell for the pixels a capture could not source from the
+    // flattened image (the part outside the source image bounds).
+    const MISSING_PIXEL_CELL = 12;
     const DECOMPOSITION_ZOOM_PRESETS = [0.25, 0.5, 0.75, 1, 1.5, 2];
+
+    // Dark/light gray checkerboard painting the pixels a capture could not
+    // source from the flattened image (the part outside its bounds).
+    function missingPixelCheckerPattern(ctx) {
+        const tile = document.createElement('canvas');
+        tile.width = MISSING_PIXEL_CELL * 2;
+        tile.height = MISSING_PIXEL_CELL * 2;
+        const tileCtx = tile.getContext('2d');
+        tileCtx.fillStyle = MISSING_PIXEL_FILL;
+        tileCtx.fillRect(0, 0, tile.width, tile.height);
+        tileCtx.fillStyle = MISSING_PIXEL_FILL_LIGHT;
+        tileCtx.fillRect(0, 0, MISSING_PIXEL_CELL, MISSING_PIXEL_CELL);
+        tileCtx.fillRect(MISSING_PIXEL_CELL, MISSING_PIXEL_CELL,
+            MISSING_PIXEL_CELL, MISSING_PIXEL_CELL);
+        return ctx.createPattern(tile, 'repeat');
+    }
+
+    // The quad warp fills out-of-image pixels with the flat MISSING_PIXEL_RGBA
+    // marker; recolor those exact-marker pixels into the same checkerboard so
+    // quad and rect captures read identically.
+    function checkerMissingWarpPixels(warped) {
+        const data = warped.data;
+        const cell = MISSING_PIXEL_CELL;
+        for (let i = 0; i < data.length; i += 4) {
+            if (data[i] !== MISSING_PIXEL_RGBA[0] || data[i + 1] !== MISSING_PIXEL_RGBA[1] ||
+                data[i + 2] !== MISSING_PIXEL_RGBA[2] || data[i + 3] !== MISSING_PIXEL_RGBA[3]) continue;
+            const px = (i / 4) % warped.width;
+            const py = Math.floor((i / 4) / warped.width);
+            const color = ((Math.floor(px / cell) + Math.floor(py / cell)) & 1) === 1
+                ? MISSING_PIXEL_RGBA_LIGHT : MISSING_PIXEL_RGBA;
+            data[i] = color[0];
+            data[i + 1] = color[1];
+            data[i + 2] = color[2];
+        }
+        return warped;
+    }
 
     const dom = {};
     let _captureThumbTimer = null;
@@ -562,7 +603,9 @@
 
         if (selected) {
             for (const handle of getHandles(capture)) {
-                const size = 7 / Math.max(session.displayScale, 0.0001);
+                // Match the main canvas selection handles: a 9px square on
+                // screen (size is the half-width), not a 14px one.
+                const size = 4.5 / Math.max(session.displayScale, 0.0001);
                 ctx.fillStyle = '#ffffff';
                 ctx.strokeStyle = '#0a84ff';
                 ctx.lineWidth = 1.4 / Math.max(session.displayScale, 0.0001);
@@ -627,6 +670,7 @@
             const output = Core.quadrilateralOutputSize(points);
             const warped = Core.warpImageDataToQuad(colorData.imageData, points,
                 output.width, output.height, MISSING_PIXEL_RGBA);
+            checkerMissingWarpPixels(warped);
             base.width = output.width;
             base.height = output.height;
             base.getContext('2d').putImageData(
@@ -639,7 +683,7 @@
             base.width = Math.max(1, Math.round(sw));
             base.height = Math.max(1, Math.round(sh));
             const baseCtx = base.getContext('2d');
-            baseCtx.fillStyle = MISSING_PIXEL_FILL;
+            baseCtx.fillStyle = missingPixelCheckerPattern(baseCtx);
             baseCtx.fillRect(0, 0, base.width, base.height);
             const sx = Math.max(0, capture.rect.x * colorScale);
             const sy = Math.max(0, capture.rect.y * colorScale);
@@ -1183,7 +1227,7 @@
                 // The pixel radius walk assumes an axis-aligned rectangle.
                 // A truly rotated candidate stays a quad and keeps the
                 // device-class radius estimate until the user adjusts it.
-                const cornerRadius = session.colorData && screenCandidate.rectified && !screenCandidate.clipped
+                const cornerRadius = session.colorData && screenCandidate.rectified
                     ? Core.measureScreenCornerRadius(screenCandidate, session.colorData.imageData,
                         session.colorData.scale, fallbackRadius)
                     : fallbackRadius;
@@ -1734,8 +1778,9 @@
             }
             // A screen clipped by the source image boundary is completed to
             // its expected aspect ratio. Any part outside the source image is
-            // filled neutral gray in the captured pixels.
-            ctx.fillStyle = MISSING_PIXEL_FILL;
+            // filled with the dark/light gray checkerboard in the captured
+            // pixels.
+            ctx.fillStyle = missingPixelCheckerPattern(ctx);
             ctx.fillRect(0, 0, w, h);
             const sx = Math.max(0, capture.rect.x);
             const sy = Math.max(0, capture.rect.y);
@@ -1755,6 +1800,7 @@
         const out = Core.quadrilateralOutputSize(points);
         const warped = Core.warpImageDataToQuad(getFullImageData(), points,
             out.width, out.height, MISSING_PIXEL_RGBA);
+        checkerMissingWarpPixels(warped);
         const temp = document.createElement('canvas');
         temp.width = out.width;
         temp.height = out.height;
