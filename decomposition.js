@@ -1153,14 +1153,22 @@
                     points: Core.visionPointsToImage(candidate.points,
                         session.width, session.height)
                 }));
-            const selected = Core.filterScreenCandidates(candidates, {
+            let selected = Core.filterScreenCandidates(candidates, {
                 imageWidth: session.width, imageHeight: session.height,
                 aspectRatios: screenAspectRatios()
             });
+            if (!selected.length && session.colorData) {
+                const edgeCandidate = Core.detectScreenFromEdges(session.colorData.imageData,
+                    session.colorData.scale, {
+                        imageWidth: session.width, imageHeight: session.height,
+                        aspectRatios: screenAspectRatios()
+                    });
+                if (edgeCandidate) selected = [edgeCandidate];
+            }
             session.captures = [];
             session.selectedCaptureId = null;
             for (const candidate of selected) {
-                const refined = session.colorData
+                const refined = session.colorData && !candidate.edgeDetected
                     ? Core.refineScreenCandidate(candidate, session.colorData.imageData,
                         session.colorData.scale)
                     : candidate;

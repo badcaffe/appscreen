@@ -804,7 +804,9 @@
         };
         const minContrast = options.extensionMinContrast ?? 4;
         const reached = [];
-        if (topPx > 0) {
+        if (topPx <= 0) {
+            reached.push('top');
+        } else {
             let reachesTop = true;
             // Walk up through every row. Any background gap ends the run:
             // then this was an ordinary inner panel, not a clipped screen.
@@ -813,12 +815,86 @@
             }
             if (reachesTop) reached.push('top');
         }
-        if (bottomPx < H) {
+        if (bottomPx >= H) {
+            reached.push('bottom');
+        } else {
             let reachesBottom = true;
+            let firstLow = -1;
             for (let y = bottomPx; y < H; y++) {
-                if (rowContrast(y) < minContrast) { reachesBottom = false; break; }
+                if (rowContrast(y) < minContrast) {
+                    reachesBottom = false;
+                    firstLow = y;
+                    break;
+                }
             }
-            if (reachesBottom) reached.push('bottom');
+            if (reachesBottom) {
+                reached.push('bottom');
+            } else if (firstLow >= 0) {
+                // A wide call-to-action/button that crosses the screen's side
+                // edges (e.g. a DOWNLOAD banner) looks just like background to
+                // the inside-vs-outside contrast check. The screen can resume
+                // below it. Find the strong screen band after the gap and stop
+                // at its last strong row (the real screen bottom), instead of
+                // running through the low-contrast poster background that can
+                // remain below the phone. Only a band that reaches the image
+                // bottom is treated as bottom-clipped.
+                const minRecovery = Math.max(4, Math.round(H * 0.03));
+                const maxOccluderGap = Math.max(12, Math.round(H * 0.25));
+                let strongest = 0;
+                for (let y = firstLow + 1; y < H; y++) {
+                    const contrast = rowContrast(y);
+                    if (contrast > strongest) strongest = contrast;
+                }
+                const strongContrast = Math.max(minContrast * 5, strongest * 0.3);
+                let resume = -1;
+                for (let y = firstLow + 1; y < H; y++) {
+                    if (rowContrast(y) >= strongContrast) { resume = y; break; }
+                }
+                let lastStrong = -1;
+                if (resume >= 0) {
+                    for (let y = resume; y < H; y++) {
+                        if (rowContrast(y) >= strongContrast) lastStrong = y;
+                    }
+                }
+                if (resume >= 0 && lastStrong >= resume &&
+                    lastStrong - resume + 1 >= minRecovery &&
+                    resume - firstLow <= maxOccluderGap) {
+                    const bottomPx = Math.min(H, lastStrong + 1);
+                    const visible = {
+                        x: b.x, y: b.y, width: b.width,
+                        height: bottomPx / scale - b.y
+                    };
+                    const visibleArea = visible.width * visible.height;
+                    const visibleAspect = Math.min(visible.width, visible.height) /
+                        Math.max(visible.width, visible.height);
+                    let visibleRatioDifference = null;
+                    for (const ratio of ratios) {
+                        if (!(ratio > 0)) continue;
+                        const difference = Math.abs(visibleAspect - ratio) / ratio;
+                        if (visibleRatioDifference === null || difference < visibleRatioDifference) {
+                            visibleRatioDifference = difference;
+                        }
+                    }
+                    const clipped = bottomPx >= H;
+                    return {
+                        ...candidate,
+                        points: rectPoints(visible),
+                        bounds: visible,
+                        area: visibleArea,
+                        areaFraction: visibleArea / (fullW * fullH),
+                        visibleArea,
+                        visibleAreaFraction: visibleArea / (fullW * fullH),
+                        aspect: visibleAspect,
+                        ratioDifference: visibleRatioDifference,
+                        clipped,
+                        clippedSides: clipped ? ['bottom'] : undefined,
+                        center: {
+                            x: visible.x + visible.width / 2,
+                            y: visible.y + visible.height / 2
+                        }
+                    };
+                }
+            }
         }
 
         // Exactly one clipped side is recoverable without guessing both ends.
@@ -850,6 +926,110 @@
                 x: completion.rect.x + completion.rect.width / 2,
                 y: completion.rect.y + completion.rect.height / 2
             }
+        };
+    }
+
+    // Last-resort screen finder for cases where Vision returns only small
+    // in-screen cards (so filterScreenCandidates comes back empty). A large
+    // screen has long straight outer edges: find the top horizontal edge and
+    // left vertical edge with Sobel, then let the image boundary stand in for
+    // missing right/bottom edges (the screen is clipped there).
+    function detectScreenFromEdges(imageData, scale, options = {}) {
+        if (!imageData || !imageData.data || !(scale > 0)) return null;
+        const W = imageData.width, H = imageData.height;
+        if (W < 32 || H < 32) return null;
+        const data = imageData.data;
+        const gray = new Float32Array(W * H);
+        for (let i = 0, j = 0; i < W * H; i++, j += 4) {
+            gray[i] = (data[j] * 0.299 + data[j + 1] * 0.587 + data[j + 2] * 0.114);
+        }
+        const gx = new Float32Array(W * H), gy = new Float32Array(W * H);
+        const at = (x, y) => gray[y * W + x];
+        for (let y = 1; y < H - 1; y++) {
+            for (let x = 1; x < W - 1; x++) {
+                const i = y * W + x;
+                gx[i] = -at(x - 1, y - 1) + at(x + 1, y - 1)
+                    - 2 * at(x - 1, y) + 2 * at(x + 1, y)
+                    - at(x - 1, y + 1) + at(x + 1, y + 1);
+                gy[i] = -at(x - 1, y - 1) - 2 * at(x, y - 1) - at(x + 1, y - 1)
+                    + at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1);
+            }
+        }
+        const threshold = options.edgeThreshold ?? 20;
+        const spanX = Math.max(3, Math.round(W * (options.minEdgeSpan ?? 0.45)));
+        const spanY = Math.max(3, Math.round(H * (options.minEdgeSpan ?? 0.45)));
+        const longestRunOnRow = y => {
+            let run = 0, best = 0;
+            for (let x = 1; x < W - 1; x++) {
+                if (Math.abs(gy[y * W + x]) >= threshold) {
+                    if (++run > best) best = run;
+                } else run = 0;
+            }
+            return best;
+        };
+        const longestRunOnColumn = x => {
+            let run = 0, best = 0;
+            for (let y = 1; y < H - 1; y++) {
+                if (Math.abs(gx[y * W + x]) >= threshold) {
+                    if (++run > best) best = run;
+                } else run = 0;
+            }
+            return best;
+        };
+
+        let topY = -1;
+        for (let y = 1; y < H - 1; y++) {
+            if (longestRunOnRow(y) >= spanX) { topY = y; break; }
+        }
+        let leftX = -1;
+        for (let x = 1; x < W - 1; x++) {
+            if (longestRunOnColumn(x) >= spanY) { leftX = x; break; }
+        }
+        if (topY < 0 || leftX < 0) return null;
+        // Soft edges span a few rows/columns; pick the strongest in a small
+        // neighbourhood of the first qualifying line.
+        for (let y = Math.max(1, topY - 3); y <= Math.min(H - 2, topY + 4); y++) {
+            if (longestRunOnRow(y) > longestRunOnRow(topY)) topY = y;
+        }
+        for (let x = Math.max(1, leftX - 3); x <= Math.min(W - 2, leftX + 4); x++) {
+            if (longestRunOnColumn(x) > longestRunOnColumn(leftX)) leftX = x;
+        }
+        // A right screen edge (typically only visible above an overflowing
+        // card row) is the strongest vertical edge to the right of the
+        // left/body edge. If there is none, the right side is image-clipped.
+        let rightX = W;
+        let rightBest = Math.max(1, Math.round(H * (options.minRightEdgeSupport ?? 0.25)));
+        for (let x = leftX + spanX; x < W - 1; x++) {
+            let support = 0;
+            for (let y = 1; y < H - 1; y++) {
+                if (Math.abs(gx[y * W + x]) >= threshold) support++;
+            }
+            if (support > rightBest) { rightBest = support; rightX = x; }
+        }
+
+        const fullW = options.imageWidth ?? W / scale;
+        const fullH = options.imageHeight ?? H / scale;
+        const leftBound = leftX / scale, rightBound = rightX / scale;
+        const bounds = {
+            x: leftBound, y: topY / scale,
+            width: rightBound - leftBound, height: fullH - topY / scale
+        };
+        const area = bounds.width * bounds.height;
+        const areaFraction = area / (fullW * fullH);
+        if (areaFraction < (options.minAreaFraction ?? 0.12) || areaFraction > 0.95) return null;
+        const aspect = Math.min(bounds.width, bounds.height) / Math.max(bounds.width, bounds.height);
+        let ratioDifference = null;
+        for (const ratio of options.aspectRatios || []) {
+            if (!(ratio > 0)) continue;
+            const difference = Math.abs(aspect - ratio) / ratio;
+            if (ratioDifference === null || difference < ratioDifference) ratioDifference = difference;
+        }
+        if (ratioDifference === null || ratioDifference > (options.tolerance ?? 0.08)) return null;
+        return {
+            confidence: 1, sourceIndex: -1, bounds,
+            points: rectPoints(bounds), area, areaFraction, aspect, ratioDifference,
+            rectified: true, edgeDetected: true,
+            center: { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
         };
     }
 
@@ -945,9 +1125,147 @@
     // bezel by walking inward along those axes, then map the shrunk rectangle
     // back to image coordinates. Keeping the basis preserves the phone's
     // real rotation instead of forcing an axis-aligned rect.
+    // Vision can report a rotated phone screen with the right general area
+    // but a slightly wrong tilt (for example its top edge can slope 4° more
+    // than the real screen). Trimming parallel to those edges then keeps the
+    // wrong shape. Fit each boundary line from image luminance jumps instead:
+    // sample along the four guide normals, keep points at the inward
+    // bezel→screen transition, RANSAC the four lines, then intersect them.
+    function fitRotatedScreenEdges(candidate, imageData, scale, options = {}) {
+        if (!candidate || !Array.isArray(candidate.points) || candidate.points.length !== 4 ||
+            !imageData || !imageData.data || !(scale > 0)) return null;
+        const ordered = orderQuad(candidate.points);
+        if (ordered.length !== 4) return null;
+        const [tl, tr, br, bl] = ordered;
+        let ux = tr.x - tl.x, uy = tr.y - tl.y;
+        const uw = Math.hypot(ux, uy);
+        if (!(uw > 20)) return null;
+        ux /= uw; uy /= uw;
+        let vx = bl.x - tl.x, vy = bl.y - tl.y;
+        const vh = Math.hypot(vx, vy);
+        if (!(vh > 20)) return null;
+        const ortho = vx * ux + vy * uy;
+        vx = (vx - ortho * ux) / vh;
+        vy = (vy - ortho * uy) / vh;
+        const vlen = Math.hypot(vx, vy) || 1;
+        vx /= vlen; vy /= vlen;
+        const w = (uw + Math.hypot(br.x - bl.x, br.y - bl.y)) / 2;
+        const h = (vh + Math.hypot(br.x - tr.x, br.y - tr.y)) / 2;
+        const minDim = Math.min(w, h);
+        const search = Math.max(3, Math.round(minDim * (options.rotatedEdgeSearchFraction ?? 0.08)));
+        const sw = imageData.width, sh = imageData.height;
+        const data = imageData.data;
+        const lumAt = (x, y) => {
+            const ix = clamp(Math.round(x * scale), 0, sw - 1);
+            const iy = clamp(Math.round(y * scale), 0, sh - 1);
+            const i = (iy * sw + ix) * 4;
+            return data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+        };
+        const pointAt = (side, t, depth) => {
+            if (side === 'top') return [tl.x + ux * w * t + vx * depth, tl.y + uy * w * t + vy * depth];
+            if (side === 'bottom') return [tl.x + ux * w * t + vx * (h - depth), tl.y + uy * w * t + vy * (h - depth)];
+            if (side === 'left') return [tl.x + vx * h * t + ux * depth, tl.y + vy * h * t + uy * depth];
+            return [tl.x + ux * w + vx * h * t - ux * depth, tl.y + uy * w + vy * h * t - uy * depth];
+        };
+        const sampleT = side => {
+            const ts = [];
+            if (side === 'top' || side === 'bottom') {
+                // The centre of an iPhone top is a black notch, and the bottom
+                // centre can have a home-indicator bar. Both create fake
+                // bezel→screen jumps. Sample the two visible side spans.
+                for (let k = 0; k < 20; k++) {
+                    ts.push(0.10 + 0.18 * k / 19);
+                    ts.push(0.72 + 0.18 * k / 19);
+                }
+            } else {
+                for (let k = 0; k < 41; k++) ts.push(0.10 + 0.80 * k / 40);
+            }
+            return ts;
+        };
+        const collect = side => {
+            const points = [];
+            for (const t of sampleT(side)) {
+                let prev = lumAt(...pointAt(side, t, -search));
+                let bestJump = 0, bestDepth = -search;
+                for (let depth = -search + 1; depth <= search; depth++) {
+                    const current = lumAt(...pointAt(side, t, depth));
+                    const jump = current - prev;
+                    if (jump > bestJump) { bestJump = jump; bestDepth = depth - 1; }
+                    prev = current;
+                }
+                if (bestJump >= (options.rotatedEdgeMinContrast ?? 60)) {
+                    const [x, y] = pointAt(side, t, bestDepth);
+                    points.push({ x, y });
+                }
+            }
+            return points;
+        };
+        const fitLine = (points, vertical) => {
+            if (points.length < 5) return null;
+            const A = points.map(p => vertical ? p.y : p.x);
+            const B = points.map(p => vertical ? p.x : p.y);
+            let best = null;
+            for (let i = 0; i < points.length; i++) {
+                for (let j = i + 1; j < points.length; j++) {
+                    const da = A[j] - A[i];
+                    if (Math.abs(da) < Math.max(6, (vertical ? h : w) * 0.05)) continue;
+                    const slope = (B[j] - B[i]) / da;
+                    const intercept = B[i] - slope * A[i];
+                    let count = 0;
+                    for (let k = 0; k < points.length; k++) {
+                        if (Math.abs(B[k] - (slope * A[k] + intercept)) <= 2.5) count++;
+                    }
+                    if (!best || count > best.count) best = { count, slope, intercept };
+                }
+            }
+            if (!best || best.count < Math.max(5, Math.ceil(points.length * 0.4))) return null;
+            // Re-fit with the inlier set for sub-pixel endpoints.
+            let sx = 0, sy = 0, sxx = 0, sxy = 0, n = 0;
+            for (let k = 0; k < points.length; k++) {
+                if (Math.abs(B[k] - (best.slope * A[k] + best.intercept)) > 2.5) continue;
+                sx += A[k]; sy += B[k]; sxx += A[k] * A[k]; sxy += A[k] * B[k]; n++;
+            }
+            const denominator = n * sxx - sx * sx;
+            if (!(Math.abs(denominator) > 1e-6)) return null;
+            const slope = (n * sxy - sx * sy) / denominator;
+            return { slope, intercept: (sy - slope * sx) / n };
+        };
+        const top = fitLine(collect('top'), false);
+        const bottom = fitLine(collect('bottom'), false);
+        const left = fitLine(collect('left'), true);
+        const right = fitLine(collect('right'), true);
+        if (!top || !bottom || !left || !right) return null;
+        const cross = (horizontal, vertical) => {
+            // y = horizontal.slope*x + horizontal.intercept
+            // x = vertical.slope*y + vertical.intercept
+            const y = (horizontal.slope * vertical.intercept + horizontal.intercept) /
+                (1 - horizontal.slope * vertical.slope);
+            return { x: vertical.slope * y + vertical.intercept, y };
+        };
+        const points = [cross(top, left), cross(top, right), cross(bottom, right), cross(bottom, left)];
+        if (points.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
+        const area = polygonArea(points);
+        const candidateArea = polygonArea(candidate.points);
+        if (!(area > candidateArea * 0.5) || area > candidateArea * 1.6 || area < 500) return null;
+        const bounds = boundsOfPoints(points);
+        const fittedWidth = (Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y) +
+            Math.hypot(points[2].x - points[3].x, points[2].y - points[3].y)) / 2;
+        const fittedHeight = (Math.hypot(points[3].x - points[0].x, points[3].y - points[0].y) +
+            Math.hypot(points[2].x - points[1].x, points[2].y - points[1].y)) / 2;
+        return {
+            ...candidate, points, bounds, area,
+            areaFraction: area / ((sw / scale) * (sh / scale)),
+            aspect: Math.min(fittedWidth, fittedHeight) / Math.max(fittedWidth, fittedHeight),
+            center: { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 },
+            rotatedTrimmed: true
+        };
+    }
+
     function trimRotatedScreenCandidate(candidate, imageData, scale, options = {}) {
         if (!candidate || !Array.isArray(candidate.points) || candidate.points.length !== 4 ||
             !imageData || !imageData.data || !(scale > 0)) return candidate;
+        const fitted = fitRotatedScreenEdges(candidate, imageData, scale, options);
+        if (fitted) return fitted;
         const [tl, tr, br, bl] = orderQuad(candidate.points);
         let ux = tr.x - tl.x, uy = tr.y - tl.y;
         let vx = bl.x - tl.x, vy = bl.y - tl.y;
@@ -1383,7 +1701,7 @@
         splitGroup, reportConfidence, sampleTextColor, rgbaToHex, colorDistance,
         computeCanvasFit, placementSettingsForRect, quadrilateralOutputSize, fitFontSizeToWidth,
         solveLinearSystem, homographyBetween, applyHomography, warpImageDataToQuad,
-        fitBackground, filterScreenCandidates, extendClippedScreenCandidate,
+        fitBackground, filterScreenCandidates, extendClippedScreenCandidate, detectScreenFromEdges,
         suggestScreenCornerRadius, completeClippedScreen,
         refineScreenCandidate, measureScreenCornerRadius, visionOcrLanguagesForLocales
     };

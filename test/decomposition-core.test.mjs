@@ -672,3 +672,168 @@ test('automatic screen analysis applies clipped-screen extension after refinemen
     const source = fs.readFileSync(new URL('../decomposition.js', import.meta.url), 'utf8');
     assert.match(source, /Core\.extendClippedScreenCandidate\(refined/);
 });
+
+test('Sobel fallback finds a large white screen bounded by the image edges', () => {
+    const W = 200, H = 400;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < data.length; i += 4) {
+        data[i] = 20; data[i + 1] = 25; data[i + 2] = 32; data[i + 3] = 255;
+    }
+    for (let y = 60; y < H; y++) {
+        for (let x = 30; x < W; x++) {
+            const i = (y * W + x) * 4;
+            data[i] = 248; data[i + 1] = 248; data[i + 2] = 248;
+        }
+    }
+    const candidate = core.detectScreenFromEdges({ width: W, height: H, data }, 1, {
+        imageWidth: W, imageHeight: H, aspectRatios: [W / H]
+    });
+    assert.ok(candidate, 'the clipped bright screen should be found');
+    assert.ok(Math.abs(candidate.bounds.x - 30) <= 2);
+    assert.ok(Math.abs(candidate.bounds.y - 60) <= 2);
+    assert.ok(Math.abs(candidate.bounds.width - 170) <= 2);
+    assert.ok(Math.abs(candidate.bounds.height - 340) <= 2);
+    assert.equal(candidate.edgeDetected, true);
+});
+
+test('Sobel fallback uses the right screen edge instead of an overflowing image edge', () => {
+    const W = 200, H = 400;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < data.length; i += 4) {
+        data[i] = 20; data[i + 1] = 25; data[i + 2] = 32; data[i + 3] = 255;
+    }
+    for (let y = 80; y < H; y++) {
+        for (let x = 20; x < 160; x++) {
+            const i = (y * W + x) * 4;
+            data[i] = 248; data[i + 1] = 248; data[i + 2] = 248;
+        }
+    }
+    const candidate = core.detectScreenFromEdges({ width: W, height: H, data }, 1, {
+        imageWidth: W, imageHeight: H, aspectRatios: [140 / 320]
+    });
+    assert.ok(candidate);
+    assert.ok(Math.abs(candidate.bounds.x - 20) <= 2);
+    assert.ok(Math.abs(candidate.bounds.width - 140) <= 2,
+        `right edge should stop at the screen edge, got width ${candidate.bounds.width}`);
+});
+
+test('Sobel fallback rejects a blank image and a screen aspect it cannot match', () => {
+    const W = 100, H = 200;
+    const flat = new Uint8ClampedArray(W * H * 4).fill(255);
+    assert.equal(core.detectScreenFromEdges({ width: W, height: H, data: flat }, 1, {
+        imageWidth: W, imageHeight: H, aspectRatios: [0.5]
+    }), null);
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < data.length; i += 4) {
+        data[i] = 20; data[i + 1] = 20; data[i + 2] = 20; data[i + 3] = 255;
+    }
+    for (let y = 30; y < H; y++) for (let x = 15; x < W; x++) {
+        const i = (y * W + x) * 4;
+        data[i] = 250; data[i + 1] = 250; data[i + 2] = 250;
+    }
+    assert.equal(core.detectScreenFromEdges({ width: W, height: H, data }, 1, {
+        imageWidth: W, imageHeight: H, aspectRatios: [0.75]
+    }), null);
+});
+
+test('automatic screen analysis uses the Sobel fallback only when Vision candidates filter empty', () => {
+    const source = fs.readFileSync(new URL('../decomposition.js', import.meta.url), 'utf8');
+    assert.match(source, /if \(!selected\.length && session\.colorData\) \{[\s\S]*?Core\.detectScreenFromEdges\(/);
+    assert.match(source, /const refined = session\.colorData && !candidate\.edgeDetected/);
+});
+
+function occludedBottomFixture({ restoreScreen = true, screenEnd = 400 } = {}) {
+    const W = 250, H = 400;
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < data.length; i += 4) {
+        data[i] = 200; data[i + 1] = 120; data[i + 2] = 100; data[i + 3] = 255;
+    }
+    for (let y = 100; y < H; y++) {
+        if (y >= 240 && (!restoreScreen || y < 320)) {
+            for (let x = 0; x < W; x++) {
+                const i = (y * W + x) * 4;
+                data[i] = 200; data[i + 1] = 240; data[i + 2] = 80;
+            }
+            continue;
+        }
+        if (y >= screenEnd) continue;
+        for (let x = 30; x < 190; x++) {
+            const i = (y * W + x) * 4;
+            data[i] = 20; data[i + 1] = 24; data[i + 2] = 28;
+        }
+    }
+    const bounds = { x: 30, y: 100, width: 160, height: 140 };
+    return {
+        candidate: { bounds, points: core.rectPoints(bounds), aspect: 160 / 100 },
+        imageData: { width: W, height: H, data }
+    };
+}
+
+test('a wide button occluding the screen does not stop bottom extension; it extends to the image edge without aspect-completing', () => {
+    const { candidate, imageData } = occludedBottomFixture();
+    const result = core.extendClippedScreenCandidate(candidate, imageData, 1, {
+        imageWidth: imageData.width, imageHeight: imageData.height,
+        aspectRatios: [imageData.width / imageData.height]
+    });
+    assert.notEqual(result, candidate);
+    assert.equal(result.clipped, true);
+    assert.deepEqual([...result.clippedSides], ['bottom']);
+    assert.ok(Math.abs(result.bounds.y - 100) < 1e-6);
+    assert.ok(Math.abs(result.bounds.height - 300) < 1e-6,
+        '图二: stop at the visible image bottom instead of aspect-completing');
+    assert.ok(Math.abs(result.bounds.y + result.bounds.height - 400) < 1e-6);
+    assert.ok(Math.abs(result.aspect - 160 / 300) < 1e-9);
+});
+
+test('after an occluder, the extension stops at the last strong screen row instead of the poster background', () => {
+    const { candidate, imageData } = occludedBottomFixture({ screenEnd: 370 });
+    const result = core.extendClippedScreenCandidate(candidate, imageData, 1, {
+        imageWidth: imageData.width, imageHeight: imageData.height,
+        aspectRatios: [imageData.width / imageData.height]
+    });
+    assert.notEqual(result, candidate);
+    assert.equal(result.clipped, false);
+    assert.equal(result.clippedSides, undefined);
+    assert.ok(Math.abs(result.bounds.height - 270) < 1e-6,
+        `should end at screen row 370, got bottom ${result.bounds.y + result.bounds.height}`);
+});
+
+test('a low-contrast gap that never returns to screen contrast is not extended', () => {
+    const { candidate, imageData } = occludedBottomFixture({ restoreScreen: false });
+    const result = core.extendClippedScreenCandidate(candidate, imageData, 1, {
+        imageWidth: imageData.width, imageHeight: imageData.height,
+        aspectRatios: [imageData.width / imageData.height]
+    });
+    assert.equal(result, candidate);
+    assert.notEqual(result.clipped, true);
+});
+
+test('rotated edge fitting corrects a guide quad whose tilt differs from the real screen', () => {
+    const W = 400, H = 500, cx = 200, cy = 250;
+    const map = (angle, x, y) => ({
+        x: cx + Math.cos(angle) * x - Math.sin(angle) * y,
+        y: cy + Math.sin(angle) * x + Math.cos(angle) * y
+    });
+    const rect = (angle, hw, hh) => [
+        map(angle, -hw, -hh), map(angle, hw, -hh),
+        map(angle, hw, hh), map(angle, -hw, hh)
+    ];
+    const real = rect(2 * Math.PI / 180, 120, 150);
+    const guide = rect(4 * Math.PI / 180, 120, 150);
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const i = (y * W + x) * 4;
+            const v = core.pointInPolygon(x + 0.5, y + 0.5, real) ? 250 : 0;
+            data[i] = v; data[i + 1] = v; data[i + 2] = v; data[i + 3] = 255;
+        }
+    }
+    const refined = core.refineScreenCandidate({
+        points: guide, bounds: core.boundsOfPoints(guide)
+    }, { width: W, height: H, data }, 1);
+    assert.equal(refined.rotatedTrimmed, true);
+    refined.points.forEach((point, i) => {
+        assert.ok(Math.hypot(point.x - real[i].x, point.y - real[i].y) < 3,
+            `corner ${i} should follow the real 2° screen, not the 4° guide`);
+    });
+});

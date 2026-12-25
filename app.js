@@ -11002,6 +11002,12 @@ function getSelectionRect() {
 // get corner resize handles; text elements additionally get side handles
 // that change the wrap width (re-flow without changing the font size).
 // Every selectable object also gets the rotate handle above its top edge.
+function isFullscreenFramelessSelection() {
+    if (!selectedDevice) return false;
+    const placement = getActivePlacement();
+    return !!(placement && placement.deviceClass === 'none' && placement.fullscreen);
+}
+
 function getSelectionHandles() {
     if (selectedElementId) {
         const el = getSelectedElement();
@@ -11014,7 +11020,7 @@ function getSelectionHandles() {
     if (selectedPopoutId) return ['nw', 'ne', 'sw', 'se', 'rotate'];
     const placement = getActivePlacement();
     // Frameless + Full Screen: no control points — only the blue frame.
-    if (selectedDevice && placement && placement.deviceClass === 'none' && placement.fullscreen) return [];
+    if (isFullscreenFramelessSelection()) return [];
     if (selectedDevice && placementRenderPipeline(getCurrentScreenshot(), placement, placement.screenshot) !== 'model3d') {
         return ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w', 'rotate'];
     }
@@ -11130,7 +11136,26 @@ function drawSelectionOverlay() {
 
     const scale = selectionScreenScale(dims);
     const handleSize = getSelectionHandleSize(dims);
-    const strokeW = Math.max(1, 1.5 / scale);
+    const fullscreenFrameless = isFullscreenFramelessSelection();
+    const frame = fullscreenFrameless
+        ? { x: 0, y: 0, w: dims.width, h: dims.height, rotation: 0 }
+        : rect;
+    // A fullscreen frameless mockup fills the canvas itself: hug its edge,
+    // match the canvas silhouette's corner radius, and use a heavier stroke
+    // so the selected state stays readable without resize handles.
+    let frameRadius = 0;
+    let strokeW = Math.max(1, 1.5 / scale);
+    if (fullscreenFrameless) {
+        strokeW = Math.max(1, 3 / scale);
+        const layoutWidth = parseFloat(canvas.style.width) ||
+            (canvas.getBoundingClientRect().width / (canvasZoom || 1));
+        const baseScale = (layoutWidth / dims.width) || scale;
+        const cs = getComputedStyle(canvasWrapper);
+        const cssRadii = ['borderTopLeftRadius', 'borderTopRightRadius',
+            'borderBottomRightRadius', 'borderBottomLeftRadius']
+            .map(k => parseFloat(cs[k]) || 0);
+        frameRadius = Math.max(12, ...cssRadii) / baseScale;
+    }
     const pts = getSelectionHandlePositions(rect, dims);
     const handleIds = getSelectionHandles();
     const sizeKey = handleSize.toFixed(2);
@@ -11153,7 +11178,8 @@ function drawSelectionOverlay() {
 
     if (!structureMatches) {
         overlay.dataset.handleSize = sizeKey;
-        let svg = `<rect class="selection-frame" x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}"
+        let svg = `<rect class="selection-frame" x="${frame.x}" y="${frame.y}" width="${frame.w}" height="${frame.h}"
+            rx="${frameRadius}" ry="${frameRadius}"
             fill="none" stroke="rgba(10, 132, 255, 0.9)" stroke-width="${strokeW}"
             stroke-dasharray="${6 / scale} ${4 / scale}" pointer-events="none"/>`;
         if (hasRotateHandle) {
@@ -11188,12 +11214,16 @@ function drawSelectionOverlay() {
 
     // Update frame geometry + rotation (+ stroke stays constant in
     // screen px as the view scales)
-    frameEl.setAttribute('x', rect.x);
-    frameEl.setAttribute('y', rect.y);
-    frameEl.setAttribute('width', rect.w);
-    frameEl.setAttribute('height', rect.h);
+    frameEl.setAttribute('x', frame.x);
+    frameEl.setAttribute('y', frame.y);
+    frameEl.setAttribute('width', frame.w);
+    frameEl.setAttribute('height', frame.h);
+    frameEl.setAttribute('rx', frameRadius);
+    frameEl.setAttribute('ry', frameRadius);
     frameEl.setAttribute('stroke-width', strokeW);
-    frameEl.setAttribute('stroke-dasharray', `${6 * scale} ${4 * scale}`);
+    frameEl.setAttribute('stroke-dasharray', fullscreenFrameless
+        ? 'none'
+        : `${6 * scale} ${4 * scale}`);
     if (rotation) {
         frameEl.setAttribute('transform', `rotate(${rotation} ${center.x} ${center.y})`);
     } else {
