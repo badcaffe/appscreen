@@ -31,11 +31,29 @@ test('frameless + fullscreen selection frame hugs and rounds to the canvas and i
     assert.match(fn, /\{ x: 0, y: 0, w: dims\.width, h: dims\.height, rotation: 0 \}/);
     assert.match(fn, /strokeW = Math\.max\(1, 3 \/ scale\)/);
     assert.match(fn, /borderTopLeftRadius/);
-    assert.match(fn, /frameRadius = Math\.max\(12, \.\.\.cssRadii\) \/ baseScale/);
+    assert.match(fn, /const maxR = Math\.max\(12, \.\.\.cssRadii\)/);
+    assert.match(fn, /frameRadius = maxR \/ baseScale/);
     assert.match(fn, /frameEl\.setAttribute\('rx', frameRadius\)/);
     assert.match(fn, /frameEl\.setAttribute\('ry', frameRadius\)/);
     assert.match(fn, /fullscreenFrameless\s*\?\s*'none'/,
         'the fullscreen frameless frame must be a solid line');
+});
+
+test('asymmetric canvas silhouettes keep per-corner radii on the frame', () => {
+    // The folded Duo's wrapper carries [small, r, r, small] hinge/free-edge
+    // radii; the frame must mirror them corner by corner (as a <path>),
+    // not collapse them into one max radius.
+    const fn = extractFunction('drawSelectionOverlay');
+    assert.match(fn, /let frameRadii = null/);
+    assert.match(fn, /cssRadii\.some\(r => Math\.abs\(maxR - r\) > 0\.5\)/,
+        'detect a genuinely asymmetric wrapper silhouette');
+    assert.match(fn, /frameRadii = cssRadii\.map\(r => Math\.max\(12, r\) \/ baseScale\)/);
+    assert.match(fn, /frameEl\.tagName\.toLowerCase\(\) === \(frameIsPath \? 'path' : 'rect'\)/,
+        'rebuild the frame when the element kind flips');
+    assert.match(fn, /roundedRectPathD\(frame\.x, frame\.y, frame\.w, frame\.h, frameRadii\)/);
+    const helper = extractFunction('roundedRectPathD');
+    assert.match(helper, /\[tl, tr, br, bl\]/);
+    assert.match(helper, /Math\.min\(v, cap\)/, 'radii clamp to the rect half-size');
 });
 
 test('ordinary selections keep the original thin square frame and handles', () => {

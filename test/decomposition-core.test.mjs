@@ -1031,3 +1031,29 @@ test('Decompose capture handles use the smaller 9px square after screen detectio
     assert.match(source, /const size = 4\.5 \/ Math\.max\(session\.displayScale, 0\.0001\);/);
     assert.doesNotMatch(source, /const size = 7 \/ Math\.max\(session\.displayScale, 0\.0001\);/);
 });
+
+test('landscape screen aspect snapping can reach the device boundary beyond the old work bounds', () => {
+    const ratio = 2868 / 1320;
+    const x = 176.17714285714285, y = 764.1171428571429;
+    const height = 829.6714285714286;
+    const rightEdge = x + height * ratio;
+    const rect = { x, y, width: rightEdge - x - 3, height };
+    const tightBounds = { left: -330, right: 1650, top: -717, bottom: 3585 };
+    const dragRoom = { left: -330 - 2868, right: 1650 + 2868, top: -717 - 2868, bottom: 3585 + 2868 };
+    assert.equal(core.snapAspectEdge(rect, 'e', ratio, 10, tightBounds), null,
+        'the old workBounds stopped the edge before the landscape boundary');
+    const snapped = core.snapAspectEdge(rect, 'e', ratio, 10, dragRoom);
+    assert.ok(snapped);
+    assert.ok(Math.abs(snapped.edge - rightEdge) < 1e-6);
+    assert.ok(Math.abs(snapped.rect.height - height) < 1e-6);
+    assert.ok(Math.abs(snapped.rect.width - height * ratio) < 1e-6);
+    assert.equal(core.snapAspectEdge(rect, 'e', 1320 / 2868, 10, dragRoom), null,
+        'portrait ratio should not match a landscape-sized edge');
+});
+
+test('Decompose aspect snapping tries the reciprocal orientation and resize drags use the wider dragBounds', () => {
+    const source = fs.readFileSync(new URL('../decomposition.js', import.meta.url), 'utf8');
+    assert.match(source, /const sourceAspect = session\.width \/ session\.height;\s*\n\s*const ratios = \[sourceAspect\];\s*\n\s*if \(Math\.abs\(sourceAspect - 1\) > 1e-6\) ratios\.push\(1 \/ sourceAspect\);/);
+    assert.match(source, /eventPoint\(event, drag\.mode === 'resize' \? dragBounds\(\) : undefined\)/);
+    assert.match(source, /function dragBounds\(\) \{[\s\S]*?const extra = Math\.max\(session\.width, session\.height\);/);
+});

@@ -623,6 +623,56 @@ async fn appstore_connect_get(jwt: String, path: Option<String>) -> Result<AppSt
     }).await.map_err(|e| format!("task failed: {e}"))?
 }
 
+/// Write-side counterpart of appstore_connect_get (create a new App Store
+/// version and its localizations). Only the two write methods the Release
+/// form needs are allowed, and the path stays on the same /v1/ surface.
+#[tauri::command]
+async fn appstore_connect_send(
+    jwt: String,
+    method: String,
+    path: String,
+    body: Option<String>,
+) -> Result<AppStoreConnectResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !path.starts_with("/v1/") || path.contains("..") {
+            return Err("invalid App Store Connect API path".to_string());
+        }
+        let method = method.trim().to_ascii_uppercase();
+        if !matches!(method.as_str(), "POST" | "PATCH") {
+            return Err("unsupported App Store Connect API method".to_string());
+        }
+        let target = format!("https://api.appstoreconnect.apple.com{}", path);
+        let auth = format!("Authorization: Bearer {}", jwt);
+        let mut args: Vec<String> = vec![
+            "-g".into(), "-sS".into(), "--max-time".into(), "30".into(),
+            "-w".into(), "\n%{http_code}".into(),
+            "-X".into(), method,
+            "-H".into(), auth,
+        ];
+        if let Some(body) = body {
+            args.push("-H".into());
+            args.push("Content-Type: application/json".into());
+            args.push("--data-binary".into());
+            args.push(body);
+        }
+        args.push(target);
+        let out = std::process::Command::new("curl")
+            .args(&args)
+            .output()
+            .map_err(|e| format!("curl failed: {e}"))?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let (body, status) = match text.rsplit_once('\n') {
+            Some((b, s)) => (b.to_string(), s.trim().parse::<u16>().unwrap_or(0)),
+            None => (text, 0),
+        };
+        if status == 0 {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if err.is_empty() { "network request failed".to_string() } else { err });
+        }
+        Ok(AppStoreConnectResponse { status, body })
+    }).await.map_err(|e| format!("task failed: {e}"))?
+}
+
 /// Only Apple's image/CDN hosts may be fetched with the asset commands.
 fn asc_asset_url_ok(url: &str) -> bool {
     url.starts_with("https://") && (url.contains(".mzstatic.com/") || url.contains(".apple.com/"))
@@ -1723,6 +1773,7 @@ pub fn run() {
             save_project_file,
             read_project_file,
             appstore_connect_get,
+            appstore_connect_send,
             appstore_fetch_asset,
             appstore_download_file,
             open_new_project_window,

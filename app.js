@@ -5,8 +5,8 @@ const state = {
         appInfo: { bundleId: '', sku: '', category: '' },
         // Localized App Store listing fields, keyed by locale.
         storeListings: {},
-        // Current release, separate from Store Listing: version is global,
-        // release notes are localized.
+        // Current release, separate from the store listing fields: version
+        // is global, release notes are localized.
         release: { version: '1.0.0', whatsNew: {} },
         // Legacy flat mirrors kept in sync for older files/exports.
         name: '', subtitle: '', description: '', whatsNew: '',
@@ -323,13 +323,15 @@ function getTextLanguageSettings(text, lang) {
             lineHeight: sourceSettings ? sourceSettings.lineHeight : (text.lineHeight || 110),
             headlineRotation: sourceSettings ? (sourceSettings.headlineRotation || 0) : (text.headlineRotation || 0),
             subheadlineRotation: sourceSettings ? (sourceSettings.subheadlineRotation || 0) : (text.subheadlineRotation || 0),
-            // Explicit per-block positions ride along when the source
-            // language has them (JSON.stringify drops the undefined keys,
-            // so legacy layouts never persist them)
+            // Explicit per-block positions and wrap widths ride along when
+            // the source language has them (JSON.stringify drops the
+            // undefined keys, so legacy layouts never persist them)
             headlineX: sourceSettings && typeof sourceSettings.headlineX === 'number' ? sourceSettings.headlineX : undefined,
             headlineY: sourceSettings && typeof sourceSettings.headlineY === 'number' ? sourceSettings.headlineY : undefined,
+            headlineW: sourceSettings && typeof sourceSettings.headlineW === 'number' ? sourceSettings.headlineW : undefined,
             subheadlineX: sourceSettings && typeof sourceSettings.subheadlineX === 'number' ? sourceSettings.subheadlineX : undefined,
-            subheadlineY: sourceSettings && typeof sourceSettings.subheadlineY === 'number' ? sourceSettings.subheadlineY : undefined
+            subheadlineY: sourceSettings && typeof sourceSettings.subheadlineY === 'number' ? sourceSettings.subheadlineY : undefined,
+            subheadlineW: sourceSettings && typeof sourceSettings.subheadlineW === 'number' ? sourceSettings.subheadlineW : undefined
         };
     }
     // Backfill rotation for language layouts saved before canvas rotation
@@ -355,12 +357,15 @@ function getEffectiveLayout(text, lang) {
             lineHeight: text.lineHeight || 110,
             headlineRotation: text.headlineRotation || 0,
             subheadlineRotation: text.subheadlineRotation || 0,
-            // Explicit per-block positions: optional — absent means the
-            // block still uses the legacy shared anchor (offsetY/position)
+            // Explicit per-block positions and wrap widths: optional —
+            // absent means the block still uses the legacy shared anchor
+            // (offsetY/position) and the legacy full wrap width
             headlineX: typeof text.headlineX === 'number' ? text.headlineX : undefined,
             headlineY: typeof text.headlineY === 'number' ? text.headlineY : undefined,
+            headlineW: typeof text.headlineW === 'number' ? text.headlineW : undefined,
             subheadlineX: typeof text.subheadlineX === 'number' ? text.subheadlineX : undefined,
-            subheadlineY: typeof text.subheadlineY === 'number' ? text.subheadlineY : undefined
+            subheadlineY: typeof text.subheadlineY === 'number' ? text.subheadlineY : undefined,
+            subheadlineW: typeof text.subheadlineW === 'number' ? text.subheadlineW : undefined
         };
     }
     return getTextLanguageSettings(text, lang);
@@ -438,8 +443,8 @@ function focusedPlacementIndex() {
 }
 
 function placementTypeLabel(placement) {
-    if (placement.deviceClass === 'none') return t('Frameless');
-    if (placement.deviceClass === 'auto') return t('Automatic');
+    if (placement.deviceClass === 'none') return t('No Frame');
+    if (placement.deviceClass === 'auto') return t('Auto Assign Frame');
     return PLACEABLE_LABELS[placement.deviceClass] ||
         DEVICE_NAMES[placement.deviceClass] || placement.deviceClass;
 }
@@ -703,8 +708,11 @@ function renderDevicePlacementList() {
 
     devices.forEach((placement, index) => {
         const row = document.createElement('div');
+        // Mark the ACTIVE placement even before an explicit selection:
+        // popouts and the tab's sliders target getActivePlacement(), which
+        // falls back to the first device — the card must show that.
         row.className = 'device-placement-row' +
-            (placement.id === selectedPlacementId ? ' selected' : '');
+            (placement.id === (selectedPlacementId || devices[0]?.id) ? ' selected' : '');
         row.draggable = true;
         row.dataset.placementIndex = index;
                 row.innerHTML = `
@@ -731,8 +739,8 @@ function renderDevicePlacementList() {
                         <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/>
                     </svg>
                 </button>
-                <button type="button" class="mc-fullscreen-btn" title="${t('Fill the whole canvas without a border')}">Full Screen</button>
-                <button class="mc-menu" title="${t('Mockup options')}">
+                <button type="button" class="mc-fullscreen-btn" title="${t('Fill the whole canvas without a border')}">${t('Full Screen')}</button>
+                <button class="mc-menu" title="${t('Device options')}">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                         <circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/>
                     </svg>
@@ -1078,8 +1086,8 @@ function openPlacementTypeMenu(placement, anchorBtn) {
 
     menu.innerHTML = '';
     const entries = [
-        { type: 'auto', label: t('Automatic') },
-        { type: 'none', label: t('Frameless') },
+        { type: 'auto', label: t('Auto Assign Frame') },
+        { type: 'none', label: t('No Frame') },
         ...PLACEABLE_DEVICES.map(key => ({ type: key, label: PLACEABLE_LABELS[key] || DEVICE_NAMES[key] || key }))
     ];
     entries.forEach(({ type, label }) => {
@@ -1136,10 +1144,11 @@ function openMockupCardMenu(placement, anchor) {
 
     const isFrameless = placement.deviceClass === 'none';
 
-    addHeader(t('Device'));
-    addOpt(t('Automatic'), placement.autoResolved || placement.deviceClass === 'auto',
+    addHeader(t('Device Frame'));
+    addOpt(t('Auto Assign Frame'), placement.autoResolved || placement.deviceClass === 'auto',
         () => changePlacementDeviceType(placement, 'auto'));
-    addOpt(t('Frameless'), isFrameless, () => changePlacementDeviceType(placement, 'none'));
+    addOpt(t('No Frame'), isFrameless, () => changePlacementDeviceType(placement, 'none'));
+    addDivider();
     PLACEABLE_DEVICES.forEach(key => {
         addOpt(PLACEABLE_LABELS[key] || DEVICE_NAMES[key] || key,
             placement.deviceClass === key,
@@ -1149,8 +1158,9 @@ function openMockupCardMenu(placement, anchor) {
     if (placement.captures?.[lang]) {
         addDivider();
         addOpt(t('Clear capture'), false, () => clearPlacementCapture(placement));
+    } else {
+        addDivider();
     }
-    addDivider();
     addOpt(t('Remove Device'), false, () => removePlacement(placement));
 
     positionFixedMenu(menu, anchor, 210);
@@ -1260,7 +1270,7 @@ function initPlacementToolbar() {
     autoOpt.innerHTML = `
         <span class="p-name"></span>
         <span class="p-dims"></span>`;
-    autoOpt.querySelector('.p-name').textContent = t('Automatic');
+    autoOpt.querySelector('.p-name').textContent = t('Auto Assign Frame');
     autoOpt.addEventListener('click', () => {
         picker.classList.remove('open');
         addDeviceOfClass('auto');
@@ -1273,12 +1283,16 @@ function initPlacementToolbar() {
     noneOpt.innerHTML = `
         <span class="p-name"></span>
         <span class="p-dims"></span>`;
-    noneOpt.querySelector('.p-name').textContent = t('Frameless');
+    noneOpt.querySelector('.p-name').textContent = t('No Frame');
     noneOpt.addEventListener('click', () => {
         picker.classList.remove('open');
         addDeviceOfClass('none');
     });
     picker.appendChild(noneOpt);
+
+    const deviceDivider = document.createElement('div');
+    deviceDivider.className = 'picker-divider';
+    picker.appendChild(deviceDivider);
 
     PLACEABLE_DEVICES.forEach(key => {
         const dd = deviceDimensions[key];
@@ -1363,21 +1377,57 @@ function setPopoutProperty(id, key, value) {
 }
 
 function addPopout() {
+    const placement = getActivePlacement();
+    if (!placement) return; // gated in the UI: popouts attach to a mockup
     const screenshot = getCurrentScreenshot();
     if (!screenshot) return;
-    const img = getScreenshotImage(screenshot);
+    const cap = getPlacementCaptureImage(screenshot, placement);
+    const img = cap?.image || null;
     if (!img) return;
-    if (!screenshot.popouts) screenshot.popouts = [];
+
+    // Preset crop region (per spec): portrait mockup → full width, height =
+    // 1/4 of the width; landscape mockup → square of 1/4 of the short side;
+    // centred on the device.
+    const portrait = img.height >= img.width;
+    let cropWidth, cropHeight;
+    if (portrait) {
+        cropWidth = 100;
+        cropHeight = Math.min(100, (img.width / 4) / img.height * 100);
+    } else {
+        const shortSide = Math.min(img.width, img.height);
+        cropWidth = Math.min(100, (shortSide / 4) / img.width * 100);
+        cropHeight = Math.min(100, (shortSide / 4) / img.height * 100);
+    }
+    const cropX = 50 - cropWidth / 2;
+    const cropY = 50 - cropHeight / 2;
+
+    // Canvas preset position: the crop region projected through the
+    // placement's on-canvas rect, same centre, enlarged 1.2x. Popout x/y
+    // are centre-anchored canvas percent, width is canvas-width percent.
+    const dims = getCanvasDimensions();
+    const rect = getDeviceRect(dims, placement);
+    let x = 70, y = 30, width = 30;
+    if (rect) {
+        const centerX = rect.x + ((cropX + cropWidth / 2) / 100) * rect.w;
+        const centerY = rect.y + ((cropY + cropHeight / 2) / 100) * rect.h;
+        const displayW = ((cropWidth / 100) * rect.w) * 1.2;
+        x = Math.max(0, Math.min(100, (centerX / dims.width) * 100));
+        y = Math.max(0, Math.min(100, (centerY / dims.height) * 100));
+        width = Math.max(5, Math.min(130, (displayW / dims.width) * 100));
+    }
+
+    if (!placement.popouts) placement.popouts = [];
     const p = {
         id: crypto.randomUUID(),
-        cropX: 25, cropY: 25, cropWidth: 30, cropHeight: 30,
-        x: 70, y: 30,
-        width: 30,
+        cropX, cropY, cropWidth, cropHeight,
+        x, y,
+        width,
         rotation: 0, opacity: 100, cornerRadius: 12,
         shadow: { enabled: true, color: '#000000', blur: 30, opacity: 40, x: 0, y: 15 },
         border: { enabled: true, color: '#ffffff', width: 3, opacity: 100 }
     };
-    screenshot.popouts.push(p);
+    placement.popouts.push(p);
+    syncShotPopoutAlias(screenshot);
     selectedPopoutId = p.id;
     updateCanvas();
     updatePopoutsList();
@@ -1385,9 +1435,11 @@ function addPopout() {
 }
 
 function deletePopout(id) {
+    const placement = getActivePlacement();
+    if (!placement || !placement.popouts) return;
+    placement.popouts = placement.popouts.filter(p => p.id !== id);
     const screenshot = getCurrentScreenshot();
-    if (!screenshot || !screenshot.popouts) return;
-    screenshot.popouts = screenshot.popouts.filter(p => p.id !== id);
+    if (screenshot) syncShotPopoutAlias(screenshot);
     if (selectedPopoutId === id) selectedPopoutId = null;
     updateCanvas();
     updatePopoutsList();
@@ -1395,17 +1447,28 @@ function deletePopout(id) {
 }
 
 function movePopout(id, direction) {
-    const screenshot = getCurrentScreenshot();
-    if (!screenshot || !screenshot.popouts) return;
-    const idx = screenshot.popouts.findIndex(p => p.id === id);
+    const placement = getActivePlacement();
+    if (!placement || !placement.popouts) return;
+    const idx = placement.popouts.findIndex(p => p.id === id);
     if (idx === -1) return;
-    if (direction === 'up' && idx < screenshot.popouts.length - 1) {
-        [screenshot.popouts[idx], screenshot.popouts[idx + 1]] = [screenshot.popouts[idx + 1], screenshot.popouts[idx]];
+    if (direction === 'up' && idx < placement.popouts.length - 1) {
+        [placement.popouts[idx], placement.popouts[idx + 1]] = [placement.popouts[idx + 1], placement.popouts[idx]];
     } else if (direction === 'down' && idx > 0) {
-        [screenshot.popouts[idx], screenshot.popouts[idx - 1]] = [screenshot.popouts[idx - 1], screenshot.popouts[idx]];
+        [placement.popouts[idx], placement.popouts[idx - 1]] = [placement.popouts[idx - 1], placement.popouts[idx]];
     }
+    const screenshot = getCurrentScreenshot();
+    if (screenshot) syncShotPopoutAlias(screenshot);
     updateCanvas();
     updatePopoutsList();
+}
+
+// The shot-level popouts field is a legacy alias of the first placement's
+// popouts (normalizeCaptureStructures keeps them in sync). Mutations now
+// target the ACTIVE placement, so refresh the alias after each write to
+// keep saveState/loadState round-trips stable.
+function syncShotPopoutAlias(screenshot) {
+    if (!screenshot) return;
+    screenshot.popouts = (screenshot.devices && screenshot.devices[0] && screenshot.devices[0].popouts) || [];
 }
 
 function addGraphicElement(img, src, name) {
@@ -2230,7 +2293,7 @@ async function fetchAllGoogleFonts() {
 const fontPickerState = {
     headline: { category: 'popular', search: '' },
     subheadline: { category: 'popular', search: '' },
-    element: { category: 'popular', search: '' }
+    aux: { category: 'popular', search: '' }
 };
 
 // Initialize all font pickers
@@ -2257,17 +2320,26 @@ function initFontPicker() {
         stateKey: 'subheadlineFont'
     });
 
-    initSingleFontPicker('element', {
-        picker: 'element-font-picker',
-        trigger: 'element-font-picker-trigger',
-        dropdown: 'element-font-picker-dropdown',
-        search: 'element-font-search',
-        list: 'element-font-picker-list',
-        preview: 'element-font-picker-preview',
-        hidden: 'element-font',
+    // Text tab auxiliary picker: writes the selected element, then
+    // repopulates the aux panel so the preview/hidden input stay current.
+    const applyElementFont = (value) => {
+        if (!selectedElementId) return;
+        setElementProperty(selectedElementId, 'font', value);
+        const el = getSelectedElement();
+        if (el) populateTextElementInputs('aux', el);
+    };
+
+    initSingleFontPicker('aux', {
+        picker: 'aux-font-picker',
+        trigger: 'aux-font-picker-trigger',
+        dropdown: 'aux-font-picker-dropdown',
+        search: 'aux-font-search',
+        list: 'aux-font-picker-list',
+        preview: 'aux-font-picker-preview',
+        hidden: 'aux-font',
         stateKey: 'font',
         getFont: () => { const el = getSelectedElement(); return el ? el.font : ''; },
-        setFont: (value) => { if (selectedElementId) setElementProperty(selectedElementId, 'font', value); }
+        setFont: applyElementFont
     });
 }
 
@@ -2484,9 +2556,9 @@ function updateSingleFontPickerPreview(hiddenId, previewId, stateKey) {
     preview.style.fontFamily = fontValue;
 }
 
-function updateElementFontPickerPreview(el) {
-    const preview = document.getElementById('element-font-picker-preview');
-    const hiddenInput = document.getElementById('element-font');
+function updateElementFontPickerPreview(el, prefix = 'element') {
+    const preview = document.getElementById(prefix + '-font-picker-preview');
+    const hiddenInput = document.getElementById(prefix + '-font');
     if (!preview || !hiddenInput || !el) return;
 
     const fontValue = el.font;
@@ -2879,7 +2951,7 @@ async function writeProjectFileToDisk() {
     let staleRels = [];
     try {
         const existing = await invoke('list_package_tree', { root: meta.filePath });
-        const contractRoots = ['Designs/', 'Captures/', 'Assets/', 'Localizations/', 'ScreenshotSets/', 'Typography/'];
+        const contractRoots = ['Designs/', 'Captures/', 'Assets/', 'Localizations/', 'ScreenshotSets/', 'Typography/', 'Gallery/'];
         staleRels = existing
             .filter(rel => !nextRels.has(rel) &&
                 (contractRoots.some(r => rel.startsWith(r)) || rel === 'manifest.json'));
@@ -2983,7 +3055,7 @@ async function writeProjectFileToDiskLegacy() {
     let staleRels = [];
     try {
         const existing = await invoke('list_package_tree', { root: meta.filePath });
-        const contractRoots = ['Designs/', 'Captures/', 'Assets/', 'Localizations/', 'ScreenshotSets/', 'Typography/'];
+        const contractRoots = ['Designs/', 'Captures/', 'Assets/', 'Localizations/', 'ScreenshotSets/', 'Typography/', 'Gallery/'];
         staleRels = existing
             .filter(rel => !nextRels.has(rel) &&
                 (contractRoots.some(r => rel.startsWith(r)) || rel === 'manifest.json'));
@@ -3120,8 +3192,30 @@ async function createProjectFromFile(name, filePath, duplicateFromId, createdAt,
         state.ascBinding = ascBinding;
         if (typeof ascClearOtherBindingsForApp === 'function') ascClearOtherBindingsForApp(ascBinding.appId, id);
     }
-    saveState(); // writes the initial file content
+    await saveState(); // writes the initial file content
     if (typeof setAccountPage === 'function') setAccountPage(false);
+    if (ascBinding) {
+        // Creating a project from the Account page is the first half of the
+        // sync flow: once the binding is saved, start the same download /
+        // compare workflow as the "Sync Data" button instead of making the
+        // user click it again.
+        try {
+            if (typeof ascLoadProjectSummaries === 'function') {
+                ascAccountState().projects = await ascLoadProjectSummaries();
+            }
+            const st = ascAccountState();
+            const app = (st.apps || []).find(a => a.id === ascBinding.appId) || {
+                id: ascBinding.appId,
+                name: ascBinding.name || '',
+                bundleId: ascBinding.bundleId || '',
+                sku: ascBinding.sku || '',
+                versions: []
+            };
+            if (typeof ascStartDownload === 'function') await ascStartDownload(app);
+        } catch (e) {
+            console.warn('Auto sync after project creation failed:', e);
+        }
+    }
     return id;
 }
 
@@ -3318,10 +3412,9 @@ function escapeHtmlText(v) {
 const TAB_TITLES = {
     library: 'Gallery',
     background: 'Canvas',
-    screenshot: 'Mockups',
+    screenshot: 'Device',
     text: 'Text',
-    elements: 'Elements',
-    popouts: 'Popouts'
+    elements: 'Elements'
 };
 
 let libraryView = localStorage.getItem('libraryView') || 'list';
@@ -3332,6 +3425,9 @@ let accountPageActive = false;
 function workspaceStatusLabel() {
     if (typeof accountPageActive !== 'undefined' && accountPageActive) return t('User');
     if (!galleryActive) return currentDeviceDisplayName();
+    // The Release page is its own workspace-level title; App Information
+    // keeps the shared Metadata title.
+    if (gallerySubpage === 'release') return t('Release');
     return isMetadataSubpage(gallerySubpage) ? t('Metadata') : t('Gallery');
 }
 
@@ -3339,8 +3435,12 @@ function updatePanelHeader(tab) {
     const title = document.getElementById('panel-title');
     const statusTitle = document.getElementById('statusbar-device');
     if (statusTitle) statusTitle.textContent = workspaceStatusLabel();
+    // Keep the centred app-toolbar language selector in step with the
+    // workspace the title belongs to.
+    if (typeof renderAppToolbarLanguage === 'function') renderAppToolbarLanguage();
     if (galleryActive) {
-        if (title) title.textContent = workspaceStatusLabel();
+        if (title) title.textContent = gallerySubpage === 'release'
+            ? t('Version History') : workspaceStatusLabel();
         const toggle0 = document.getElementById('library-view-toggle');
         if (toggle0) toggle0.style.display = 'none';
         const addMockup0 = document.getElementById('add-mockup-btn');
@@ -3398,7 +3498,10 @@ const LIBRARY_SIZE_GROUPS = [
     { id: 'ipad-11', name: 'iPad 11"',
         sizes: ['1640x2360', '2360x1640', '1668x2420', '2420x1668'] },
     { id: 'ipad-13', name: 'iPad 13"',
-        sizes: ['2048x2732', '2732x2048', '2064x2752', '2752x2064'] }
+        sizes: ['2048x2732', '2732x2048', '2064x2752', '2752x2064'] },
+    { id: 'mac', name: 'Mac',
+        sizes: ['2880x1800', '1800x2880', '2560x1600', '1600x2560',
+                '1440x900', '900x1440', '1280x800', '800x1280'] }
 ];
 
 function classifyScreenshotSize(w, h) {
@@ -3469,10 +3572,10 @@ let _galleryScanSeq = 0;
 let _galleryRefreshTimer = null;
 let galleryFoldersCollapsed = false;
 let gallerySubpage = 'images'; // 'images' | 'sources' | Metadata subpages — Images is the Gallery default
-const METADATA_SUBPAGES = ['app-info', 'store-listing', 'release'];
-const METADATA_SUBPAGE_TITLE_KEYS = { 'app-info': 'App Information', 'store-listing': 'Store Listing', 'release': 'Release' };
+const METADATA_SUBPAGES = ['app-info', 'release'];
+const METADATA_SUBPAGE_TITLE_KEYS = { 'app-info': 'App Information', 'release': 'Release' };
 function isMetadataSubpage(subpage = gallerySubpage) { return METADATA_SUBPAGES.includes(subpage); }
-const gallerySubpageScroll = { images: 0, sources: 0, 'app-info': 0, 'store-listing': 0, 'release': 0 };
+const gallerySubpageScroll = { images: 0, sources: 0, 'app-info': 0, 'release': 0 };
 let metadataSelectedLocale = null;
 let _languageWarning = { screenshots: false, metadata: false };
 let _languageWorkspace = 'screenshots';
@@ -4717,10 +4820,13 @@ function galleryCloseLabelMenu() {
     document.querySelectorAll('.gallery-lang-menu').forEach(el => el.remove());
 }
 
-async function setGalleryLanguageForFiles(files, locale) {
+async function setGalleryLanguageForFiles(files, locale, opts) {
     if (!files || !files.length) return;
-    // A content-changed image only accepts an explicit single-image confirm.
-    const allowed = files.filter(f => f.labelState !== 'pending' || files.length === 1);
+    // A content-changed image only accepts an explicit confirm: a single
+    // image from its language menu, or the whole pending batch via the
+    // "Confirm all" action (opts.confirmPending).
+    const allowPending = files.length === 1 || !!(opts && opts.confirmPending);
+    const allowed = files.filter(f => f.labelState !== 'pending' || allowPending);
     if (!allowed.length) return;
     // Baseline for the operation writer: labels as last loaded/applied.
     const prevLabelsBySource = {};
@@ -4797,6 +4903,180 @@ async function setGalleryLanguageForFiles(files, locale) {
     renderGalleryAll();
 }
 
+// Confirm every changed image with the language it is already labelled
+// with. Grouping by locale keeps setGalleryLanguageForFiles' per-locale
+// write path intact (a batch can contain several languages).
+async function confirmAllPendingGalleryFiles() {
+    const groups = new Map();
+    for (const f of galleryPendingFiles()) {
+        if (f.labelState !== 'pending' || !f.locale) continue;
+        if (!groups.has(f.locale)) groups.set(f.locale, []);
+        groups.get(f.locale).push(f);
+    }
+    for (const [locale, files] of groups) {
+        await setGalleryLanguageForFiles(files, locale, { confirmPending: true });
+    }
+}
+
+// Map the language code returned by Apple's Natural Language recognizer to
+// one of the project's locale entries (en -> en-US, zh-Hans -> zh-Hans …).
+function galleryLocaleForDetectedLanguage(detected, candidates) {
+    const d = String(detected || '').trim().toLowerCase().replace(/_/g, '-');
+    if (!d) return null;
+    const rows = (candidates || []).map(loc => [loc, toBCP47Locale(loc).toLowerCase()]);
+    const exact = rows.find(([, n]) => n === d);
+    if (exact) return exact[0];
+    const base = d.split('-')[0];
+    const matches = rows.filter(([, n]) => n.split('-')[0] === base);
+    if (!matches.length) return null;
+    if (base === 'zh' || base === 'yue') {
+        const script = d.split('-').slice(1).find(part => part === 'hans' || part === 'hant');
+        const byScript = script && matches.find(([, n]) => n.includes(script));
+        if (byScript) return byScript[0];
+    }
+    const preferred = matches.find(([loc]) => loc === state.defaultLocale);
+    return (preferred || matches[0])[0];
+}
+
+// Turn per-line OCR language detections into Suggested entries. A language
+// needs a meaningful share of the recognized letters (so a stray "AM" or an
+// app name on a Chinese poster doesn't add a spurious English suggestion).
+function galleryLanguageSuggestionsFromOcr(result, candidates) {
+    const weights = new Map();
+    let total = 0;
+    for (const obs of (result && result.observations) || []) {
+        if (!obs) continue;
+        const letters = String(obs.text || '').match(/\p{L}/gu);
+        if (!letters || !letters.length) continue;
+        const detected = String(obs.language || '').trim();
+        if (!detected) continue;
+        const conf = Number(obs.languageConfidence);
+        if (Number.isFinite(conf) && conf < 0.35) continue;
+        const loc = galleryLocaleForDetectedLanguage(detected, candidates);
+        if (!loc) continue;
+        const weight = letters.length * (Number.isFinite(conf) ? Math.max(0.5, conf) : 1);
+        weights.set(loc, (weights.get(loc) || 0) + weight);
+        total += weight;
+    }
+    if (!weights.size) return [];
+    let picked = [...weights.entries()].filter(([, w]) => w >= total * 0.25).map(([loc]) => loc);
+    if (!picked.length) picked = [[...weights.entries()].sort((a, b) => b[1] - a[1])[0][0]];
+    // Strongest language first, so bulk auto-classification can take [0]
+    // as the single best label.
+    return (candidates || []).filter(loc => picked.includes(loc))
+        .sort((a, b) => (weights.get(b) || 0) - (weights.get(a) || 0));
+}
+
+// OCR the clicked image when the launch-time Vision prewarm has finished.
+// If it has not finished (or this isn't the macOS app), no suggestion is
+// offered — a guess based on defaultLocale is deliberately avoided.
+async function addGalleryOcrLanguageSuggestions(menu, f, buttonsByLocale) {
+    const vision = window.DeerWorksVision;
+    if (!vision || typeof vision.isReady !== 'function' || !vision.isReady()) return;
+    const candidates = Array.isArray(state.projectLanguages) ? state.projectLanguages.slice() : [];
+    if (!candidates.length) return;
+    const core = window.DecompositionCore;
+    const visionLanguages = core && typeof core.visionOcrLanguagesForLocales === 'function'
+        ? core.visionOcrLanguagesForLocales(candidates) : [];
+    if (!visionLanguages.length) return;
+    let bytes;
+    try { bytes = await galleryReadFileBytes(f); } catch (e) { return; }
+    if (!bytes || !bytes.length) return;
+    let result;
+    try {
+        result = await vision.recognizeText(
+            'data:image/png;base64,' + base64FromBytes(bytes), visionLanguages);
+    } catch (e) { return; }
+    if (!menu.isConnected) return;
+    for (const loc of galleryLanguageSuggestionsFromOcr(result, candidates)) {
+        const b = buttonsByLocale.get(loc);
+        if (!b || !b.isConnected) continue;
+        const suffix = ' · ' + t('Suggested');
+        if (!b.textContent.endsWith(suffix)) b.textContent += suffix;
+    }
+}
+
+// ===== Auto Classify: assign a language to the Unassigned images of a =====
+// device group by the text on them. Only Unassigned images are processed —
+// already assigned images keep their label; images that fail to read/OCR
+// stay Unassigned.
+const _galleryAutoClassifyState = { groupId: null, busy: false, done: 0, total: 0 };
+
+async function autoClassifyGalleryGroupLanguage(groupId, files) {
+    if (_galleryAutoClassifyState.busy) return;
+    const vision = window.DeerWorksVision;
+    if (!vision || typeof vision.isReady !== 'function' || !vision.isReady()) {
+        void showAppAlert(t('Vision OCR is not ready yet. Try again in a moment.'));
+        return;
+    }
+    const candidates = Array.isArray(state.projectLanguages) ? state.projectLanguages.slice() : [];
+    if (!candidates.length) {
+        void showAppAlert(t('Add project languages first — there is nothing to classify into.'));
+        return;
+    }
+    const core = window.DecompositionCore;
+    const visionLanguages = core && typeof core.visionOcrLanguagesForLocales === 'function'
+        ? core.visionOcrLanguagesForLocales(candidates) : [];
+    if (!visionLanguages.length) {
+        void showAppAlert(t('Vision OCR is not ready yet. Try again in a moment.'));
+        return;
+    }
+
+    // Only Unassigned images participate: already assigned images keep
+    // their label, and the progress counts the Unassigned ones.
+    const targets = (files || []).filter(f => f && f.labelState === 'unassigned');
+    _galleryAutoClassifyState.groupId = groupId;
+    _galleryAutoClassifyState.busy = true;
+    _galleryAutoClassifyState.done = 0;
+    _galleryAutoClassifyState.total = targets.length;
+    const paintProgress = () => {
+        // The toolbar re-renders between batches, so look the button up by
+        // its group id instead of holding a stale node.
+        const btnEl = document.querySelector(
+            '.gallery-auto-classify-btn[data-group-id="' + CSS.escape(String(groupId)) + '"]');
+        const txt = btnEl && btnEl.querySelector('.gallery-auto-classify-text');
+        if (txt) {
+            txt.textContent = t('Classifying {done}/{total}…', {
+                done: _galleryAutoClassifyState.done, total: _galleryAutoClassifyState.total
+            });
+        }
+    };
+    paintProgress();
+
+    const byLocale = new Map();
+    for (const f of targets) {
+        let best = null;
+        try {
+            const bytes = await galleryReadFileBytes(f);
+            if (bytes && bytes.length) {
+                const result = await vision.recognizeText(
+                    'data:image/png;base64,' + base64FromBytes(bytes), visionLanguages);
+                best = galleryLanguageSuggestionsFromOcr(result, candidates)[0] || null;
+            }
+        } catch (e) {
+            // A read/OCR failure is not a language verdict: leave the image
+            // exactly as it was (Unassigned).
+            _galleryAutoClassifyState.done++;
+            paintProgress();
+            continue;
+        }
+        const key = best || null;
+        if (!byLocale.has(key)) byLocale.set(key, []);
+        byLocale.get(key).push(f);
+        _galleryAutoClassifyState.done++;
+        paintProgress();
+    }
+
+    for (const [loc, fs] of byLocale) {
+        // Targets are Unassigned images only; the ones without a verdict
+        // simply stay Unassigned, so nothing is applied for the null batch.
+        if (!loc) continue;
+        await setGalleryLanguageForFiles(fs, loc);
+    }
+    _galleryAutoClassifyState.busy = false;
+    renderGalleryGroups();
+}
+
 function showGalleryLabelMenu(files, anchor, opts) {
     if (!Array.isArray(files)) files = [files];
     galleryCloseLabelMenu();
@@ -4805,6 +5085,7 @@ function showGalleryLabelMenu(files, anchor, opts) {
     const menu = document.createElement('div');
     menu.className = 'gallery-lang-menu';
     menu.addEventListener('click', (e) => e.stopPropagation());
+    const suggestionButtons = new Map();
 
     const assignMode = !!(opts && opts.assign);
     const title = document.createElement('div');
@@ -4838,22 +5119,18 @@ function showGalleryLabelMenu(files, anchor, opts) {
     if (files.length === 1 && f0.labelState === 'pending') {
         const warn = document.createElement('div');
         warn.className = 'gallery-lang-menu-warn';
-        warn.textContent = t('The image content changed. Original language: {lang}', { lang: f0.locale === GALLERY_SHARED_LOCALE ? t('Universal') : getLanguageDisplayName(f0.locale) });
+        warn.textContent = t('Original language: {lang}', { lang: f0.locale === GALLERY_SHARED_LOCALE ? t('Universal') : getLanguageDisplayName(f0.locale) });
         menu.appendChild(warn);
     }
 
-    for (const loc of state.projectLanguages) {
+    for (const loc of sortLanguagesForUi(state.projectLanguages, state.defaultLocale)) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'gallery-lang-option' + ((files.length === 1 && f0.labelState === 'ok' && f0.locale === loc) ? ' current' : '');
         b.textContent = getLanguageDisplayName(loc);
-        // Default-locale prefill is a suggestion only: it is not written
-        // until the user explicitly clicks it here.
-        if (files.length === 1 && f0.labelState === 'unassigned' && loc === state.defaultLocale) {
-            b.textContent += ' · ' + t('Suggested');
-        }
         b.addEventListener('click', () => setGalleryLanguageForFiles(files, loc));
         menu.appendChild(b);
+        suggestionButtons.set(loc, b);
     }
     if (!assignMode) {
         const sharedBtn = document.createElement('button');
@@ -4873,6 +5150,9 @@ function showGalleryLabelMenu(files, anchor, opts) {
     }
 
     document.body.appendChild(menu);
+    if (files.length === 1 && f0.labelState === 'unassigned') {
+        void addGalleryOcrLanguageSuggestions(menu, f0, suggestionButtons);
+    }
     const rect = anchor.getBoundingClientRect();
     const mw = Math.min(230, window.innerWidth - 16);
     menu.style.width = mw + 'px';
@@ -4893,6 +5173,7 @@ const GALLERY_ALL_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fi
 const GALLERY_LANGUAGE_OPTIONS_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>';
 const GALLERY_FRAME_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>';
 const GALLERY_EARTH_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.54 15H17a2 2 0 0 0-2 2v4.54"/><path d="M7 3.34V5a3 3 0 0 0 3 3 2 2 0 0 1 2 2 2 2 0 0 0 2 2 2 2 0 0 0 2-2 2 2 0 0 0 2-2h3.17"/><path d="M11 21.95V18a2 2 0 0 0-2-2 2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05"/><circle cx="12" cy="12" r="10"/></svg>';
+const GALLERY_AUTO_CLASSIFY_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg>';
 const GALLERY_LOCALE_GLYPHS = {
     'en-US': 'EN', 'en-GB': 'EN', 'zh-Hans': '简', 'zh-Hant': '繁',
     'ja-JP': 'あ', 'ko-KR': '한', 'de-DE': 'DE', 'fr-FR': 'FR',
@@ -4936,13 +5217,19 @@ function galleryCardLangName(f, pending) {
     return pending ? t('Needs review') + ' · ' + name : name;
 }
 
+// iPad, iPhone Duo and Mac captures use one larger 2×2 cell per image
+// instead of the orientation-aware mosaic used by the iPhone groups.
+function galleryCardUsesLargeCell(group) {
+    return /^ipad-/.test(group || '') || group === 'iphone-duo' || group === 'mac';
+}
+
 function buildGalleryCard(f, pending) {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'gallery-card' + (pending ? ' is-pending' : '') + (gallerySelectActiveForFile(f) && gallerySelectedKeys.has(galleryLabelKey(f)) ? ' selected' : '');
     card.dataset.landscape = f.w > f.h ? '1' : '0';
     card.dataset.aspect = String(f.w / f.h);
-    card.dataset.tablet = (/^ipad-/.test(f.group || '') || f.group === 'iphone-duo') ? '1' : '0';
+    card.dataset.tablet = galleryCardUsesLargeCell(f.group) ? '1' : '0';
     card.dataset.duo = f.group === 'iphone-duo' ? (Math.min(f.w, f.h) < 1500 ? 'folded' : 'open') : '';
     card.dataset.group = f.group || '';
     card.dataset.sourceId = f.sourceId || '';
@@ -5078,9 +5365,17 @@ function renderGalleryGroups() {
     if (pending.length) {
         const sec = document.createElement('section');
         sec.className = 'gallery-pending-section';
+        const head = document.createElement('div');
+        head.className = 'gallery-pending-head';
         const h = document.createElement('h3');
         h.textContent = t('Needs review') + ' (' + pending.length + ')';
-        sec.appendChild(h);
+        const confirmAllBtn = document.createElement('button');
+        confirmAllBtn.type = 'button';
+        confirmAllBtn.className = 'gallery-btn gallery-pending-confirm';
+        confirmAllBtn.textContent = t('Confirm all');
+        confirmAllBtn.addEventListener('click', confirmAllPendingGalleryFiles);
+        head.append(h, confirmAllBtn);
+        sec.appendChild(head);
         const pg = document.createElement('div');
         pg.className = 'gallery-pending-grid';
         pending.forEach(f => pg.appendChild(getGalleryCard(f, true)));
@@ -5132,6 +5427,32 @@ function renderGalleryGroups() {
             renderGalleryGroups();
         });
         toolbar.appendChild(filterHost);
+
+        // Auto Assign Language: a small pill bar right after the language
+        // filter pills — assigns a language to every image of this category
+        // based on the text on the image.
+        const autoHost = document.createElement('div');
+        autoHost.className = 'gallery-auto-classify';
+        const autoBtn = document.createElement('button');
+        autoBtn.type = 'button';
+        autoBtn.className = 'gallery-filter-btn gallery-auto-classify-btn';
+        autoBtn.dataset.groupId = g.id;
+        const autoIcon = document.createElement('span');
+        autoIcon.className = 'gallery-filter-icon';
+        autoIcon.innerHTML = GALLERY_AUTO_CLASSIFY_ICON_SVG;
+        const autoText = document.createElement('span');
+        autoText.className = 'gallery-auto-classify-text';
+        autoText.textContent = t('Auto Assign Language');
+        autoBtn.append(autoIcon, autoText);
+        autoBtn.title = t('Assign a language to each image in this category based on the text on the image; images that cannot be determined stay Unassigned.');
+        autoBtn.setAttribute('aria-label', autoBtn.title);
+        autoBtn.disabled = _galleryAutoClassifyState.busy;
+        autoBtn.addEventListener('click', () => {
+            if (_galleryAutoClassifyState.busy) return;
+            void autoClassifyGalleryGroupLanguage(g.id, g.files);
+        });
+        autoHost.appendChild(autoBtn);
+        toolbar.appendChild(autoHost);
 
         const end = document.createElement('div');
         end.className = 'gallery-library-toolbar-end';
@@ -5411,8 +5732,9 @@ function layoutGalleryGrids() {
                     break;
                 }
                 if (isTablet(first)) {
-                    // iPad capture: one 2×2-cell block (same cell size as
-                    // the iPhone grid), so it fills the whole band height.
+                    // Large-cell capture (iPad / iPhone Duo / Mac): one
+                    // 2×2-cell block per image (same cell size as the
+                    // iPhone grid), so it fills the whole band height.
                     // The image itself is object-fit: contain (see CSS) —
                     // its long side tops out at the block edge.
                     first.style.gridColumn = (col + 1) + ' / span 2';
@@ -5562,6 +5884,11 @@ function updateGalleryTreeEntryState() {
     if (sourcesPage) sourcesPage.hidden = gallerySubpage !== 'sources';
     if (metadataPage) metadataPage.hidden = !isMetadataSubpage(gallerySubpage);
     document.body.classList.toggle('metadata-mode', !!galleryActive && isMetadataSubpage(gallerySubpage));
+    // The Release page hosts its version history in the real right sidebar;
+    // this class makes the sidebar visible again in gallery mode.
+    document.body.classList.toggle('metadata-release-active', !!galleryActive && gallerySubpage === 'release');
+    const addReleaseBtn = document.getElementById('metadata-add-release-btn');
+    if (addReleaseBtn) addReleaseBtn.hidden = !(!!galleryActive && gallerySubpage === 'release');
     const imagesTitle = document.getElementById('gallery-images-title');
     const sourcesTitle = document.getElementById('gallery-sources-title');
     if (imagesTitle) imagesTitle.textContent = t('Images');
@@ -5578,23 +5905,33 @@ function updateGalleryTreeEntryState() {
     if (imagesCount) imagesCount.textContent = t('{n} images', { n: all });
     const sourcesCount = document.getElementById('gallery-sources-count');
     if (sourcesCount) sourcesCount.textContent = t('{n} sources · {m} images found', { n: gallerySources().length, m: all.toLocaleString() });
+    if (typeof renderAppToolbarLanguage === 'function') renderAppToolbarLanguage();
 }
 
 // Switching between the two Gallery subpages hides/shows the already-rendered
 // pages (no re-render), so filters, expanded categories and DOM state survive.
 // The centre column is its own scroll container, so keep one scroll offset per
 // subpage and restore it when leaving/returning.
+// The centre column is the scroll container for most subpages; the Release
+// page scrolls inside its own container below the pinned language toolbar.
+function galleryScrollElement(subpage) {
+    return subpage === 'release'
+        ? document.querySelector('.metadata-release-scroll')
+        : document.querySelector('.canvas-area');
+}
+
 function setGallerySubpage(subpage) {
     if (subpage !== 'sources' && !isMetadataSubpage(subpage)) subpage = 'images';
     if (subpage === gallerySubpage) return;
-    const scroller = document.querySelector('.canvas-area');
+    const scroller = galleryScrollElement(gallerySubpage);
     if (galleryActive && scroller) gallerySubpageScroll[gallerySubpage] = scroller.scrollTop;
     gallerySubpage = subpage;
     updateGalleryTreeEntryState();
     if (isMetadataSubpage(subpage)) renderMetadataPage();
     if (galleryActive) {
         if (subpage === 'images' && typeof layoutGalleryGrids === 'function') layoutGalleryGrids();
-        if (scroller) scroller.scrollTop = gallerySubpageScroll[subpage] || 0;
+        const target = galleryScrollElement(subpage);
+        if (target) target.scrollTop = gallerySubpageScroll[subpage] || 0;
         if (typeof updatePanelHeader === 'function') updatePanelHeader(subpage);
     }
     syncLanguageWorkspace();
@@ -5608,7 +5945,7 @@ function setGalleryMode(on) {
         return;
     }
     if (!on) {
-        const scroller = document.querySelector('.canvas-area');
+        const scroller = galleryScrollElement(gallerySubpage);
         if (scroller) gallerySubpageScroll[gallerySubpage] = scroller.scrollTop;
     }
     // Anchor the sidebar-resize pin while the canvas is still visible for
@@ -5637,7 +5974,7 @@ function setGalleryMode(on) {
         // must not leave a blank page until its scan resolves.
         renderGalleryAll();
         if (isMetadataSubpage(gallerySubpage)) renderMetadataPage();
-        const scroller = document.querySelector('.canvas-area');
+        const scroller = galleryScrollElement(gallerySubpage);
         if (scroller) scroller.scrollTop = gallerySubpageScroll[gallerySubpage] || 0;
         refreshGallery();
     } else {
@@ -5928,9 +6265,9 @@ function initGalleryForCurrentProject() {
     gallerySubpageScroll.images = 0;
     gallerySubpageScroll.sources = 0;
     gallerySubpageScroll['app-info'] = 0;
-    gallerySubpageScroll['store-listing'] = 0;
     gallerySubpageScroll.release = 0;
     metadataSelectedLocale = null;
+    _metadataSelectedVersionId = null;
     _languageWarning = { screenshots: false, metadata: false };
     _languageWorkspace = (typeof metadataWorkspaceActive === 'function' && metadataWorkspaceActive()) ? 'metadata' : 'screenshots';
     migrateGalleryDirsToSources();
@@ -6680,8 +7017,10 @@ function buildInactiveGroupItem(device, shot, index) {
         thumbCanvas2._thumbDevice = device;
         paintCachedThumb(thumbCanvas2, shot);
         // Fresh launch: no in-memory cache — paint the persisted thumb
-        // immediately, then the live render replaces it once assets load
-        hydrateThumbFromIdb(thumbCanvas2, thumbCacheKey(shot));
+        // immediately, then the live render replaces it once assets load.
+        // When memory has the latest frame, skip IDB: it may still hold the
+        // pre-change frame under the same key and overwrite the fresh one.
+        if (!_thumbCanvasCache.has(shot)) hydrateThumbFromIdb(thumbCanvas2, thumbCacheKey(shot));
     }
     markDuoFoldedThumb(item.querySelector('.screenshot-thumb'), shot);
 
@@ -6717,7 +7056,6 @@ const GROUP_ICONS = {
     folders: '<path d="M20 5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h2.5a1.5 1.5 0 0 1 1.2.6l.6.8a1.5 1.5 0 0 0 1.2.6z"/><path d="M3 8.268a2 2 0 0 0-1 1.738V19a2 2 0 0 0 2 2h11a2 2 0 0 0 1.732-1"/>',
     images: '<path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16"/><path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2"/><circle cx="13" cy="7" r="1" fill="currentColor"/><rect x="8" y="2" width="14" height="14" rx="2"/>',
     info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
-    store: '<path d="M15 21v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5"/><path d="M17.774 10.31a1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.451 0 1.12 1.12 0 0 0-1.548 0 2.5 2.5 0 0 1-3.452 0 1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.77-3.248l2.889-4.184A2 2 0 0 1 7 2h10a2 2 0 0 1 1.653.873l2.895 4.192a2.5 2.5 0 0 1-3.774 3.244"/><path d="M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05"/>',
     tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>'
 };
 
@@ -6998,15 +7336,19 @@ function metadataWorkspaceActive() {
     return !!galleryActive && isMetadataSubpage(gallerySubpage);
 }
 
-// Locales that came from App Store Connect metadata (separate from the
-// screenshot projectLanguages list). Falls back to the project languages
-// before any metadata has been imported.
+// Locales available in the metadata workspace. Both the project's own
+// languages and the App Store Connect localizations count: a language added
+// through the language picker seeds its storeListing, so it must be
+// selectable here straight away — without waiting for the next ASC sync
+// (ascLocales still holds only what that sync returned).
 function metadataAvailableLanguages() {
     const am = state.appMetadata || {};
-    if (Array.isArray(am.ascLocales) && am.ascLocales.length) return am.ascLocales.slice();
     const out = [];
     const seen = new Set();
     const add = (l) => { if (typeof l === 'string' && l && !seen.has(l)) { seen.add(l); out.push(l); } };
+    (Array.isArray(state.projectLanguages) ? state.projectLanguages : []).forEach(add);
+    if (state.defaultLocale) add(state.defaultLocale);
+    (Array.isArray(am.ascLocales) ? am.ascLocales : []).forEach(add);
     if (am.storeListings && typeof am.storeListings === 'object') Object.keys(am.storeListings).forEach(add);
     if (am.release && am.release.whatsNew && typeof am.release.whatsNew === 'object') Object.keys(am.release.whatsNew).forEach(add);
     return out.length ? out : metadataLocaleList();
@@ -7099,43 +7441,2443 @@ function metadataAddCharCount(fieldEl, control, limit) {
     fieldEl.appendChild(count);
 }
 
-function metadataFactsBlock(pairs) {
-    const box = document.createElement('div');
-    box.className = 'metadata-facts';
-    for (const [label, value] of pairs) {
-        if (!value) continue;
-        const row = document.createElement('div');
-        row.className = 'metadata-fact';
-        const l = document.createElement('span');
-        l.className = 'metadata-fact-label';
-        l.textContent = label;
-        const v = document.createElement('span');
-        v.className = 'metadata-fact-value';
-        v.textContent = value;
-        row.append(l, v);
-        box.appendChild(row);
+const METADATA_APP_CATEGORY_OPTIONS = [
+    ['BOOKS', 'Books'],
+    ['BUSINESS', 'Business'],
+    ['DEVELOPER_TOOLS', 'Developer Tools'],
+    ['EDUCATION', 'Education'],
+    ['ENTERTAINMENT', 'Entertainment'],
+    ['FINANCE', 'Finance'],
+    ['FOOD_AND_DRINK', 'Food & Drink'],
+    ['GAMES', 'Games'],
+    ['GRAPHICS_AND_DESIGN', 'Graphics & Design'],
+    ['HEALTH_AND_FITNESS', 'Health & Fitness'],
+    ['LIFESTYLE', 'Lifestyle'],
+    ['MAGAZINES_AND_NEWSPAPERS', 'Magazines & Newspapers'],
+    ['MEDICAL', 'Medical'],
+    ['MUSIC', 'Music'],
+    ['NAVIGATION', 'Navigation'],
+    ['NEWS', 'News'],
+    ['PHOTO_AND_VIDEO', 'Photo & Video'],
+    ['PRODUCTIVITY', 'Productivity'],
+    ['REFERENCE', 'Reference'],
+    ['SHOPPING', 'Shopping'],
+    ['SOCIAL_NETWORKING', 'Social Networking'],
+    ['SPORTS', 'Sports'],
+    ['STICKERS', 'Stickers'],
+    ['TRAVEL', 'Travel'],
+    ['UTILITIES', 'Utilities'],
+    ['WEATHER', 'Weather']
+];
+
+function metadataAppCategoryLabel(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    const upper = raw.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+    const hit = METADATA_APP_CATEGORY_OPTIONS.find(([id, label]) =>
+        id === upper || label.toUpperCase() === raw.toUpperCase());
+    return hit ? hit[1] : raw;
+}
+
+function metadataCreateFactsCopyButton(value, labelText) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'metadata-fact-copy';
+    btn.title = t('Copy');
+    btn.setAttribute('aria-label', t('Copy') + ' ' + labelText);
+    const copyIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+    const checkIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+    btn.innerHTML = copyIcon;
+    btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        try {
+            await navigator.clipboard.writeText(String(value));
+            btn.innerHTML = checkIcon;
+            btn.classList.add('copied');
+            clearTimeout(btn._metadataCopyReset);
+            btn._metadataCopyReset = setTimeout(() => {
+                btn.innerHTML = copyIcon;
+                btn.classList.remove('copied');
+            }, 1200);
+        } catch (err) { /* clipboard may be unavailable */ }
+    });
+    return btn;
+}
+
+function metadataCloseCategoryMenus() {
+    document.querySelectorAll('.metadata-category-menu').forEach(menu => {
+        menu.hidden = true;
+        if (menu.parentNode) menu.remove();
+    });
+    document.querySelectorAll('.metadata-category-button').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
+}
+
+function metadataBuildCategoryDropdown(info, key, labelKey) {
+    const field = document.createElement('div');
+    field.className = 'metadata-field metadata-category-field';
+    const label = document.createElement('div');
+    label.className = 'metadata-field-label';
+    label.id = 'metadata-appinfo-' + key + '-label';
+    label.textContent = t(labelKey);
+
+    const dropdown = document.createElement('div');
+    dropdown.className = 'metadata-category-dropdown';
+    dropdown.dataset.key = key;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'metadata-category-button';
+    button.id = 'metadata-appinfo-' + key;
+    button.setAttribute('aria-haspopup', 'listbox');
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-labelledby', label.id);
+    const buttonLabel = document.createElement('span');
+    buttonLabel.className = 'metadata-category-button-label';
+    const selectedRaw = String(info[key] || '').trim();
+    const selectedId = selectedRaw.toUpperCase();
+    buttonLabel.textContent = selectedId
+        ? metadataAppCategoryLabel(selectedRaw)
+        : t('Not set');
+    if (!selectedId) buttonLabel.classList.add('empty');
+    const chevron = document.createElement('span');
+    chevron.className = 'metadata-category-chevron';
+    chevron.setAttribute('aria-hidden', 'true');
+    chevron.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+    button.append(buttonLabel, chevron);
+
+    const menu = document.createElement('div');
+    menu.className = 'metadata-category-menu';
+    menu.id = 'metadata-appinfo-' + key + '-menu';
+    menu.role = 'listbox';
+    menu.hidden = true;
+    menu.setAttribute('aria-labelledby', label.id);
+    button.setAttribute('aria-controls', menu.id);
+
+    const options = METADATA_APP_CATEGORY_OPTIONS.slice();
+    if (key === 'secondaryCategory') options.unshift(['', t('Not set')]);
+    for (const [value, display] of options) {
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.className = 'metadata-category-option';
+        option.dataset.value = value;
+        option.role = 'option';
+        const selected = value === '' ? !selectedId : selectedId === value;
+        option.classList.toggle('selected', selected);
+        option.setAttribute('aria-selected', selected ? 'true' : 'false');
+        const optionLabel = document.createElement('span');
+        optionLabel.textContent = display;
+        const check = document.createElement('span');
+        check.className = 'metadata-category-check';
+        check.setAttribute('aria-hidden', 'true');
+        check.textContent = selected ? '✓' : '';
+        option.append(optionLabel, check);
+        option.addEventListener('click', () => {
+            info[key] = value;
+            saveState();
+            metadataCloseCategoryMenus();
+            renderMetadataPage();
+        });
+        menu.appendChild(option);
     }
+
+    button.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const opening = menu.hidden;
+        metadataCloseCategoryMenus();
+        if (!opening) return;
+        // A body-level fixed menu: opening it never affects the page layout
+        // or the scroll position of any container.
+        document.body.appendChild(menu);
+        menu.hidden = false;
+        const r = button.getBoundingClientRect();
+        menu.style.left = r.left + 'px';
+        menu.style.width = r.width + 'px';
+        const below = r.bottom + 4;
+        if (below + menu.offsetHeight > window.innerHeight - 8) {
+            menu.style.top = Math.max(8, r.top - menu.offsetHeight - 4) + 'px';
+        } else {
+            menu.style.top = below + 'px';
+        }
+        button.setAttribute('aria-expanded', 'true');
+        const selected = menu.querySelector('.metadata-category-option.selected') || menu.querySelector('.metadata-category-option');
+        if (selected) {
+            // Focus without scrolling any ancestor, then reveal the selected
+            // option inside the menu itself.
+            selected.focus({ preventScroll: true });
+            menu.scrollTop = Math.max(0, selected.offsetTop - (menu.clientHeight - selected.offsetHeight) / 2);
+        }
+    });
+    const closeMenu = () => {
+        menu.hidden = true;
+        if (menu.parentNode) menu.remove();
+        button.setAttribute('aria-expanded', 'false');
+    };
+    menu.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            closeMenu();
+            button.focus();
+        }
+    });
+    dropdown.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !menu.hidden) {
+            closeMenu();
+            button.focus();
+        }
+    });
+    dropdown.append(button, menu);
+    field.append(label, dropdown);
+    return field;
+}
+
+document.addEventListener('click', (e) => {
+    document.querySelectorAll('.metadata-category-menu').forEach(menu => {
+        if (menu.hidden || menu.contains(e.target)) return;
+        menu.hidden = true;
+        if (menu.parentNode) menu.remove();
+        const button = document.querySelector('[aria-controls="' + menu.id + '"]');
+        if (button) button.setAttribute('aria-expanded', 'false');
+    });
+});
+
+
+// The App Information page's overview card: app icon, name, the read-only
+// identifiers with copy buttons, and the language/platform chips.
+// The platforms the app actually has App Store Connect versions for.
+// PRIMARY_DEVICE_GROUPS is only the fixed mock-up taxonomy under Screenshots:
+// an app with macOS versions alone must not list watchOS / Apple Watch just
+// because the editor can render one.
+function metadataAppSupportedPlatforms(ov) {
+    const am = state.appMetadata || {};
+    const info = ov || am.ascOverview || {};
+    const appId = metadataReleaseHistoryAppId();
+    const raw = [];
+    const add = p => {
+        if (typeof p === 'string' && p && !raw.includes(p)) raw.push(p);
+    };
+    for (const p of (Array.isArray(info.platforms) ? info.platforms : [])) add(p);
+    add(info.platform);
+    if (appId && (!info.appId || String(info.appId) === String(appId))) {
+        for (const v of (readMetadataReleaseHistoryCache(appId) || [])) add(v && v.platform);
+    }
+    const st = typeof ascAccountState === 'function' ? ascAccountState() : null;
+    const accountApp = st && (st.apps || []).find(a => a && String(a.id) === String(appId));
+    if (accountApp) {
+        for (const p of (accountApp.platforms || [])) add(p);
+        add(accountApp.platform);
+    }
+    if (!raw.length) add(am.release && am.release.platform);
+    const order = ['IOS', 'MAC_OS', 'WATCH_OS', 'TV_OS', 'VISION_OS'];
+    raw.sort((a, b) => {
+        const ia = order.indexOf(a), ib = order.indexOf(b);
+        return (ia < 0 ? order.length : ia) - (ib < 0 ? order.length : ib);
+    });
+    return raw.map(ascAppPlatformLabel).filter(Boolean);
+}
+
+function metadataAppInfoFactsBlock(ov, info) {
+    info = info || (state.appMetadata && state.appMetadata.appInfo) || {};
+    const block = document.createElement('div');
+    block.className = 'metadata-appinfo';
+
+    const card = document.createElement('div');
+    card.className = 'metadata-app-card';
+
+    // Icon: the app's App Store icon when available, otherwise a letter
+    // placeholder derived from the app name.
+    const iconBox = document.createElement('div');
+    iconBox.className = 'metadata-app-card-icon';
+    const appId = metadataReleaseHistoryAppId();
+    const iconBlob = appId ? _ascIconUrls.get(appId) : null;
+    if (iconBlob) {
+        const img = document.createElement('img');
+        img.className = 'metadata-app-card-icon-img';
+        img.alt = '';
+        img.draggable = false;
+        img.src = iconBlob;
+        iconBox.appendChild(img);
+    } else {
+        if (appId) void metadataLoadAppIcon(appId);
+        const match = String(ov.name || '').match(/[\p{L}\p{N}]/u);
+        const letter = document.createElement('span');
+        letter.className = 'metadata-app-card-icon-letter';
+        letter.textContent = match ? match[0].toUpperCase() : '?';
+        iconBox.appendChild(letter);
+    }
+    card.appendChild(iconBox);
+
+    const main = document.createElement('div');
+    main.className = 'metadata-app-card-main';
+
+    const name = document.createElement('div');
+    name.className = 'metadata-app-card-name';
+    name.textContent = ov.name || t('Not set');
+    main.appendChild(name);
+
+    // Read-only identifiers as compact info rows with copy buttons — they
+    // must not look like the editable inputs below.
+    const addIdRow = (labelText, valueText) => {
+        const row = document.createElement('div');
+        row.className = 'metadata-app-card-idrow metadata-fact-copyable';
+        const label = document.createElement('span');
+        label.className = 'metadata-app-card-idlabel';
+        label.textContent = labelText;
+        const value = document.createElement('span');
+        value.className = 'metadata-app-card-idvalue' + (valueText ? '' : ' empty');
+        value.textContent = valueText || t('Not set');
+        value.setAttribute('data-no-i18n', '');
+        row.append(label, value);
+        if (valueText) row.appendChild(metadataCreateFactsCopyButton(valueText, labelText));
+        main.appendChild(row);
+    };
+    addIdRow(t('App Store ID'), ov.appId || '');
+    addIdRow(t('Bundle ID'), info.bundleId || '');
+    addIdRow(t('SKU'), info.sku || '');
+    card.appendChild(main);
+    block.appendChild(card);
+
+    const primary = String(ov.primaryLocale || '').trim();
+    const languages = [];
+    const seenLanguages = new Set();
+    const addLanguage = code => {
+        const key = String(code || '').toLowerCase();
+        if (!key || seenLanguages.has(key)) return;
+        seenLanguages.add(key);
+        languages.push(String(code));
+    };
+    addLanguage(primary);
+    for (const code of metadataAvailableLanguages()) addLanguage(code);
+
+    // Currently supported = the locales the latest release still carries,
+    // plus the synced ASC locale list. Locales that only older versions had
+    // are no longer supported and render struck through — including the
+    // default language itself if the current release dropped it.
+    const supportedNow = new Set();
+    for (const loc of (Array.isArray(state.appMetadata.ascLocales) ? state.appMetadata.ascLocales : [])) {
+        if (loc) supportedNow.add(String(loc).toLowerCase());
+    }
+    const latestVersion = sortMetadataReleaseHistory(
+        readMetadataReleaseHistoryCache(metadataReleaseHistoryAppId()) || [])[0];
+    for (const loc of Object.keys((latestVersion && latestVersion.whatsNew) || {})) {
+        if (loc) supportedNow.add(String(loc).toLowerCase());
+    }
+
+    const historicalOnly = new Set();
+    for (const code of metadataSupportedLocalesForApp(metadataReleaseHistoryAppId())) {
+        const key = String(code || '').toLowerCase();
+        if (!key || supportedNow.has(key) || historicalOnly.has(key)) continue;
+        historicalOnly.add(key);
+        languages.push(String(code));
+    }
+
+    // Three separate facts: the app's primary language, its localizations
+    // (dropped locales struck through), and the platforms it ships on.
+    const defaultKey = String(primary || '').toLowerCase();
+    const addChipRow = (labelKey, codes, highlightKey, chipClass, displayName) => {
+        const row = document.createElement('div');
+        row.className = 'metadata-app-card-idrow';
+        const rowLabel = document.createElement('span');
+        rowLabel.className = 'metadata-app-card-idlabel';
+        rowLabel.textContent = t(labelKey);
+        row.appendChild(rowLabel);
+        const chips = document.createElement('span');
+        chips.className = 'metadata-app-card-chips';
+        if (!codes.length) {
+            const empty = document.createElement('span');
+            empty.className = 'metadata-app-card-idvalue empty';
+            empty.textContent = t('Not set');
+            chips.appendChild(empty);
+        }
+        for (const code of codes) {
+            const key = String(code).toLowerCase();
+            const isDefault = !!highlightKey && key === String(highlightKey).toLowerCase();
+            const chip = document.createElement('span');
+            chip.className = (chipClass || 'metadata-language-name') +
+                (isDefault ? ' is-primary' : '') +
+                (historicalOnly.has(key) ? ' is-historical' : '');
+            const label = displayName ? displayName(code) : getLanguageDisplayName(code);
+            chip.textContent = label;
+            chip.title = displayName ? label : code;
+            chips.appendChild(chip);
+        }
+        row.appendChild(chips);
+        main.appendChild(row);
+    };
+
+    addChipRow('Primary Language', primary ? [primary] : [], defaultKey);
+    const sorted = sortLanguagesForUi(languages, primary);
+    const localized = sorted.filter(code => String(code).toLowerCase() !== defaultKey);
+    addChipRow('Localized Languages', localized, '');
+    addChipRow('Supported Platforms', metadataAppSupportedPlatforms(ov), '', 'metadata-platform-chip', p => p);
+    block.appendChild(card);
+    return block;
+}
+
+// The App Info language fact also lists locales that only older versions
+// have. Make sure the (cached) version history is there before rendering it.
+function metadataLoadHistoricalLanguagesIfNeeded() {
+    const appId = metadataReleaseHistoryAppId();
+    if (!appId) return;
+    if (readMetadataReleaseHistoryCache(appId)) return;
+    const st = _metadataReleaseHistoryState;
+    if (st.loading) return;
+    if (st.appId === appId && st.error) return;
+    void loadMetadataReleaseHistory(appId);
+}
+
+// The App Information page's editable config card: the categories grouped
+// under one title with helper hints, plus a sync button that reconciles the
+// local categories with App Store Connect.
+let _metadataCategorySyncing = false;
+let _metadataCategorySyncNotice = null;
+
+function metadataAppInfoConfigCard(info) {
+    const card = document.createElement('div');
+    card.className = 'metadata-config-card';
+    const head = document.createElement('div');
+    head.className = 'metadata-config-card-head';
+    const title = document.createElement('div');
+    title.className = 'metadata-config-card-title';
+    title.textContent = t('Categories & Ranking');
+    head.appendChild(title);
+    if (metadataReleaseHistoryAppId()) {
+        const syncBtn = document.createElement('button');
+        syncBtn.type = 'button';
+        syncBtn.className = 'metadata-category-sync-btn';
+        syncBtn.title = t('Sync categories from App Store Connect');
+        syncBtn.setAttribute('aria-label', syncBtn.title);
+        if (_metadataCategorySyncing) {
+            syncBtn.disabled = true;
+            const spinner = document.createElement('span');
+            spinner.className = 'metadata-refresh-spinner';
+            syncBtn.appendChild(spinner);
+        } else {
+            syncBtn.innerHTML = METADATA_HISTORY_REFRESH_ICON;
+        }
+        syncBtn.addEventListener('click', () => { void metadataSyncCategoriesFromAsc(); });
+        head.appendChild(syncBtn);
+    }
+    card.appendChild(head);
+
+    const addField = (key, labelKey, hintText) => {
+        const field = document.createElement('div');
+        field.className = 'metadata-config-field';
+        field.appendChild(metadataBuildCategoryDropdown(info, key, labelKey));
+        const hint = document.createElement('div');
+        hint.className = 'metadata-config-hint';
+        hint.textContent = t(hintText);
+        field.appendChild(hint);
+        card.appendChild(field);
+    };
+    addField('category', 'App Category', 'The primary category affects App Store search and recommendations.');
+    addField('secondaryCategory', 'Secondary Category', 'Optional — complements the primary category.');
+
+    if (_metadataCategorySyncNotice) {
+        const status = document.createElement('div');
+        status.className = 'metadata-category-sync-status ' +
+            (_metadataCategorySyncNotice.kind === 'error' ? 'error' : 'ok');
+        status.textContent = _metadataCategorySyncNotice.text;
+        card.appendChild(status);
+    }
+    return card;
+}
+
+// Pull the categories from App Store Connect and reconcile them with the
+// local settings against the last synced baseline:
+// - changed on both sides (to different values): conflict — the App Store
+//   value wins and the conflict is reported.
+// - only local changed: the local value is pushed to App Store Connect.
+// - only remote changed: the remote value is adopted locally.
+async function metadataSyncCategoriesFromAsc() {
+    const appId = metadataReleaseHistoryAppId();
+    if (!appId || _metadataCategorySyncing) return;
+    const am = state.appMetadata || (state.appMetadata = {});
+    const info = am.appInfo || (am.appInfo = {});
+    _metadataCategorySyncing = true;
+    _metadataCategorySyncNotice = null;
+    renderMetadataPage();
+    try {
+        const res = await ascApiGetPaged('/v1/apps/' + encodeURIComponent(appId) +
+            '/appInfos?limit=10&include=appInfoLocalizations,primaryCategory,secondaryCategory');
+        const records = (res.data || []).filter(item => item && item.type === 'appInfos');
+        // Read and patch the App Info record matching the version lifecycle,
+        // the same policy as the name/subtitle lookups.
+        const version = sortMetadataReleaseHistory(
+            readMetadataReleaseHistoryCache(appId) || [])[0] || null;
+        const preferredStates = version && metadataVersionIsPending(version)
+            ? ['PREPARE_FOR_SUBMISSION']
+            : ['READY_FOR_SALE', 'READY_FOR_DISTRIBUTION'];
+        const statesOf = record => {
+            const a = (record && record.attributes) || {};
+            return [a.state, a.appStoreState].filter(Boolean).map(s => String(s).toUpperCase());
+        };
+        const record = records.find(r => statesOf(r).some(s => preferredStates.includes(s))) ||
+            records[0] || null;
+        if (!record) {
+            throw new Error(t('No App Info record was found in App Store Connect.'));
+        }
+        const remoteOf = rel => {
+            const d = record.relationships && record.relationships[rel] &&
+                record.relationships[rel].data;
+            return d && d.id ? String(d.id).toUpperCase() : '';
+        };
+        const recordId = String(record.id || '');
+
+        const base = readMetadataAppInfoRecord(appId).lastSynced || {};
+        const norm = v => String(v || '').trim().toUpperCase();
+        const slots = [
+            {
+                key: 'category', label: t('App Category'),
+                local: norm(info.category), remote: norm(remoteOf('primaryCategory')),
+                base: norm(base.primaryCategory)
+            },
+            {
+                key: 'secondaryCategory', label: t('Secondary Category'),
+                local: norm(info.secondaryCategory), remote: norm(remoteOf('secondaryCategory')),
+                base: norm(base.secondaryCategory)
+            }
+        ];
+
+        const patchRels = {};
+        const conflicts = [];
+        const finals = {};
+        for (const s of slots) {
+            let final = s.local;
+            if (s.remote !== s.local) {
+                if (s.local === s.base) {
+                    // Only App Store changed: adopt the remote value.
+                    final = s.remote;
+                } else if (s.remote !== s.base) {
+                    // Both sides changed: conflict — the App Store value wins.
+                    conflicts.push(s.label + ': ' +
+                        (metadataAppCategoryLabel(s.local) || t('Not set')) + ' / ' +
+                        (metadataAppCategoryLabel(s.remote) || t('Not set')));
+                    final = s.remote;
+                } else {
+                    // Only the local value changed: push it to App Store Connect.
+                    patchRels[s.key] = s.local;
+                }
+            }
+            finals[s.key] = final;
+        }
+        if (Object.keys(patchRels).length) {
+            await ascApiSend('PATCH', '/v1/appInfos/' + encodeURIComponent(recordId), {
+                data: {
+                    type: 'appInfos',
+                    id: recordId,
+                    relationships: {
+                        primaryCategory: { data: patchRels.category ? { type: 'appCategories', id: patchRels.category } : null },
+                        secondaryCategory: { data: patchRels.secondaryCategory ? { type: 'appCategories', id: patchRels.secondaryCategory } : null }
+                    }
+                }
+            });
+        }
+        info.category = finals.category || '';
+        info.secondaryCategory = finals.secondaryCategory || '';
+
+        // The applied values become the baseline for the next reconciliation.
+        const rec = readMetadataAppInfoRecord(appId);
+        rec.lastSynced = {
+            primaryCategory: finals.category || '',
+            secondaryCategory: finals.secondaryCategory || '',
+            capturedAt: new Date().toISOString()
+        };
+        writeMetadataAppInfoRecord(appId, rec);
+
+        _metadataCategorySyncNotice = conflicts.length
+            ? { kind: 'error', text: t('Category conflict ({detail}) — the App Store value was applied.', { detail: conflicts.join('; ') }) }
+            : { kind: 'ok', text: t('Categories synced with App Store.') };
+    } catch (e) {
+        _metadataCategorySyncNotice = { kind: 'error', text: metadataApiErrorMessage(e) };
+    }
+    _metadataCategorySyncing = false;
+    renderMetadataPage();
+}
+
+// ===== Version history on the Metadata → Release page ==============
+// This is view-only data. It must never be written into the project file:
+// the account's App Store versions live in a local cache keyed by app id,
+// and are fetched from App Store Connect when that cache is missing.
+const METADATA_RELEASE_HISTORY_CACHE_PREFIX = 'deerworks.ascReleaseHistory.v1:';
+const METADATA_RELEASE_EXTRA_PLATFORMS_PREFIX = 'deerworks.ascReleasePlatforms.v1:';
+const METADATA_TEXTAREA_HEIGHT_PREFIX = 'deerworks.metadataTextareaHeight.v1:';
+const _metadataReleaseHistoryState = { appId: '', loading: false, error: '', seq: 0 };
+let _metadataNewReleaseDraft = null;      // { appId, versionString, platform, whatsNew, error, submitting }
+let _metadataReleaseSubmitNotice = null;   // { appId, kind, text }
+let _metadataReleaseUpdating = false;      // an ASC update for the Editing card is in flight
+let _metadataSelectedVersionId = null;     // card selected in the history sidebar (null = default)
+
+function metadataReleaseHistoryAppId() {
+    if (state.ascBinding && state.ascBinding.appId) return String(state.ascBinding.appId);
+    const ov = state.appMetadata && state.appMetadata.ascOverview;
+    return ov && ov.appId ? String(ov.appId) : '';
+}
+
+// ===== App Info history snapshots ==================================
+// App Store Connect keeps no per-version record of the app name/subtitle
+// (App Info is app-level current state), so DeerWorks saves its own
+// snapshot whenever it syncs App Info or creates a release. Versions with
+// a snapshot show the values captured at their time; older versions fall
+// back to the current App Store information, clearly labelled as such.
+const METADATA_APP_INFO_HISTORY_PREFIX = 'deerworks.ascAppInfoHistory.v1:';
+
+function metadataAppInfoHistoryKey(appId) {
+    return METADATA_APP_INFO_HISTORY_PREFIX + appId;
+}
+
+function readMetadataAppInfoRecord(appId) {
+    if (!appId) return { snapshots: [], lastSynced: null };
+    try {
+        const raw = localStorage.getItem(metadataAppInfoHistoryKey(appId));
+        const data = raw ? JSON.parse(raw) : null;
+        return {
+            snapshots: data && Array.isArray(data.snapshots) ? data.snapshots : [],
+            lastSynced: (data && data.lastSynced) || null
+        };
+    } catch (e) { return { snapshots: [], lastSynced: null }; }
+}
+
+function writeMetadataAppInfoRecord(appId, record) {
+    if (!appId) return;
+    try {
+        localStorage.setItem(metadataAppInfoHistoryKey(appId), JSON.stringify(record));
+    } catch (e) { /* best effort: history is additive, never blocks the UI */ }
+}
+
+function readMetadataAppInfoHistory(appId) {
+    return readMetadataAppInfoRecord(appId).snapshots;
+}
+
+function writeMetadataAppInfoHistory(appId, snapshots) {
+    const record = readMetadataAppInfoRecord(appId);
+    record.snapshots = snapshots;
+    writeMetadataAppInfoRecord(appId, record);
+}
+
+// locales: { locale: { name, subtitle } } — empty values are dropped.
+// A capture identical to the newest snapshot (same source/version) is
+// skipped so repeated syncs do not pile up entries.
+function metadataCaptureAppInfoSnapshot(appId, source, version, locales) {
+    if (!appId) return;
+    const clean = {};
+    for (const [loc, vals] of Object.entries(locales || {})) {
+        const name = String((vals && vals.name) || '').trim();
+        const subtitle = String((vals && vals.subtitle) || '').trim();
+        if (!name && !subtitle) continue;
+        clean[loc] = { name, subtitle };
+    }
+    if (!Object.keys(clean).length) return;
+    const history = readMetadataAppInfoHistory(appId);
+    const latest = history[history.length - 1];
+    if (latest && latest.source === source &&
+        String(latest.versionId || '') === String((version && version.id) || '') &&
+        JSON.stringify(latest.locales) === JSON.stringify(clean)) return;
+    history.push({
+        versionId: (version && version.id) || '',
+        versionString: (version && version.versionString) || '',
+        capturedAt: new Date().toISOString(),
+        source,
+        locales: clean
+    });
+    writeMetadataAppInfoHistory(appId, history);
+}
+
+function metadataFindAppInfoSnapshot(appId, versionId) {
+    if (!appId || !versionId) return null;
+    return readMetadataAppInfoHistory(appId)
+        .find(s => s && s.versionId === versionId) || null;
+}
+
+function metadataReleaseHistoryCacheKey(appId) {
+    return METADATA_RELEASE_HISTORY_CACHE_PREFIX + appId;
+}
+
+function readMetadataReleaseHistoryCache(appId) {
+    if (!appId) return null;
+    try {
+        const raw = localStorage.getItem(metadataReleaseHistoryCacheKey(appId));
+        if (!raw) return null;
+        const data = JSON.parse(raw);
+        return data && Array.isArray(data.versions) ? data.versions : null;
+    } catch (e) { return null; }
+}
+
+function writeMetadataReleaseHistoryCache(appId, versions) {
+    if (!appId) return;
+    try {
+        localStorage.setItem(metadataReleaseHistoryCacheKey(appId),
+            JSON.stringify({ fetchedAt: Date.now(), versions }));
+    } catch (e) { /* cache is best-effort */ }
+}
+
+function clearMetadataReleaseHistoryCache(appId) {
+    if (!appId) return;
+    try { localStorage.removeItem(metadataReleaseHistoryCacheKey(appId)); } catch (e) { /* ignore */ }
+}
+
+function readMetadataTextareaHeight(appId, key) {
+    try {
+        const n = Number(localStorage.getItem(METADATA_TEXTAREA_HEIGHT_PREFIX + appId + ':' + key));
+        return Number.isFinite(n) && n >= 120 ? n : 0;
+    } catch (e) { return 0; }
+}
+
+function writeMetadataTextareaHeight(appId, key, height) {
+    try {
+        localStorage.setItem(METADATA_TEXTAREA_HEIGHT_PREFIX + appId + ':' + key, String(Math.round(height)));
+    } catch (e) { /* UI preference only */ }
+}
+
+function sortMetadataReleaseHistory(versions) {
+    return (Array.isArray(versions) ? versions.slice() : []).sort((a, b) => {
+        const ta = Date.parse((a && a.createdDate) || '') || 0;
+        const tb = Date.parse((b && b.createdDate) || '') || 0;
+        if (tb !== ta) return tb - ta;
+        return String((b && b.versionString) || '')
+            .localeCompare(String((a && a.versionString) || ''), undefined, { numeric: true });
+    });
+}
+
+function metadataVersionIsPending(v) {
+    if (!v) return false;
+    return String(v.appVersionState || '').toUpperCase() === 'PREPARE_FOR_SUBMISSION' ||
+        String(v.appStoreState || '').toUpperCase() === 'PREPARE_FOR_SUBMISSION';
+}
+
+function metadataVersionIsLive(v) {
+    if (!v) return false;
+    return String(v.appStoreState || '').toUpperCase() === 'READY_FOR_SALE' ||
+        String(v.appVersionState || '').toUpperCase() === 'READY_FOR_SALE' ||
+        String(v.appVersionState || '').toUpperCase() === 'READY_FOR_DISTRIBUTION';
+}
+
+// Display labels are a faithful mapping of the ASC AppVersionState enum;
+// states outside the common lifecycle are not silently merged.
+function metadataReleaseStateLabel(v) {
+    const state = String((v && (v.appVersionState || v.appStoreState)) || '').toUpperCase();
+    switch (state) {
+        case 'READY_FOR_SALE':
+        case 'READY_FOR_DISTRIBUTION': return t('Released');
+        case 'PREPARE_FOR_SUBMISSION': return t('Editing');
+        case 'WAITING_FOR_REVIEW': return t('Waiting for Review');
+        case 'IN_REVIEW': return t('In Review');
+        case 'REJECTED': return t('Rejected');
+        case 'DEVELOPER_REJECTED': return t('Developer Rejected');
+        case 'METADATA_REJECTED': return t('Metadata Rejected');
+        case 'INVALID_BINARY': return t('Invalid Binary');
+        case 'PENDING_DEVELOPER_RELEASE': return t('Pending Developer Release');
+        case 'PENDING_APPLE_RELEASE': return t('Pending Apple Release');
+        case 'PROCESSING_FOR_DISTRIBUTION': return t('Processing for Distribution');
+        case 'PROCESSING_FOR_APP_STORE': return t('Processing for App Store');
+        case 'READY_FOR_REVIEW': return t('Ready for Review');
+        case 'WAITING_FOR_EXPORT_COMPLIANCE': return t('Waiting for Export Compliance');
+        case 'REPLACED_WITH_NEW_VERSION': return t('Replaced with New Version');
+        case 'REMOVED_FROM_SALE': return t('Removed from Sale');
+        case 'DEVELOPER_REMOVED_FROM_SALE': return t('Developer Removed from Sale');
+        case 'PREORDER_READY_FOR_SALE': return t('Pre-Order Ready for Sale');
+        case 'PENDING_CONTRACT': return t('Pending Contract');
+        case 'ACCEPTED': return t('Accepted');
+        case 'NOT_APPLICABLE': return t('Not Applicable');
+        default: return ascHumanState(state);
+    }
+}
+
+function metadataPendingReleaseForApp(appId) {
+    if (!appId) return null;
+    return (readMetadataReleaseHistoryCache(appId) || []).find(metadataVersionIsPending) || null;
+}
+
+// The version shown on the left column of the Release page: the card picked
+// in the history sidebar, defaulting to the latest released version (then
+// the editable one) while nothing was picked yet.
+function metadataResolveSelectedVersion(sorted) {
+    if (!Array.isArray(sorted) || !sorted.length) return null;
+    if (_metadataSelectedVersionId) {
+        const picked = sorted.find(v => v && v.id === _metadataSelectedVersionId);
+        if (picked) return picked;
+    }
+    const live = sorted.find(metadataVersionIsLive);
+    if (live) return live;
+    const rel = (state.appMetadata && state.appMetadata.release) || {};
+    return sorted.find(v => v && v.id === rel.ascVersionId) || sorted[0];
+}
+
+// Adopt the ASC "Prepare for Submission" version as the editable new
+// release. pendingVersionId lets later renders keep the user's edits while
+// still reacting when ASC has a different pending version.
+function applyPendingReleaseDraft(pending) {
+    if (!pending) return false;
+    const am = state.appMetadata || (state.appMetadata = {});
+    const rel = am.release || (am.release = { version: '', whatsNew: {} });
+    if (!rel.whatsNew || typeof rel.whatsNew !== 'object') rel.whatsNew = {};
+    if (!rel.ascVersionId && rel.pendingVersionId) rel.ascVersionId = rel.pendingVersionId;
+    if (rel.ascVersionId === pending.id) return false;
+    rel.version = pending.versionString || '';
+    rel.whatsNew = Object.assign({}, pending.whatsNew || {});
+    rel.platform = pending.platform || '';
+    rel.ascVersionId = pending.id || null;
+    delete rel.pendingVersionId;
+    delete rel.pendingPlatform;
+    saveState();
+    return true;
+}
+
+// Common shape for a version resource returned by ASC create / list calls.
+function metadataVersionFromResource(resource, fallbackVersion, fallbackPlatform) {
+    const a = (resource && resource.attributes) || {};
+    return {
+        id: (resource && resource.id) || '',
+        platform: a.platform || fallbackPlatform || '',
+        versionString: a.versionString || fallbackVersion || '',
+        appStoreState: a.appStoreState || '',
+        appVersionState: a.appVersionState || '',
+        createdDate: a.createdDate || new Date().toISOString(),
+        whatsNew: {}
+    };
+}
+
+function metadataSupportedLocalesForApp(appId) {
+    const locales = new Set();
+    for (const v of (readMetadataReleaseHistoryCache(appId) || [])) {
+        for (const loc of Object.keys((v && v.whatsNew) || {})) locales.add(loc);
+    }
+    const am = state.appMetadata || {};
+    for (const loc of (Array.isArray(am.ascLocales) ? am.ascLocales : [])) locales.add(loc);
+    return [...locales];
+}
+
+function metadataExtraPlatformsForApp(appId) {
+    if (!appId) return [];
+    try {
+        const raw = JSON.parse(localStorage.getItem(METADATA_RELEASE_EXTRA_PLATFORMS_PREFIX + appId) || '[]');
+        return Array.isArray(raw) ? raw.filter(Boolean) : [];
+    } catch (e) { return []; }
+}
+
+function metadataAddExtraPlatformForApp(appId, platform) {
+    if (!appId || !platform) return;
+    const next = Array.from(new Set([...metadataExtraPlatformsForApp(appId), platform]));
+    try {
+        localStorage.setItem(METADATA_RELEASE_EXTRA_PLATFORMS_PREFIX + appId, JSON.stringify(next));
+    } catch (e) { /* UI preference only */ }
+}
+
+function metadataPlatformsForApp(appId, versions) {
+    const out = new Set();
+    for (const v of (versions || [])) if (v && v.platform) out.add(v.platform);
+    for (const p of metadataExtraPlatformsForApp(appId)) if (p) out.add(p);
+    const am = state.appMetadata || {};
+    const ov = am.ascOverview || {};
+    if (ov.appId === appId) {
+        for (const p of (ov.platforms || [])) if (p) out.add(p);
+        if (ov.platform) out.add(ov.platform);
+    }
+    const st = typeof ascAccountState === 'function' ? ascAccountState() : null;
+    const app = st && (st.apps || []).find(a => a.id === appId);
+    if (app) {
+        for (const p of (app.platforms || [])) if (p) out.add(p);
+        if (app.platform) out.add(app.platform);
+        for (const v of (app.versions || [])) if (v && v.platform) out.add(v.platform);
+    }
+    if (!out.size) out.add('IOS');
+    return [...out];
+}
+
+function metadataPlatformsHaveEditing(versions, platform) {
+    return (versions || []).some(v => v && v.platform === platform && metadataVersionIsPending(v));
+}
+
+function metadataFindDuplicateVersion(versions, platform, versionString) {
+    return (versions || []).find(v => v && v.platform === platform &&
+        String(v.versionString || '').trim() === String(versionString || '').trim()) || null;
+}
+
+function metadataSaveNewVersionIntoCache(appId, version) {
+    const versions = readMetadataReleaseHistoryCache(appId) || [];
+    const next = versions.filter(v => v && v.id !== version.id);
+    next.push(version);
+    writeMetadataReleaseHistoryCache(appId, sortMetadataReleaseHistory(next));
+}
+
+function metadataUpdateVersionCacheLocalization(appId, versionId, locale, text) {
+    const versions = readMetadataReleaseHistoryCache(appId) || [];
+    const v = versions.find(x => x && x.id === versionId);
+    if (!v) return;
+    if (!v.whatsNew || typeof v.whatsNew !== 'object') v.whatsNew = {};
+    v.whatsNew[locale] = text;
+    writeMetadataReleaseHistoryCache(appId, versions);
+}
+
+function metadataUpdateVersionCacheVersionString(appId, versionId, versionString) {
+    const versions = readMetadataReleaseHistoryCache(appId) || [];
+    const v = versions.find(x => x && x.id === versionId);
+    if (!v) return;
+    v.versionString = versionString;
+    writeMetadataReleaseHistoryCache(appId, versions);
+}
+
+function metadataEnterExistingVersion(version) {
+    if (!version) return;
+    _metadataSelectedVersionId = version.id || null;
+    applyPendingReleaseDraft(version);
+    _metadataNewReleaseDraft = null;
+    _metadataReleaseSubmitNotice = null;
+    if (gallerySubpage === 'release') {
+        renderMetadataPage();
+        const field = document.getElementById('metadata-release-version');
+        if (field) {
+            if (typeof field.scrollIntoView === 'function') field.scrollIntoView({ block: 'center' });
+            if (typeof field.focus === 'function') field.focus();
+        }
+    }
+}
+
+function metadataAdoptPendingIfNeeded(appId, versions) {
+    const rel = (state.appMetadata && state.appMetadata.release) || {};
+    const current = (versions || []).find(v => v && v.id === rel.ascVersionId);
+    if (current && metadataVersionIsPending(current)) return false;
+    const pending = (versions || []).find(metadataVersionIsPending) || null;
+    if (!pending) return false;
+    return applyPendingReleaseDraft(pending);
+}
+
+function metadataPlatformCodeFromInput(raw) {
+    const key = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    return {
+        ios: 'IOS', iphone: 'IOS',
+        macos: 'MAC_OS', mac: 'MAC_OS',
+        tvos: 'TV_OS', appletv: 'TV_OS',
+        visionos: 'VISION_OS', vision: 'VISION_OS'
+    }[key] || '';
+}
+
+function metadataPromptForNewPlatform() {
+    const draft = _metadataNewReleaseDraft;
+    if (!draft) return;
+    const raw = window.prompt(t('Enter a platform: iOS, macOS, tvOS, or visionOS'), '');
+    if (raw === null) {
+        paintMetadataReleaseHistory();
+        return;
+    }
+    const code = metadataPlatformCodeFromInput(raw);
+    if (!code) {
+        draft.error = t('Unsupported platform. Use iOS, macOS, tvOS, or visionOS.');
+        paintMetadataReleaseHistory();
+        return;
+    }
+    metadataAddExtraPlatformForApp(draft.appId, code);
+    draft.platform = code;
+    draft.error = '';
+    draft.uncertain = false;
+    paintMetadataReleaseHistory();
+}
+
+
+async function updateMetadataReleaseVersion(versionId) {
+    if (_metadataReleaseUpdating) return;
+    const appId = metadataReleaseHistoryAppId();
+    const am = state.appMetadata || {};
+    const rel = am.release || null;
+    if (!appId || !rel || rel.ascVersionId !== versionId) return;
+    const locale = metadataLocaleForDisplay();
+    const nextVersion = String(rel.version || '').trim();
+    const nextNotes = String((rel.whatsNew && rel.whatsNew[locale]) || '');
+    if (!nextVersion) {
+        _metadataReleaseSubmitNotice = { appId, kind: 'error', text: t('Please enter a version number.') };
+        paintMetadataReleaseHistory();
+        return;
+    }
+
+    _metadataReleaseUpdating = true;
+    _metadataReleaseSubmitNotice = null;
+    paintMetadataReleaseHistory();
+
+    let versions;
+    try {
+        versions = await ascFetchReleaseHistory(appId);
+        writeMetadataReleaseHistoryCache(appId, versions);
+    } catch (e) {
+        _metadataReleaseUpdating = false;
+        _metadataReleaseSubmitNotice = { appId, kind: 'error', text: metadataApiErrorMessage(e) };
+        paintMetadataReleaseHistory();
+        return;
+    }
+    const current = versions.find(v => v && v.id === versionId);
+    if (!current) {
+        _metadataReleaseUpdating = false;
+        _metadataReleaseSubmitNotice = {
+            appId, kind: 'error',
+            text: t('The version could not be found in App Store Connect. Refresh Version History.')
+        };
+        paintMetadataReleaseHistory();
+        return;
+    }
+    if (!metadataVersionIsPending(current)) {
+        _metadataReleaseUpdating = false;
+        _metadataReleaseSubmitNotice = {
+            appId, kind: 'error',
+            text: t('This version is no longer in editing state. Refresh Version History.')
+        };
+        paintMetadataReleaseHistory();
+        return;
+    }
+
+    const currentNotes = String((current.whatsNew && current.whatsNew[locale]) || '');
+    const versionChanged = nextVersion !== String(current.versionString || '').trim();
+    const notesChanged = nextNotes !== currentNotes;
+    if (!versionChanged && !notesChanged) {
+        _metadataReleaseUpdating = false;
+        _metadataReleaseSubmitNotice = { appId, kind: 'ok', text: t('No changes to update.') };
+        paintMetadataReleaseHistory();
+        return;
+    }
+
+    if (versionChanged) {
+        try {
+            await ascApiSend('PATCH', '/v1/appStoreVersions/' + encodeURIComponent(versionId), {
+                data: {
+                    type: 'appStoreVersions',
+                    id: versionId,
+                    attributes: { versionString: nextVersion }
+                }
+            });
+        } catch (e) {
+            _metadataReleaseUpdating = false;
+            _metadataReleaseSubmitNotice = { appId, kind: 'error', text: metadataApiErrorMessage(e) };
+            paintMetadataReleaseHistory();
+            return;
+        }
+        metadataUpdateVersionCacheVersionString(appId, versionId, nextVersion);
+        if (am.ascOverview) am.ascOverview.version = nextVersion;
+        await saveState();
+    }
+
+    if (notesChanged) {
+        try {
+            await ascUpsertReleaseLocalization(versionId, locale, nextNotes, am);
+        } catch (e) {
+            _metadataReleaseUpdating = false;
+            _metadataReleaseSubmitNotice = { appId, kind: 'error', text: metadataApiErrorMessage(e) };
+            paintMetadataReleaseHistory();
+            return;
+        }
+        metadataUpdateVersionCacheLocalization(appId, versionId, locale, nextNotes);
+    }
+
+    _metadataReleaseUpdating = false;
+    _metadataReleaseSubmitNotice = {
+        appId, kind: 'ok',
+        text: t('Version {version} updated.', { version: nextVersion })
+    };
+    await saveState();
+    paintMetadataReleaseHistory();
+    void loadMetadataReleaseHistory(appId);
+}
+
+async function ascFetchReleaseHistory(appId) {
+    const path = '/v1/apps/' + encodeURIComponent(appId) +
+        '/appStoreVersions?limit=200&include=appStoreVersionLocalizations,build';
+    const res = await ascApiGetPaged(path);
+    const localizations = new Map();
+    for (const item of (res.included || [])) {
+        if (item && item.type === 'appStoreVersionLocalizations') localizations.set(item.id, item);
+    }
+    const versions = (res.data || []).map(version => {
+        const attrs = (version && version.attributes) || {};
+        const relationship = version.relationships &&
+            version.relationships.appStoreVersionLocalizations &&
+            version.relationships.appStoreVersionLocalizations.data || [];
+        const whatsNew = {};
+        for (const ref of relationship) {
+            const loc = localizations.get(ref.id);
+            const la = (loc && loc.attributes) || {};
+            if (la.locale) whatsNew[la.locale] = typeof la.whatsNew === 'string' ? la.whatsNew : '';
+        }
+        const buildRel = version.relationships && version.relationships.build &&
+            version.relationships.build.data;
+        return {
+            id: version.id || '',
+            platform: attrs.platform || '',
+            versionString: attrs.versionString || '',
+            appStoreState: attrs.appStoreState || '',
+            appVersionState: attrs.appVersionState || '',
+            createdDate: attrs.createdDate || '',
+            buildId: (buildRel && buildRel.id) || '',
+            whatsNew
+        };
+    }).filter(v => v.versionString);
+    return sortMetadataReleaseHistory(versions);
+}
+
+const METADATA_HISTORY_REFRESH_ICON = '<svg class="lucide lucide-refresh-cw" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg>';
+
+function metadataPaintHistoryRefreshButton(btn, loading) {
+    if (!btn) return;
+    btn.disabled = !!loading;
+    btn.classList.toggle('loading', !!loading);
+    btn.textContent = '';
+    if (loading) {
+        const spinner = document.createElement('span');
+        spinner.className = 'metadata-refresh-spinner';
+        spinner.setAttribute('aria-hidden', 'true');
+        btn.appendChild(spinner);
+        btn.setAttribute('aria-label', t('Refreshing…'));
+        btn.title = t('Refreshing…');
+    } else {
+        btn.innerHTML = METADATA_HISTORY_REFRESH_ICON;
+        btn.setAttribute('aria-label', t('Refresh'));
+        btn.title = t('Refresh');
+    }
+}
+
+function metadataCreateHistoryRefreshButton(appId) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'metadata-release-history-refresh';
+    button.className = 'metadata-release-history-refresh';
+    button.addEventListener('click', () => loadMetadataReleaseHistory(appId, true));
+    metadataPaintHistoryRefreshButton(button, _metadataReleaseHistoryState.loading);
+    return button;
+}
+
+function metadataSetHistoryRefreshLoading(loading) {
+    metadataPaintHistoryRefreshButton(document.getElementById('metadata-release-history-refresh'), loading);
+}
+
+function loadMetadataReleaseHistory(appId, force) {
+    const st = _metadataReleaseHistoryState;
+    if (st.appId !== appId) {
+        st.appId = appId; st.loading = false; st.error = ''; st.seq++;
+    }
+    if (force) {
+        // A manual refresh also retries version icons that failed earlier.
+        _metadataVersionIconFailed.clear();
+    }
+    if (st.loading) return Promise.resolve(false);
+    const seq = ++st.seq;
+    const before = readMetadataReleaseHistoryCache(appId);
+    const hadError = !!st.error;
+    st.loading = true;
+    st.error = '';
+    if (!before || hadError) {
+        paintMetadataReleaseHistory();
+    } else {
+        // Keep the existing list on screen while refreshing. Only the
+        // refresh button switches to the circular progress indicator.
+        metadataSetHistoryRefreshLoading(true);
+    }
+    return ascFetchReleaseHistory(appId).then(versions => {
+        if (seq !== st.seq || st.appId !== appId) return false;
+        const previous = readMetadataReleaseHistoryCache(appId);
+        const changed = !previous || JSON.stringify(previous) !== JSON.stringify(versions);
+        st.loading = false;
+        if (!changed) {
+            // Nothing new from ASC: stop the spinner without rebuilding the
+            // list DOM (no flicker).
+            metadataSetHistoryRefreshLoading(false);
+            return true;
+        }
+        writeMetadataReleaseHistoryCache(appId, versions);
+        metadataAdoptPendingIfNeeded(appId, versions);
+        if (isMetadataSubpage(gallerySubpage)) {
+            // The left column follows the selected version, which comes from
+            // the freshly written cache — repaint the whole split page. The
+            // App Info language fact also reads the history.
+            renderMetadataPage();
+        } else {
+            paintMetadataReleaseHistory();
+        }
+        return true;
+    }, err => {
+        if (seq !== st.seq || st.appId !== appId) return false;
+        st.loading = false;
+        st.error = (err && err.message) || String(err);
+        paintMetadataReleaseHistory();
+        return false;
+    });
+}
+
+function paintMetadataReleaseHistory() {
+    const host = document.getElementById('metadata-release-history');
+    if (!host) return;
+    const appId = metadataReleaseHistoryAppId();
+    const st = _metadataReleaseHistoryState;
+    if (st.appId !== appId) {
+        st.appId = appId; st.loading = false; st.error = ''; st.seq++;
+        _metadataSelectedVersionId = null;
+    }
+    host.innerHTML = '';
+    host.hidden = !appId;
+    if (!appId) return;
+
+    const cached = readMetadataReleaseHistoryCache(appId);
+    const rel = (state.appMetadata && state.appMetadata.release) || {};
+    const activeEditing = cached
+        ? cached.find(v => v && v.id === rel.ascVersionId && metadataVersionIsPending(v)) || null
+        : null;
+
+    if (_metadataNewReleaseDraft && _metadataNewReleaseDraft.appId === appId) {
+        host.appendChild(metadataNewVersionFormElement(appId, cached || []));
+        // The version number is the form's only input — put the caret there
+        // right away (skip while the platform is blocked and it is read-only).
+        const numInput = host.querySelector('#metadata-new-version-number');
+        if (numInput && !numInput.readOnly) numInput.focus({ preventScroll: true });
+    }
+    if (_metadataReleaseSubmitNotice && _metadataReleaseSubmitNotice.appId === appId) {
+        // Update/create messages belong at the left of the Update row while
+        // the Editing card is visible; the fallback covers errors when there
+        // is no editable card.
+        if (!activeEditing) {
+            const notice = document.createElement('div');
+            notice.className = 'metadata-release-history-status ' +
+                (_metadataReleaseSubmitNotice.kind === 'error' ? 'error' : 'ok');
+            notice.textContent = _metadataReleaseSubmitNotice.text;
+            host.appendChild(notice);
+        }
+    }
+    if (cached) {
+        if (st.error) {
+            const status = document.createElement('div');
+            status.className = 'metadata-release-history-status error';
+            status.textContent = t('Could not load version history: {msg}', { msg: st.error });
+            host.appendChild(status);
+        }
+        paintMetadataReleaseList(host, cached);
+        return;
+    }
+    if (st.loading) {
+        const status = document.createElement('div');
+        status.className = 'metadata-release-history-status';
+        status.textContent = t('Loading version history…');
+        host.appendChild(status);
+        return;
+    }
+    if (st.error) {
+        const status = document.createElement('div');
+        status.className = 'metadata-release-history-status error';
+        status.textContent = t('Could not load version history: {msg}', { msg: st.error });
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'gallery-btn ghost';
+        retry.textContent = t('Retry');
+        retry.addEventListener('click', () => loadMetadataReleaseHistory(appId));
+        status.appendChild(retry);
+        host.appendChild(status);
+        return;
+    }
+    // No cache: go straight to App Store Connect.
+    loadMetadataReleaseHistory(appId);
+}
+
+function metadataAttachStoreTextareaResize(field, control, key) {
+    const wrap = document.createElement('div');
+    wrap.className = 'metadata-textarea-resize-wrap';
+    control.parentNode.insertBefore(wrap, control);
+    wrap.appendChild(control);
+    control.classList.add('metadata-textarea-resizable');
+    const handle = document.createElement('div');
+    handle.className = 'metadata-textarea-resize-handle';
+    handle.setAttribute('role', 'separator');
+    handle.setAttribute('aria-orientation', 'horizontal');
+    wrap.appendChild(handle);
+    const appId = metadataReleaseHistoryAppId() || 'local';
+    const saved = readMetadataTextareaHeight(appId, key);
+    if (saved) control.style.height = saved + 'px';
+    handle.addEventListener('pointerdown', event => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        const top = control.getBoundingClientRect().top;
+        try { handle.setPointerCapture(event.pointerId); } catch (e) { /* best effort */ }
+        document.body.classList.add('metadata-resizing');
+        const onMove = e => {
+            const height = Math.max(120, Math.min(2000, e.clientY - top));
+            control.style.height = height + 'px';
+        };
+        const onEnd = () => {
+            handle.removeEventListener('pointermove', onMove);
+            handle.removeEventListener('pointerup', onEnd);
+            handle.removeEventListener('pointercancel', onEnd);
+            handle.removeEventListener('lostpointercapture', onEnd);
+            document.body.classList.remove('metadata-resizing');
+            writeMetadataTextareaHeight(appId, key, control.getBoundingClientRect().height);
+        };
+        handle.addEventListener('pointermove', onMove);
+        handle.addEventListener('pointerup', onEnd);
+        handle.addEventListener('pointercancel', onEnd);
+        handle.addEventListener('lostpointercapture', onEnd);
+    });
+}
+
+// Per-version ASC localizations for the read-only viewer of released
+// versions. In-memory only: one GET per version on first selection.
+// Historical version metadata, cached per version string (版本号) after the
+// first download. Entries carry the owning appId so a stale entry from
+// another project never satisfies a lookup.
+const _metadataVersionDetailsCache = new Map();    // versionString -> { appId, localizations, appInfoLocalizations } | { appId, error }
+const _metadataVersionDetailsInFlight = new Set(); // versionId, dedupes concurrent fetches
+
+function metadataVersionDetailsEntry(appId, version) {
+    const entry = _metadataVersionDetailsCache.get(String((version && version.versionString) || ''));
+    return entry && entry.appId === appId ? entry : null;
+}
+
+// App Name and Subtitle are App Info localizations (not fields on an
+// appStoreVersionLocalization). Prefer the App Info that matches the
+// selected version's lifecycle state: the live one for a released version
+// and the editable one for a version still being prepared.
+function metadataVersionAppInfoLocalizations(res, version) {
+    if (!res) return null;
+    const included = new Map();
+    for (const item of (res.included || [])) {
+        if (item && item.type === 'appInfoLocalizations') included.set(item.id, item);
+    }
+    const infos = (res.data || []).filter(item => item && item.type === 'appInfos');
+    if (!infos.length) return null;
+    const preferredStates = metadataVersionIsPending(version)
+        ? ['PREPARE_FOR_SUBMISSION']
+        : (metadataVersionIsLive(version) ? ['READY_FOR_SALE', 'READY_FOR_DISTRIBUTION'] : []);
+    // App Info exposes both the newer `state` and the legacy `appStoreState`;
+    // either can identify the live/upcoming record.
+    const statesOf = info => {
+        const a = (info && info.attributes) || {};
+        return [a.state, a.appStoreState].filter(Boolean).map(s => String(s).toUpperCase());
+    };
+    const chosen = infos.find(info =>
+        statesOf(info).some(state => preferredStates.includes(state))) || infos[0];
+    const out = {};
+    const refs = (chosen.relationships && chosen.relationships.appInfoLocalizations &&
+        chosen.relationships.appInfoLocalizations.data) || [];
+    const items = refs.length
+        ? refs.map(ref => included.get(ref.id)).filter(Boolean)
+        : Array.from(included.values());
+    for (const item of items) {
+        const a = (item && item.attributes) || {};
+        if (!a.locale) continue;
+        out[a.locale] = { name: a.name || '', subtitle: a.subtitle || '' };
+    }
+    return out;
+}
+
+async function metadataLoadVersionDetails(appId, version) {
+    const versionId = version && version.id;
+    const versionKey = String((version && version.versionString) || '');
+    if (!appId || !versionId || !versionKey) return;
+    const cached = _metadataVersionDetailsCache.get(versionKey);
+    if (cached && cached.appId === appId && !cached.error) return;
+    if (_metadataVersionDetailsInFlight.has(versionId)) return;
+    _metadataVersionDetailsInFlight.add(versionId);
+    try {
+        const [res, appInfos] = await Promise.all([
+            ascApiGetPaged('/v1/appStoreVersions/' + encodeURIComponent(versionId) +
+                '/appStoreVersionLocalizations?limit=200'),
+            // App Name / Subtitle live on App Info localizations. A failed
+            // lookup must not hide the version details that did load.
+            ascApiGetPaged('/v1/apps/' + encodeURIComponent(appId) +
+                '/appInfos?limit=10&include=appInfoLocalizations').catch(() => null)
+        ]);
+        const localizations = {};
+        for (const item of (res.data || [])) {
+            const a = (item && item.attributes) || {};
+            if (!a.locale) continue;
+            localizations[a.locale] = {
+                name: a.name || '',
+                subtitle: a.subtitle || '',
+                description: a.description || '',
+                keywords: a.keywords || '',
+                marketingUrl: a.marketingUrl || '',
+                promotionalText: a.promotionalText || '',
+                supportUrl: a.supportUrl || '',
+                whatsNew: a.whatsNew || ''
+            };
+        }
+        _metadataVersionDetailsCache.set(versionKey, {
+            appId,
+            localizations,
+            appInfoLocalizations: metadataVersionAppInfoLocalizations(appInfos, version),
+            fetchedAt: Date.now()
+        });
+    } catch (e) {
+        _metadataVersionDetailsCache.set(versionKey, { appId, error: metadataApiErrorMessage(e) });
+    } finally {
+        _metadataVersionDetailsInFlight.delete(versionId);
+    }
+    // Repaint when this version is the one the page is showing. The default
+    // selection is resolved without writing _metadataSelectedVersionId, so
+    // compare against the resolved card rather than the stored pick.
+    const selectedNow = metadataResolveSelectedVersion(
+        sortMetadataReleaseHistory(readMetadataReleaseHistoryCache(appId) || []));
+    if (gallerySubpage === 'release' && _metadataSelectedVersionId === versionId) {
+        renderMetadataPage();
+    } else if (gallerySubpage === 'release' && selectedNow && selectedNow.id === versionId) {
+        renderMetadataPage();
+    }
+}
+
+// The ASC request layer needs a stored key before it can sign a JWT. Used
+// only to decide whether a failed version-details load should offer the
+// sign-in entry beside Retry.
+function ascHasStoredKey() {
+    try {
+        const api = window.DeerWorksASC;
+        if (!api || typeof api.getCreds !== 'function') return false;
+        const c = api.getCreds() || {};
+        return !!(c.privateKey && c.keyId);
+    } catch (e) { return false; }
+}
+
+// A historical (released) version is selected: the release page shows the
+// version's own App Store Connect content and is strictly read-only.
+// Short-delay tooltip for the "no history snapshot" warning icon: the
+// native title tooltip cannot have its delay shortened, so a shared
+// body-level tip is shown ~150ms after hover starts.
+let _metadataHistoryWarnTipTimer = 0;
+
+function metadataHideHistoryWarnTip() {
+    clearTimeout(_metadataHistoryWarnTipTimer);
+    _metadataHistoryWarnTipTimer = 0;
+    document.querySelector('.metadata-history-warn-tip')?.remove();
+}
+
+function metadataShowHistoryWarnTip(anchor, text) {
+    metadataHideHistoryWarnTip();
+    _metadataHistoryWarnTipTimer = setTimeout(() => {
+        const tip = document.createElement('div');
+        tip.className = 'metadata-history-warn-tip';
+        tip.textContent = text;
+        tip.setAttribute('data-no-i18n', '');
+        document.body.appendChild(tip);
+        const r = anchor.getBoundingClientRect();
+        const tRect = tip.getBoundingClientRect();
+        let top = r.bottom + 6;
+        if (top + tRect.height > window.innerHeight - 8) top = Math.max(8, r.top - tRect.height - 6);
+        let left = r.left;
+        if (left + tRect.width > window.innerWidth - 8) left = window.innerWidth - tRect.width - 8;
+        tip.style.top = Math.round(top) + 'px';
+        tip.style.left = Math.round(Math.max(8, left)) + 'px';
+    }, 150);
+}
+
+function buildMetadataVersionReadOnlyView(host, appId, version, locale) {
+    const key = String(version.versionString || '');
+    let entry = metadataVersionDetailsEntry(appId, version);
+    if (!entry) {
+        void metadataLoadVersionDetails(appId, version);
+        entry = metadataVersionDetailsEntry(appId, version);
+    }
+    const loc = (entry && entry.localizations && entry.localizations[locale]) || null;
+    const appInfo = (entry && entry.appInfoLocalizations && entry.appInfoLocalizations[locale]) || null;
+    const listing = metadataStoreListingFor(locale);
+    // Source transparency: a DeerWorks snapshot is the real historical
+    // value; without one the current App Store values are only a fallback.
+    // The newest released version IS the live App Store listing though —
+    // its current values are accurate by definition, so it gets no marker;
+    // older versions without a snapshot get a small warning beside their
+    // field labels instead.
+    const snapshot = metadataFindAppInfoSnapshot(appId, version.id);
+    const snapOk = !!(snapshot && snapshot.locales);
+    const snapLoc = (snapOk && snapshot.locales[locale]) || null;
+    const sortedCache = sortMetadataReleaseHistory(
+        readMetadataReleaseHistoryCache(appId) || []);
+    const latestReleased = sortedCache.find(metadataVersionIsLive) || null;
+    const isLiveListing = !!(latestReleased && latestReleased.id === version.id);
+    const snapshotCapturedAt = snapOk && snapshot.capturedAt
+        ? new Date(snapshot.capturedAt).toLocaleDateString(ascDateLocale(), {
+            year: 'numeric', month: 'short', day: 'numeric'
+        })
+        : '';
+    const historyWarn = isLiveListing
+        ? ''
+        : t('No history snapshot; showing the current App Store information.');
+    const nameValue = (snapLoc && snapLoc.name) ? snapLoc.name
+        : ((loc && loc.name) ? loc.name : (appInfo ? appInfo.name : listing.name));
+    const subtitleValue = (snapLoc && snapLoc.subtitle) ? snapLoc.subtitle
+        : ((loc && loc.subtitle) ? loc.subtitle : (appInfo ? appInfo.subtitle : listing.subtitle));
+
+    const status = document.createElement('div');
+    if (entry && entry.error) {
+        status.className = 'metadata-release-history-status metadata-lang-fetch-status error';
+        status.textContent = t('Could not load version details: {msg}', { msg: entry.error });
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'gallery-btn ghost';
+        retry.textContent = t('Retry');
+        retry.addEventListener('click', () => {
+            _metadataVersionDetailsCache.delete(key);
+            void metadataLoadVersionDetails(appId, version);
+        });
+        status.appendChild(retry);
+        if (!ascHasStoredKey()) {
+            const signIn = document.createElement('button');
+            signIn.type = 'button';
+            signIn.className = 'gallery-btn ghost';
+            signIn.textContent = t('Sign in');
+            signIn.addEventListener('click', () => {
+                document.getElementById('sidebar-account-btn')?.click();
+            });
+            status.appendChild(signIn);
+        }
+    } else if (!entry) {
+        status.className = 'metadata-release-history-status metadata-lang-fetch-status';
+        const spinner = document.createElement('span');
+        spinner.className = 'metadata-refresh-spinner';
+        spinner.setAttribute('aria-hidden', 'true');
+        status.appendChild(spinner);
+        status.appendChild(document.createTextNode(t('Loading version details…')));
+    }
+    // Loading/error feedback lives on the pinned language toolbar, right
+    // after the segmented capsule — it never shifts the fields below. The
+    // toolbar lives on the page body (outside the read-only view's host),
+    // so look it up from the document.
+    const langBar = document.querySelector('.metadata-language-toolbar');
+    if (status.childNodes.length && langBar) langBar.appendChild(status);
+    else if (status.childNodes.length) host.appendChild(status);
+
+    // What's New falls back to the version history cache while the details
+    // request is in flight. The initial release (the app's first version)
+    // has no meaningful What's New — the field is omitted entirely.
+    const notesValue = loc ? loc.whatsNew : String((version.whatsNew && version.whatsNew[locale]) || '');
+    const oldest = sortedCache[sortedCache.length - 1] || null;
+    const isInitialRelease = !!(oldest && oldest.id === version.id);
+    // Field order: name, subtitle, What's New, then the description block.
+    const defs = [
+        ['name', 'App Name', 'App name', 'input', nameValue],
+        ['subtitle', 'Subtitle', '30 characters max', 'input', subtitleValue]
+    ];
+    if (!isInitialRelease) {
+        defs.push(['whatsNew', "What's new", 'Release notes', 'textarea', notesValue]);
+    }
+    defs.push(
+        ['description', 'Description', 'App description', 'textarea', loc ? loc.description : ''],
+        ['keywords', 'Keywords', 'keyword1,keyword2', 'input', loc ? loc.keywords : ''],
+        ['promotionalText', 'Promotional Text', 'Promotional text (170 characters max)', 'textarea', loc ? loc.promotionalText : ''],
+        ['supportUrl', 'Support URL', 'https://', 'input', loc ? loc.supportUrl : ''],
+        ['marketingUrl', 'Marketing URL', 'https://', 'input', loc ? loc.marketingUrl : '']
+    );
+    for (const [fieldKey, labelKey, placeholder, kind, value] of defs) {
+        const control = document.createElement(kind === 'textarea' ? 'textarea' : 'input');
+        if (kind === 'textarea') control.rows = fieldKey === 'whatsNew' ? 6 : (fieldKey === 'description' ? 12 : 3);
+        else control.type = 'text';
+        control.readOnly = true;
+        control.tabIndex = -1;
+        control.value = String(value || '');
+        control.placeholder = t(placeholder);
+        const field = metadataMakeField(control, t(labelKey), 'metadata-readonly-' + fieldKey);
+        field.classList.add('metadata-field-readonly');
+        host.appendChild(field);
+        // The name/subtitle label carries the source marker: a small warning
+        // triangle with a tooltip for versions without a DeerWorks snapshot,
+        // or the snapshot date when one exists.
+        if (fieldKey === 'name' || fieldKey === 'subtitle') {
+            const labelEl = field.querySelector('.metadata-field-label');
+            if (!snapOk && !isLiveListing) {
+                const warn = document.createElement('span');
+                warn.className = 'metadata-history-warn';
+                warn.setAttribute('aria-label', historyWarn);
+                warn.setAttribute('data-no-i18n', '');
+                warn.innerHTML = '<img src="img/warning.png" alt="">';
+                warn.addEventListener('mouseenter', () => metadataShowHistoryWarnTip(warn, historyWarn));
+                warn.addEventListener('mouseleave', metadataHideHistoryWarnTip);
+                labelEl.appendChild(warn);
+            } else if (snapOk) {
+                const note = document.createElement('div');
+                note.className = 'metadata-version-value-note';
+                note.textContent = t('Historical snapshot · {date}', { date: snapshotCapturedAt });
+                field.appendChild(note);
+            }
+        }
+    }
+}
+
+// ===== Release page language toolbar =================================
+// The segmented language selector lives in the app toolbar (see
+// renderAppToolbarLanguage above). The bar below the toolbar only carries
+// the split "Translate from {lang}" button: the main area runs the
+// translation, the small arrow opens a menu that only changes the source
+// language (no auto-translate until the main button is clicked). When that
+// button is not available (a released version is selected) the bar is not
+// rendered at all.
+let _metadataTranslateSource = null;   // source locale; null = state.defaultLocale
+let _metadataTranslating = false;
+let _metadataTranslateNotice = null;
+
+function metadataTranslateSourceLocale() {
+    const candidates = Array.isArray(state.projectLanguages) ? state.projectLanguages : [];
+    const src = _metadataTranslateSource || state.defaultLocale;
+    return candidates.includes(src) ? src : (candidates.includes(state.defaultLocale) ? state.defaultLocale : (candidates[0] || src));
+}
+
+function buildMetadataLanguageToolbar(host, appId, editingSelected) {
+    // Split button: shown only while the version being edited is selected —
+    // released versions are read-only, so there is nothing to translate into.
+    // Without it the whole language bar is omitted (no empty strip).
+    if (!editingSelected) return;
+    const locale = metadataLocaleForDisplay();
+    const src = metadataTranslateSourceLocale();
+
+    const bar = document.createElement('div');
+    bar.className = 'metadata-language-toolbar';
+
+    const split = document.createElement('div');
+    split.className = 'metadata-translate-split';
+    const main = document.createElement('button');
+    main.type = 'button';
+    main.className = 'metadata-translate-main';
+    main.textContent = _metadataTranslating
+        ? t('Translating...')
+        : t('Translate from {lang}', { lang: getLanguageDisplayName(src) });
+    main.setAttribute('aria-label', t('Translate from {lang}', { lang: getLanguageDisplayName(src) }));
+    if (_metadataTranslating) {
+        main.disabled = true;
+        main.title = t('Translating...');
+    } else if (src === locale) {
+        main.disabled = true;
+        main.title = t('The source language matches the language being edited.');
+    }
+    main.addEventListener('click', () => { void metadataTranslateCurrentVersion(); });
+    split.appendChild(main);
+
+    const arrow = document.createElement('button');
+    arrow.type = 'button';
+    arrow.className = 'metadata-translate-arrow';
+    arrow.innerHTML = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+    arrow.title = t('Change source language');
+    arrow.setAttribute('aria-label', t('Change source language'));
+    arrow.disabled = _metadataTranslating;
+    arrow.addEventListener('click', (e) => {
+        e.stopPropagation();
+        metadataToggleTranslateSourceMenu(arrow);
+    });
+    split.appendChild(arrow);
+    bar.appendChild(split);
+
+    if (_metadataTranslateNotice) {
+        const status = document.createElement('span');
+        status.className = 'metadata-translate-status ' +
+            (_metadataTranslateNotice.kind === 'error' ? 'error' : 'ok');
+        status.textContent = _metadataTranslateNotice.text;
+        bar.appendChild(status);
+    }
+
+    host.appendChild(bar);
+}
+
+// Selecting a source language only updates the split button label; the
+// translation itself starts when the main button is clicked.
+function metadataToggleTranslateSourceMenu(anchor) {
+    const existing = document.querySelector('.metadata-translate-menu');
+    if (existing) { existing.remove(); return; }
+    const menu = document.createElement('div');
+    menu.className = 'metadata-translate-menu';
+    const title = document.createElement('div');
+    title.className = 'metadata-translate-menu-title';
+    title.textContent = t('Source language');
+    menu.appendChild(title);
+    const src = metadataTranslateSourceLocale();
+    for (const loc of sortLanguagesForUi(
+        Array.isArray(state.projectLanguages) ? state.projectLanguages : [], state.defaultLocale)) {
+        const opt = document.createElement('button');
+        opt.type = 'button';
+        opt.className = 'metadata-translate-menu-item' + (loc === src ? ' current' : '');
+        opt.textContent = getLanguageDisplayName(loc);
+        opt.setAttribute('aria-label', t('Translate from {lang}', { lang: getLanguageDisplayName(loc) }));
+        opt.addEventListener('click', () => {
+            _metadataTranslateSource = loc;
+            _metadataTranslateNotice = null;
+            menu.remove();
+            renderMetadataPage();
+        });
+        menu.appendChild(opt);
+    }
+    document.body.appendChild(menu);
+    const r = anchor.getBoundingClientRect();
+    menu.style.top = (r.bottom + 6) + 'px';
+    menu.style.left = Math.max(8,
+        Math.min(r.left, window.innerWidth - (menu.offsetWidth || 200) - 8)) + 'px';
+    const close = (e) => {
+        if (menu.contains(e.target) || anchor.contains(e.target)) return;
+        menu.remove();
+        document.removeEventListener('mousedown', close, true);
+    };
+    document.addEventListener('mousedown', close, true);
+}
+
+// Translate the editable draft's metadata from the source language into the
+// language shown in the middle column. Only empty target fields are filled
+// — manual content is never overwritten.
+async function metadataTranslateCurrentVersion() {
+    if (_metadataTranslating) return;
+    const src = metadataTranslateSourceLocale();
+    const tgt = metadataLocaleForDisplay();
+    if (src === tgt) return;
+    const am = state.appMetadata || (state.appMetadata = {});
+    const rel = am.release || (am.release = { version: '', whatsNew: {} });
+    if (!rel.whatsNew || typeof rel.whatsNew !== 'object') rel.whatsNew = {};
+    const srcListing = metadataStoreListingFor(src);
+    const source = {
+        name: srcListing.name || '',
+        subtitle: srcListing.subtitle || '',
+        description: srcListing.description || '',
+        keywords: srcListing.keywords || '',
+        promotionalText: srcListing.promotionalText || '',
+        whatsNew: String(rel.whatsNew[src] || '')
+    };
+    for (const k of Object.keys(source)) {
+        if (!String(source[k] || '').trim()) delete source[k];
+    }
+    if (!Object.keys(source).length) {
+        void showAppAlert(t('Enter the source language content first.'));
+        return;
+    }
+    const provider = getSelectedProvider();
+    const providerConfig = llmProviders[provider];
+    const apiKey = localStorage.getItem(providerConfig.storageKey);
+    if (!apiKey) {
+        void showAppAlert(t('Add your LLM API key in Settings to use AI translation.'));
+        return;
+    }
+
+    const srcName = languageNames[toBCP47Locale(src)] || src;
+    const tgtName = languageNames[toBCP47Locale(tgt)] || tgt;
+    const prompt = `You are a professional App Store metadata localizer. Translate App Store metadata from ${srcName} to ${tgtName}.
+
+Field rules:
+- name: the app name, max 30 characters
+- subtitle: max 30 characters
+- promotionalText: max 170 characters
+- keywords: comma-separated search keywords, translate each keyword into natural App Store search terms for the target market, no spaces after commas
+- description: full description, preserve paragraph breaks and line structure
+- whatsNew: release notes, concise and natural
+
+Keep the tone marketing-appropriate and natural for the target locale.
+
+Source metadata (JSON):
+${JSON.stringify(source, null, 2)}
+
+Respond ONLY with a valid JSON object using the same keys as the source metadata. Do not include any other text.`;
+
+    _metadataTranslating = true;
+    _metadataTranslateNotice = null;
+    renderMetadataPage();
+    try {
+        let responseText;
+        if (provider === 'anthropic') responseText = await translateWithAnthropic(apiKey, prompt);
+        else if (provider === 'openai') responseText = await translateWithOpenAI(apiKey, prompt);
+        else if (provider === 'google') responseText = await translateWithGoogle(apiKey, prompt);
+        else responseText = await translateWithOpenAICompatible(apiKey, prompt);
+        responseText = responseText.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+        const out = JSON.parse(responseText);
+        const tgtListing = metadataStoreListingFor(tgt);
+        let filled = 0;
+        for (const key of ['name', 'subtitle', 'description', 'keywords', 'promotionalText']) {
+            const v = out[key];
+            if (typeof v === 'string' && v.trim() && !String(tgtListing[key] || '').trim()) {
+                tgtListing[key] = v.trim();
+                filled++;
+            }
+        }
+        const wn = out.whatsNew;
+        if (typeof wn === 'string' && wn.trim() && !String(rel.whatsNew[tgt] || '').trim()) {
+            rel.whatsNew[tgt] = wn.trim();
+            filled++;
+        }
+        syncLegacyAppMetadataMirror();
+        await saveState();
+        _metadataTranslateNotice = filled
+            ? { kind: 'ok', text: t('Translated {n} field(s) from {lang}.', { n: filled, lang: getLanguageDisplayName(src) }) }
+            : { kind: 'ok', text: t('Nothing to fill — the {lang} fields already have content.', { lang: getLanguageDisplayName(tgt) }) };
+    } catch (e) {
+        _metadataTranslateNotice = { kind: 'error', text: (e && e.message) || String(e) };
+    }
+    _metadataTranslating = false;
+    renderMetadataPage();
+}
+
+// The App Store icon shown before the version number on every history card.
+// Per version: the icon of the build attached to that version — the icon the
+// app actually shipped with at the time (ASC's app-level appStoreIcon only
+// reflects the current release).
+const _metadataAppIconAttempted = new Set();
+
+async function metadataLoadAppIcon(appId) {
+    if (!appId || _metadataAppIconAttempted.has(appId)) return;
+    if (_ascIconUrls.has(appId)) return;
+    _metadataAppIconAttempted.add(appId);
+    try {
+        // Reuse the account page's persisted app record when it has the icon.
+        const app = (ascAccountState().apps || []).find(a => a && a.id === appId);
+        let iconUrl = app && app.iconUrl;
+        if (!iconUrl) {
+            const out = await ascApiGet('/v1/apps/' + encodeURIComponent(appId) + '?include=appStoreIcon');
+            const rel = out.data && out.data.relationships &&
+                out.data.relationships.appStoreIcon && out.data.relationships.appStoreIcon.data;
+            const ic = (out.included || []).find(x => x.type === 'buildIcons' && rel && x.id === rel.id);
+            const asset = ic && ic.attributes && ic.attributes.iconAsset;
+            iconUrl = asset ? ascImageUrl(asset) : '';
+        }
+        if (!iconUrl) return;
+        const bytes = await window.__TAURI__.core.invoke('appstore_fetch_asset', { url: iconUrl });
+        const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        _ascIconUrls.set(appId, URL.createObjectURL(new Blob([view])));
+    } catch (e) { /* the icon is decorative; the list works without it */ }
+    if (gallerySubpage === 'release') paintMetadataReleaseHistory();
+    else if (gallerySubpage === 'app-info') renderMetadataPage();
+}
+
+// The app icon shown before the version number on every history card.
+// Per version: the icon of the build attached to that version — the icon the
+// app actually shipped with at the time (ASC's app-level appStoreIcon only
+// reflects the current release). NOTE: the Build resource's relationship is
+// named `icons` (the included resources are typed `buildIcons`).
+const METADATA_VERSION_ICON_PREFIX = 'deerworks.ascVersionIcon.v1:';
+const _metadataVersionIconUrls = new Map();      // versionId -> data URL (session L1)
+const _metadataVersionIconInFlight = new Set();
+const _metadataVersionIconFailed = new Set();
+
+// Icons are expensive enough to fetch (2 ASC calls + an image) that they are
+// persisted per version in localStorage as data URLs: opening the page never
+// refetches what a previous session already downloaded.
+function metadataReadVersionIconUrl(versionId) {
+    if (!versionId) return '';
+    try {
+        return localStorage.getItem(METADATA_VERSION_ICON_PREFIX + versionId) || '';
+    } catch (e) { return ''; }
+}
+
+function metadataWriteVersionIconUrl(versionId, dataUrl) {
+    if (!versionId || !dataUrl) return;
+    try {
+        localStorage.setItem(METADATA_VERSION_ICON_PREFIX + versionId, dataUrl);
+    } catch (e) { /* storage full or unavailable: icons stay session-only */ }
+}
+
+// The card renders the icon at 28px (56px @2x): request a 256px PNG from the
+// mzstatic template instead of the asset's full 1024px to keep the traffic
+// small.
+function metadataIconAssetUrl(asset, size) {
+    if (!asset || !asset.templateUrl) return '';
+    return String(asset.templateUrl)
+        .replace('{w}', String(size))
+        .replace('{h}', String(size))
+        .replace('{f}', 'png');
+}
+
+async function metadataLoadVersionIcon(versionId, buildId, appId) {
+    if (!versionId || _metadataVersionIconUrls.has(versionId)) return;
+    if (_metadataVersionIconInFlight.has(versionId) || _metadataVersionIconFailed.has(versionId)) return;
+    _metadataVersionIconInFlight.add(versionId);
+    try {
+        if (!buildId) {
+            const out = await ascApiGet('/v1/appStoreVersions/' + encodeURIComponent(versionId) + '?include=build');
+            const drel = out.data && out.data.relationships &&
+                out.data.relationships.build && out.data.relationships.build.data;
+            const included = (out.included || []).find(x => x.type === 'builds');
+            buildId = (drel && drel.id) || (included && included.id) || '';
+        }
+        let iconUrl = '';
+        if (buildId) {
+            const b = await ascApiGet('/v1/builds/' + encodeURIComponent(buildId) + '?include=icons');
+            const icons = (b.included || []).filter(x => x.type === 'buildIcons' &&
+                x.attributes && x.attributes.iconAsset);
+            // A build can carry light/dark/tinted variants; prefer the light one.
+            const pick = icons.find(x => !x.attributes.iconType ||
+                String(x.attributes.iconType).toUpperCase() === 'LIGHT') || icons[0];
+            if (pick) iconUrl = metadataIconAssetUrl(pick.attributes.iconAsset, 256);
+        }
+        if (!iconUrl) {
+            if (buildId) {
+                // The build has no usable icon record: nothing better exists
+                // for this version.
+                _metadataVersionIconFailed.add(versionId);
+                return;
+            }
+            // No build attached yet (e.g. a freshly created version): the
+            // current app icon approximates what will ship.
+            await metadataLoadAppIcon(appId);
+            const current = appId && _ascIconUrls.get(appId);
+            if (current) _metadataVersionIconUrls.set(versionId, current);
+            return;
+        }
+        const bytes = await window.__TAURI__.core.invoke('appstore_fetch_asset', { url: iconUrl });
+        const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        const dataUrl = 'data:image/png;base64,' + base64FromBytes(view);
+        metadataWriteVersionIconUrl(versionId, dataUrl);
+        _metadataVersionIconUrls.set(versionId, dataUrl);
+    } catch (e) {
+        _metadataVersionIconFailed.add(versionId);
+    } finally {
+        _metadataVersionIconInFlight.delete(versionId);
+    }
+    if (gallerySubpage === 'release') paintMetadataReleaseHistory();
+}
+
+function paintMetadataReleaseList(host, versions) {
+    const appId = metadataReleaseHistoryAppId();
+    const sorted = sortMetadataReleaseHistory(versions);
+    if (!sorted.length) {
+        const empty = document.createElement('div');
+        empty.className = 'metadata-release-history-status';
+        empty.textContent = t('No version history yet');
+        host.appendChild(empty);
+        host.appendChild(metadataCreateHistoryRefreshButton(appId));
+        return;
+    }
+    const latestReleased = sorted.find(metadataVersionIsLive) || null;
+    const releaseRel = (state.appMetadata && state.appMetadata.release) || {};
+    const notice = _metadataReleaseSubmitNotice && _metadataReleaseSubmitNotice.appId === appId
+        ? _metadataReleaseSubmitNotice : null;
+
+    let activeEditingItem = null;
+    const selected = metadataResolveSelectedVersion(sorted);
+    const list = document.createElement('div');
+    list.className = 'metadata-release-history-list';
+    sorted.forEach(v => {
+        const editing = metadataVersionIsPending(v);
+        const activeEditing = editing && releaseRel.ascVersionId === v.id;
+        const isLatestReleased = !!(latestReleased && latestReleased.id === v.id);
+        const isSelected = !!(selected && selected.id === v.id);
+        const item = document.createElement('article');
+        item.className = 'metadata-release-item' +
+            (editing ? ' editing' : '') +
+            (activeEditing ? ' active-editing' : '') +
+            (isLatestReleased ? ' latest-released' : '') +
+            (isSelected ? ' selected' : '');
+        item.dataset.versionId = v.id || '';
+        item.dataset.versionState = v.appVersionState || v.appStoreState || '';
+        // Clicking a card selects it (the left column follows the picked
+        // version). A pending version that is not the editing target becomes
+        // the editing version instead. Clicks on the card's own controls
+        // (version input, Update button) must not re-render under them.
+        item.addEventListener('click', e => {
+            if (e.target.closest('input, textarea, button, select, a')) return;
+            if (_metadataSelectedVersionId === v.id) return;
+            if (editing && !activeEditing) { metadataEnterExistingVersion(v); return; }
+            _metadataSelectedVersionId = v.id;
+            renderMetadataPage();
+        });
+        const head = document.createElement('div');
+        head.className = 'metadata-release-item-head';
+        // The icon the app shipped with for THIS version (build icon) — the
+        // same source for every card so the icons align. Versions without a
+        // build (e.g. freshly created) fall back to the current app icon.
+        const appIcon = document.createElement('img');
+        appIcon.className = 'metadata-release-app-icon';
+        appIcon.alt = '';
+        appIcon.draggable = false;
+        const versionIcon = _metadataVersionIconUrls.get(v.id) || metadataReadVersionIconUrl(v.id);
+        if (versionIcon) {
+            _metadataVersionIconUrls.set(v.id, versionIcon);
+            appIcon.src = versionIcon;
+        } else if (!_metadataVersionIconFailed.has(v.id)) {
+            void metadataLoadVersionIcon(v.id, v.buildId, appId);
+        }
+        head.appendChild(appIcon);
+
+        let version;
+        if (activeEditing) {
+            version = document.createElement('input');
+            version.type = 'text';
+            version.id = 'metadata-release-version';
+            version.className = 'metadata-release-version-input';
+            version.value = String(releaseRel.version || '');
+            version.placeholder = '1.0.0';
+            version.autocomplete = 'off';
+            version.spellcheck = false;
+            version.title = t('Click to edit the version number');
+            version.setAttribute('aria-label', t('App Version'));
+            version.size = Math.max(5, String(releaseRel.version || '').length + 1);
+            version.disabled = _metadataReleaseUpdating;
+            version.addEventListener('input', () => {
+                releaseRel.version = version.value;
+                version.size = Math.max(5, version.value.length + 1);
+                syncLegacyAppMetadataMirror();
+                saveState();
+            });
+        } else {
+            version = document.createElement('span');
+            version.className = 'metadata-release-version';
+            version.textContent = v.versionString || '—';
+            if (editing) {
+                version.classList.add('metadata-release-version-switch');
+                version.tabIndex = 0;
+                version.setAttribute('role', 'button');
+                version.title = t('Click to edit this version');
+                version.addEventListener('click', () => metadataEnterExistingVersion(v));
+                version.addEventListener('keydown', e => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        metadataEnterExistingVersion(v);
+                    }
+                });
+            }
+        }
+        head.appendChild(version);
+
+        if (editing) {
+            const badge = document.createElement('span');
+            badge.className = 'metadata-release-badge editing';
+            badge.textContent = t('Editing');
+            head.appendChild(badge);
+        } else if (isLatestReleased) {
+            const badge = document.createElement('span');
+            badge.className = 'metadata-release-badge latest';
+            badge.textContent = t('Latest Released');
+            head.appendChild(badge);
+        }
+        const platform = ascAppPlatformLabel(v.platform);
+        if (platform) {
+            const platformEl = document.createElement('span');
+            platformEl.className = 'metadata-release-platform';
+            platformEl.textContent = platform;
+            head.appendChild(platformEl);
+        }
+        // The Editing badge already communicates this state; the trailing
+        // text was redundant (and is intentionally absent for editing cards).
+        if (!editing) {
+            const stateEl = document.createElement('span');
+            stateEl.className = 'metadata-release-state';
+            stateEl.textContent = metadataReleaseStateLabel(v);
+            head.appendChild(stateEl);
+        }
+        // The Editing card omits the date: while the version is still being
+        // prepared it adds a row without meaning.
+        if (!activeEditing) {
+            const created = Date.parse(v.createdDate || '');
+            if (Number.isFinite(created)) {
+                const dateEl = document.createElement('time');
+                dateEl.className = 'metadata-release-date';
+                dateEl.dateTime = v.createdDate;
+                dateEl.textContent = new Date(created).toLocaleDateString(ascDateLocale(), {
+                    year: 'numeric', month: 'short', day: 'numeric'
+                });
+                head.appendChild(dateEl);
+            }
+        }
+        item.appendChild(head);
+
+        if (activeEditing) {
+            activeEditingItem = item;
+            // Release notes are edited in the left column of the Release
+            // page; the Editing card here only owns the version number and
+            // the Update action that submits both to ASC.
+            const actions = document.createElement('div');
+            actions.className = 'metadata-release-edit-actions';
+            if (notice) {
+                const status = document.createElement('span');
+                status.className = 'metadata-release-edit-status ' +
+                    (notice.kind === 'error' ? 'error' : 'ok');
+                status.textContent = notice.text;
+                actions.appendChild(status);
+            }
+            const updateBtn = document.createElement('button');
+            updateBtn.type = 'button';
+            updateBtn.id = 'metadata-update-version-button';
+            updateBtn.className = 'gallery-btn primary metadata-release-update-btn';
+            updateBtn.disabled = _metadataReleaseUpdating;
+            updateBtn.textContent = _metadataReleaseUpdating ? t('Updating…') : t('Update');
+            updateBtn.addEventListener('click', () => { void updateMetadataReleaseVersion(v.id); });
+            actions.appendChild(updateBtn);
+            item.appendChild(actions);
+            list.appendChild(item);
+            return;
+        }
+
+        // No release notes are rendered in the history list — they are
+        // edited in the left column of the Release page.
+        list.appendChild(item);
+    });
+
+    const refresh = metadataCreateHistoryRefreshButton(appId);
+    if (activeEditingItem) {
+        list.insertBefore(refresh, activeEditingItem.nextSibling);
+    } else {
+        list.appendChild(refresh);
+    }
+    host.appendChild(list);
+}
+
+function metadataNewVersionFormElement(appId, versions) {
+    const draft = _metadataNewReleaseDraft;
+    const box = document.createElement('div');
+    box.className = 'metadata-new-version-form';
+    box.id = 'metadata-new-version-form';
+
+    const heading = document.createElement('div');
+    heading.className = 'metadata-new-version-title';
+    heading.textContent = t('New Version');
+    box.appendChild(heading);
+
+    const platformChoices = ['IOS', 'MAC_OS', 'WATCH_OS', 'TV_OS'];
+    const ov = (state.appMetadata && state.appMetadata.ascOverview) || {};
+    const currentRelease = state.appMetadata && state.appMetadata.release || {};
+    let platform = draft.platform;
+    if (!platformChoices.includes(platform)) {
+        const preferred = currentRelease.platform || ov.platform;
+        platform = platformChoices.includes(preferred) ? preferred : platformChoices[0];
+    }
+    draft.platform = platform;
+
+    const platformField = document.createElement('div');
+    platformField.className = 'metadata-field metadata-platform-field';
+    const platformLabel = document.createElement('div');
+    platformLabel.className = 'metadata-field-label';
+    platformLabel.id = 'metadata-new-version-platform-label';
+    platformLabel.textContent = t('Platform');
+    const platformGroup = document.createElement('div');
+    platformGroup.className = 'metadata-platform-segmented';
+    platformGroup.id = 'metadata-new-version-platform';
+    platformGroup.setAttribute('role', 'radiogroup');
+    platformGroup.setAttribute('aria-labelledby', platformLabel.id);
+    for (const p of platformChoices) {
+        const segment = document.createElement('button');
+        segment.type = 'button';
+        segment.className = 'metadata-platform-segment' + (p === platform ? ' active' : '');
+        segment.dataset.platform = p;
+        segment.textContent = ascAppPlatformLabel(p);
+        segment.setAttribute('role', 'radio');
+        segment.setAttribute('aria-checked', p === platform ? 'true' : 'false');
+        segment.tabIndex = p === platform ? 0 : -1;
+        segment.addEventListener('click', () => {
+            draft.platform = p;
+            draft.error = '';
+            draft.uncertain = false;
+            paintMetadataReleaseHistory();
+        });
+        segment.addEventListener('keydown', e => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            const i = platformChoices.indexOf(p);
+            const next = platformChoices[(i + (e.key === 'ArrowRight' ? 1 : -1) + platformChoices.length) % platformChoices.length];
+            draft.platform = next;
+            draft.error = '';
+            draft.uncertain = false;
+            paintMetadataReleaseHistory();
+            const f = document.querySelector('.metadata-platform-segment.active');
+            if (f && f.focus) f.focus();
+        });
+        platformGroup.appendChild(segment);
+    }
+    platformField.append(platformLabel, platformGroup);
+    box.appendChild(platformField);
+
+    const editing = (versions || []).find(v => v && v.platform === platform && metadataVersionIsPending(v));
+
+    const versionInput = document.createElement('input');
+    versionInput.type = 'text';
+    versionInput.autocomplete = 'off';
+    versionInput.spellcheck = false;
+    const versionField = metadataMakeField(versionInput, t('Version Number'), 'metadata-new-version-number');
+    if (editing) {
+        // The platform already has an in-progress version: show it as
+        // read-only text instead of collecting a new number.
+        versionInput.value = String(editing.versionString || '');
+        versionInput.readOnly = true;
+        versionInput.tabIndex = -1;
+        versionField.classList.add('metadata-field-readonly');
+    } else {
+        versionInput.value = draft.versionString || '';
+        versionInput.addEventListener('input', () => {
+            draft.versionString = versionInput.value;
+            draft.error = '';
+            draft.uncertain = false;
+        });
+    }
+    box.appendChild(versionField);
+
+    if (draft.error) {
+        const error = document.createElement('div');
+        error.className = 'metadata-new-version-error';
+        error.id = 'metadata-create-version-error';
+        error.textContent = draft.error;
+        box.appendChild(error);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'metadata-new-version-actions';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.id = 'metadata-new-version-cancel';
+    cancelBtn.className = 'gallery-btn ghost metadata-release-update-btn';
+    cancelBtn.textContent = t('Cancel');
+    cancelBtn.disabled = !!draft.submitting;
+    cancelBtn.addEventListener('click', closeMetadataNewReleaseDraft);
+    const createBtn = document.createElement('button');
+    createBtn.type = 'button';
+    createBtn.id = 'metadata-create-version';
+    createBtn.className = 'gallery-btn primary metadata-create-version metadata-release-update-btn';
+    if (editing) {
+        // This platform already has an in-progress version: creation is
+        // blocked and the existing version stays reachable via its list card.
+        createBtn.disabled = true;
+        createBtn.textContent = t('Already Exists');
+    } else {
+        createBtn.disabled = !!draft.submitting;
+        createBtn.textContent = draft.submitting ? t('Creating Version…') : t('Create Version');
+        createBtn.addEventListener('click', () => { void createMetadataNewVersion(); });
+    }
+    actions.append(cancelBtn, createBtn);
+    box.appendChild(actions);
     return box;
 }
+
+function startMetadataNewReleaseDraft() {
+    const appId = metadataReleaseHistoryAppId();
+    if (!appId) return;
+    _metadataNewReleaseDraft = {
+        appId,
+        versionString: '',
+        platform: '',
+        error: '',
+        submitting: false,
+        uncertain: false
+    };
+    _metadataReleaseSubmitNotice = null;
+    paintMetadataReleaseHistory();
+}
+
+function closeMetadataNewReleaseDraft() {
+    _metadataNewReleaseDraft = null;
+    paintMetadataReleaseHistory();
+}
+
+function metadataApiErrorMessage(err) {
+    const msg = (err && err.message) || String(err || '');
+    if ((err && err.status === 403) || /does not allow this request|not authorized|forbidden|permission/i.test(msg)) {
+        return t('App Store Connect API key does not have permission to create versions. Use a key with an App Manager or Admin role.');
+    }
+    return msg;
+}
+
+async function ascUpsertReleaseLocalization(versionId, locale, whatsNew, am) {
+    const existing = await ascApiGetPaged(
+        '/v1/appStoreVersions/' + encodeURIComponent(versionId) +
+        '/appStoreVersionLocalizations?limit=200');
+    const loc = (existing.data || []).find(item =>
+        item && item.attributes && item.attributes.locale === locale);
+    if (loc) {
+        if (String(loc.attributes.whatsNew || '') === whatsNew) return;
+        await ascApiSend('PATCH', '/v1/appStoreVersionLocalizations/' + encodeURIComponent(loc.id), {
+            data: {
+                type: 'appStoreVersionLocalizations',
+                id: loc.id,
+                attributes: { whatsNew }
+            }
+        });
+        return;
+    }
+    const attrs = { locale, whatsNew };
+    const listing = (am && am.storeListings && am.storeListings[locale]) || {};
+    for (const key of ['description', 'keywords', 'marketingUrl', 'promotionalText', 'supportUrl']) {
+        if (typeof listing[key] === 'string' && listing[key] !== '') attrs[key] = listing[key];
+    }
+    await ascApiSend('POST', '/v1/appStoreVersionLocalizations', {
+        data: {
+            type: 'appStoreVersionLocalizations',
+            attributes: attrs,
+            relationships: {
+                appStoreVersion: { data: { type: 'appStoreVersions', id: versionId } }
+            }
+        }
+    });
+}
+
+async function metadataCompleteVersionCreation(appId, created) {
+    metadataSaveNewVersionIntoCache(appId, created);
+    applyPendingReleaseDraft(created);
+    const am = state.appMetadata || (state.appMetadata = {});
+    am.ascOverview = Object.assign({}, am.ascOverview || {}, {
+        appId,
+        version: created.versionString,
+        platform: created.platform,
+        state: created.appVersionState || created.appStoreState || (am.ascOverview && am.ascOverview.state) || ''
+    });
+    _metadataNewReleaseDraft = null;
+    _metadataReleaseSubmitNotice = {
+        appId,
+        kind: 'ok',
+        text: t('Version {version} created in App Store Connect ({state}).', {
+            version: created.versionString,
+            state: metadataReleaseStateLabel(created)
+        })
+    };
+    // Fix the app name/subtitle as they are right now: this snapshot is the
+    // historical value the new release will be remembered by.
+    const snapshotLocales = {};
+    for (const [loc, sl] of Object.entries(am.storeListings || {})) {
+        if (sl && (sl.name || sl.subtitle)) {
+            snapshotLocales[loc] = { name: sl.name || '', subtitle: sl.subtitle || '' };
+        }
+    }
+    metadataCaptureAppInfoSnapshot(appId, 'release-created', created, snapshotLocales);
+    await saveState();
+
+    if (gallerySubpage === 'release') {
+        renderMetadataPage();
+        const field = document.getElementById('metadata-release-version');
+        if (field && typeof field.scrollIntoView === 'function') field.scrollIntoView({ block: 'center' });
+    }
+    // Refresh from ASC without clearing the just-written local cache so the
+    // new version is visible immediately and then corrected by the server.
+    void loadMetadataReleaseHistory(appId);
+}
+
+async function createMetadataNewVersion() {
+    const draft = _metadataNewReleaseDraft;
+    if (!draft || draft.submitting) return;
+    const appId = draft.appId || metadataReleaseHistoryAppId();
+    if (!appId) return;
+    const versionString = String(draft.versionString || '').trim();
+    const platform = String(draft.platform || '').trim();
+    if (!versionString) {
+        draft.error = t('Please enter a version number.');
+        paintMetadataReleaseHistory();
+        return;
+    }
+    if (!platform) {
+        draft.error = t('Please choose a platform.');
+        paintMetadataReleaseHistory();
+        return;
+    }
+
+    draft.error = '';
+    draft.submitting = true;
+    paintMetadataReleaseHistory();
+    // Always re-read ASC before creating: the cached list can be stale and
+    // ASC is the authority for duplicate and in-progress checks.    let versions;
+    try {
+        versions = await ascFetchReleaseHistory(appId);
+        writeMetadataReleaseHistoryCache(appId, versions);
+    } catch (e) {
+        draft.submitting = false;
+        draft.error = metadataApiErrorMessage(e);
+        paintMetadataReleaseHistory();
+        return;
+    }
+
+    // A previous attempt lost its response. Re-query before doing anything
+    // else: if the version now exists, adopt its real ASC ID instead of
+    // issuing a second POST.
+    if (draft.uncertain) {
+        const recovered = metadataFindDuplicateVersion(versions, platform, versionString);
+        if (recovered) {
+            draft.uncertain = false;
+            await metadataCompleteVersionCreation(appId, recovered);
+            return;
+        }
+    }
+
+    const editing = (versions || []).find(v => v && v.platform === platform && metadataVersionIsPending(v));
+    if (editing) {
+        draft.submitting = false;
+        draft.error = t('Version {version} is already {state} for {platform}.', {
+            version: editing.versionString || '',
+            state: metadataReleaseStateLabel(editing),
+            platform: ascAppPlatformLabel(platform) || platform
+        });
+        paintMetadataReleaseHistory();
+        return;
+    }
+    const duplicate = metadataFindDuplicateVersion(versions, platform, versionString);
+    if (duplicate) {
+        draft.submitting = false;
+        draft.error = t('Version {version} already exists for {platform}.', {
+            version: versionString,
+            platform: ascAppPlatformLabel(platform) || platform
+        });
+        paintMetadataReleaseHistory();
+        return;
+    }
+
+    const confirmed = await showAppConfirm(
+        t('This will create version {version} for {platform} in App Store Connect. It will be visible to your team. It will not be submitted for review.', {
+            version: versionString,
+            platform: ascAppPlatformLabel(platform) || platform
+        }),
+        t('Create Version'), t('Cancel'));
+    if (!confirmed) {
+        draft.submitting = false;
+        paintMetadataReleaseHistory();
+        return;
+    }
+
+    let created = null;
+    try {
+        const res = await ascApiSend('POST', '/v1/appStoreVersions', {
+            data: {
+                type: 'appStoreVersions',
+                attributes: { platform, versionString },
+                relationships: { app: { data: { type: 'apps', id: appId } } }
+            }
+        });
+        if (!res || !res.data || !res.data.id) {
+            throw new Error(t('App Store Connect did not return the new version id.'));
+        }
+        created = metadataVersionFromResource(res.data, versionString, platform);
+    } catch (e) {
+        // A timeout can happen after ASC accepted the create. Re-read before
+        // showing failure (and before any retry) so we never create twice.
+        let after = null;
+        try {
+            after = await ascFetchReleaseHistory(appId);
+            writeMetadataReleaseHistoryCache(appId, after);
+        } catch (ignored) { /* report the original error below */ }
+        const same = after && metadataFindDuplicateVersion(after, platform, versionString);
+        if (same) {
+            created = same;
+            draft.uncertain = false;
+        } else {
+            draft.submitting = false;
+            draft.uncertain = !e.status || e.status >= 500;
+            draft.error = metadataApiErrorMessage(e) +
+                (draft.uncertain ? ' ' + t('Could not confirm whether the version was created. Retry to check App Store Connect first.') : '');
+            paintMetadataReleaseHistory();
+            return;
+        }
+    }
+
+    await metadataCompleteVersionCreation(appId, created);
+}
+
+document.getElementById('metadata-add-release-btn')?.addEventListener('click', () => {
+    if (gallerySubpage === 'release') startMetadataNewReleaseDraft();
+});
 
 function renderMetadataPage() {
     if (!isMetadataSubpage(gallerySubpage)) return;
     const page = document.getElementById('metadata-page');
     if (!page) return;
     const title = document.getElementById('metadata-page-title');
-    const titleKey = METADATA_SUBPAGE_TITLE_KEYS[gallerySubpage];
-    if (title) title.textContent = t(titleKey || '');
+    const pageHead = document.getElementById('metadata-page-head');
+    // The Release page's own title now lives in the toolbar status label
+    // ("Release"); keeping the in-page heading would repeat it.
+    const hidePageHead = gallerySubpage === 'release';
+    if (pageHead) pageHead.hidden = hidePageHead;
+    if (title) {
+        title.hidden = hidePageHead;
+        title.textContent = hidePageHead ? '' : t(METADATA_SUBPAGE_TITLE_KEYS[gallerySubpage] || '');
+    }
 
     const am = state.appMetadata || (state.appMetadata = {});
     const localized = gallerySubpage !== 'app-info';
     let locale = null;
     if (localized) locale = metadataLocaleForDisplay();
-    // Language switching lives in the top toolbar — same picker as Screenshots.
-    updateLanguageButton();
-    updateLanguageMenu();
+    // The Release page's language selector lives in the app toolbar (centred
+    // beside the page title); repaint it for the current metadata locale.
+    // Other subpages clear that toolbar slot.
+    renderAppToolbarLanguage();
 
     const host = document.getElementById('metadata-page-body');
     if (!host) return;
+    const addReleaseBtn = document.getElementById('metadata-add-release-btn');
+    if (addReleaseBtn) {
+        const releaseActive = !!galleryActive && gallerySubpage === 'release';
+        addReleaseBtn.hidden = !releaseActive;
+        addReleaseBtn.disabled = !releaseActive || !metadataReleaseHistoryAppId();
+    }
+    // Any open category menu must not survive a rebuild (it lives at body
+    // level while open).
+    metadataCloseCategoryMenus();
+    // The Release page scrolls INSIDE its own container below the pinned
+    // language toolbar — preserve that scroll position across re-renders.
+    const prevReleaseScroll = host.querySelector('.metadata-release-scroll');
+    const prevReleaseScrollTop = prevReleaseScroll ? prevReleaseScroll.scrollTop : 0;
     host.innerHTML = '';
     const form = document.createElement('div');
     form.className = 'metadata-form';
@@ -7143,101 +9885,111 @@ function renderMetadataPage() {
     const ov = am.ascOverview || null;
 
     if (gallerySubpage === 'app-info') {
-        if (ov) {
-            const facts = metadataFactsBlock([
-                [t('App Name'), ov.name || ''],
-                [t('App Store ID'), ov.appId || ''],
-                [t('Primary Language'), ov.primaryLocale ? getLanguageDisplayName(ov.primaryLocale) : ''],
-                [t('Platforms'), (ov.platforms || []).map(p => ascAppPlatformLabel(p)).join(', ')],
-                [t('App Version'), ov.version || ''],
-                [t('App Store Status'), ov.state ? ascHumanState(ov.state) : '']
-            ]);
-            if (facts.children.length) form.appendChild(facts);
-        }
+        metadataLoadHistoricalLanguagesIfNeeded();
         const info = am.appInfo || (am.appInfo = {});
-        const defs = [
-            ['bundleId', 'Bundle ID', 'com.example.app'],
-            ['sku', 'SKU', ''],
-            ['category', 'App Category', ''],
-            ['secondaryCategory', 'Secondary Category', '']
-        ];
-        for (const [key, labelKey, placeholder] of defs) {
-            const input = document.createElement('input');
-            input.type = 'text';
-            input.autocomplete = 'off';
-            input.spellcheck = false;
-            input.value = typeof info[key] === 'string' ? info[key] : '';
-            if (placeholder) input.placeholder = placeholder;
-            input.addEventListener('input', () => { info[key] = input.value; saveState(); });
-            form.appendChild(metadataMakeField(input, t(labelKey), 'metadata-appinfo-' + key));
-        }
-    } else if (gallerySubpage === 'store-listing') {
-        const sl = metadataStoreListingFor(locale);
-        const defs = [
-            ['name', 'App Name', 'App name', 'input', 30],
-            ['subtitle', 'Subtitle', '30 characters max', 'input', 30],
-            ['description', 'Description', 'App description', 'textarea', 4000],
-            ['keywords', 'Keywords', 'keyword1,keyword2', 'input', 100],
-            ['promotionalText', 'Promotional Text', 'Promotional text (170 characters max)', 'textarea', 170],
-            ['supportUrl', 'Support URL', 'https://', 'input', 0],
-            ['marketingUrl', 'Marketing URL', 'https://', 'input', 0]
-        ];
-        for (const [key, labelKey, placeholder, kind, limit] of defs) {
-            const control = document.createElement(kind === 'textarea' ? 'textarea' : 'input');
-            if (kind === 'textarea') control.rows = key === 'promotionalText' ? 3 : 7;
-            else { control.type = 'text'; control.autocomplete = 'off'; control.spellcheck = false; }
-            control.value = typeof sl[key] === 'string' ? sl[key] : '';
-            control.placeholder = t(placeholder);
-            control.addEventListener('input', () => {
-                sl[key] = control.value;
-                syncLegacyAppMetadataMirror();
-                saveState();
-            });
-            const field = metadataMakeField(control, t(labelKey), 'metadata-store-' + key);
-            form.appendChild(field);
-            if (limit) metadataAddCharCount(field, control, limit);
-        }
+        form.appendChild(metadataAppInfoFactsBlock(ov, info));
+        form.appendChild(metadataAppInfoConfigCard(info));
     } else if (gallerySubpage === 'release') {
+        // The Release page itself is single-column; the version history
+        // lives in the real right sidebar (#tab-metadata-history) and is
+        // painted there by paintMetadataReleaseHistory().
         const rel = am.release || (am.release = { version: '', whatsNew: {} });
         if (!rel.whatsNew || typeof rel.whatsNew !== 'object') rel.whatsNew = {};
         if (typeof rel.version !== 'string') rel.version = typeof am.appVersion === 'string' ? am.appVersion : '';
 
-        if (ov) {
-            const facts = metadataFactsBlock([
-                [t('Platform'), ov.platform ? ascAppPlatformLabel(ov.platform) : ''],
-                [t('App Store Status'), ov.state ? ascHumanState(ov.state) : '']
-            ]);
-            if (facts.children.length) form.appendChild(facts);
+        const releaseAppId = metadataReleaseHistoryAppId();
+        // Adopt ASC's in-progress version as the local Release if it is not
+        // already linked. Keep the user's chosen Editing version when more
+        // than one platform is editable at once.
+        if (releaseAppId) {
+            metadataAdoptPendingIfNeeded(releaseAppId, readMetadataReleaseHistoryCache(releaseAppId) || []);
         }
 
-        const versionInput = document.createElement('input');
-        versionInput.type = 'text';
-        versionInput.autocomplete = 'off';
-        versionInput.spellcheck = false;
-        versionInput.value = rel.version;
-        versionInput.placeholder = '1.0.0';
-        versionInput.addEventListener('input', () => {
-            rel.version = versionInput.value;
-            syncLegacyAppMetadataMirror();
-            saveState();
-        });
-        form.appendChild(metadataMakeField(versionInput, t('App Version'), 'metadata-release-version'));
+        const cachedVersions = releaseAppId ? (readMetadataReleaseHistoryCache(releaseAppId) || []) : [];
+        const selected = metadataResolveSelectedVersion(cachedVersions);
+        const editingSelected = !!(selected && rel.ascVersionId === selected.id && metadataVersionIsPending(selected));
+        // While the app's first release is being prepared (no live version
+        // yet) the store shows no What's New — omit the field entirely.
+        const isInitialDraft = editingSelected && !cachedVersions.some(metadataVersionIsLive);
 
-        const notes = document.createElement('textarea');
-        notes.rows = 7;
-        notes.value = typeof rel.whatsNew[locale] === 'string' ? rel.whatsNew[locale] : '';
-        notes.placeholder = t('Release notes');
-        notes.addEventListener('input', () => {
-            rel.whatsNew[locale] = notes.value;
-            syncLegacyAppMetadataMirror();
-            saveState();
-        });
-        const notesField = metadataMakeField(notes, t("What's new"), 'metadata-release-whatsnew');
-        form.appendChild(notesField);
-        metadataAddCharCount(notesField, notes, 4000);
+        // The translate bar below the app toolbar is only rendered while the
+        // version being edited is selected (it holds the split translate
+        // button and nothing else).
+        buildMetadataLanguageToolbar(host, releaseAppId, editingSelected);
+
+        if (selected && !editingSelected) {
+            // A historical version is selected: its ASC content, read-only.
+            buildMetadataVersionReadOnlyView(form, releaseAppId, selected, locale);
+        } else {
+            // The editable draft: the store listing fields, with What's New
+            // for the linked version between the subtitle and description —
+            // omitted while the app's first release is being prepared (the
+            // store shows no What's New for an initial release).
+            if (typeof rel.whatsNew[locale] !== 'string') rel.whatsNew[locale] = '';
+            const isInitialDraft = !cachedVersions.some(metadataVersionIsLive);
+            const sl = metadataStoreListingFor(locale);
+            const defs = [
+                ['name', 'App Name', 'App name', 'input', 30],
+                ['subtitle', 'Subtitle', '30 characters max', 'input', 30],
+                ['description', 'Description', 'App description', 'textarea', 4000],
+                ['keywords', 'Keywords', 'keyword1,keyword2', 'input', 100],
+                ['promotionalText', 'Promotional Text', 'Promotional text (170 characters max)', 'textarea', 170],
+                ['supportUrl', 'Support URL', 'https://', 'input', 0],
+                ['marketingUrl', 'Marketing URL', 'https://', 'input', 0]
+            ];
+            for (const [key, labelKey, placeholder, kind, limit] of defs) {
+                const control = document.createElement(kind === 'textarea' ? 'textarea' : 'input');
+                if (kind === 'textarea') control.rows = key === 'promotionalText' ? 3 : (key === 'description' ? 24 : 7);
+                else { control.type = 'text'; control.autocomplete = 'off'; control.spellcheck = false; }
+                control.value = typeof sl[key] === 'string' ? sl[key] : '';
+                control.placeholder = t(placeholder);
+                control.addEventListener('input', () => {
+                    sl[key] = control.value;
+                    syncLegacyAppMetadataMirror();
+                    saveState();
+                });
+                const field = metadataMakeField(control, t(labelKey), 'metadata-store-' + key);
+                form.appendChild(field);
+                if (key === 'description' || key === 'promotionalText') {
+                    metadataAttachStoreTextareaResize(field, control, key);
+                }
+                if (limit) metadataAddCharCount(field, control, limit);
+                // What's New sits between the subtitle and the description —
+                // omitted while the app's first release is being prepared
+                // (the store shows no What's New for an initial release).
+                if (key === 'subtitle' && !isInitialDraft) {
+                    const notesControl = document.createElement('textarea');
+                    notesControl.id = 'metadata-release-whatsnew';
+                    notesControl.className = 'metadata-release-whatsnew-input';
+                    notesControl.rows = 6;
+                    notesControl.value = String(rel.whatsNew[locale] || '');
+                    notesControl.placeholder = t('Release notes');
+                    notesControl.addEventListener('input', () => {
+                        rel.whatsNew[locale] = notesControl.value;
+                        syncLegacyAppMetadataMirror();
+                        saveState();
+                    });
+                    const notesField = metadataMakeField(notesControl, t("What's new"), 'metadata-release-whatsnew');
+                    metadataAttachStoreTextareaResize(notesField, notesControl, 'whatsNew');
+                    metadataAddCharCount(notesField, notesControl, 4000);
+                    form.appendChild(notesField);
+                }
+            }
+        }
     }
 
-    host.appendChild(form);
+    if (gallerySubpage === 'release') {
+        // The language toolbar stays pinned above; the form scrolls in its
+        // own container so the scrollbar starts below the toolbar.
+        const scrollWrap = document.createElement('div');
+        scrollWrap.className = 'metadata-release-scroll';
+        scrollWrap.appendChild(form);
+        scrollWrap.scrollTop = prevReleaseScrollTop;
+        host.appendChild(scrollWrap);
+    } else {
+        host.appendChild(form);
+    }
+    if (gallerySubpage === 'release') paintMetadataReleaseHistory();
 }
 
 function renderSubsections(wrap, sectionEl) {
@@ -7366,7 +10118,6 @@ function renderSubsections(wrap, sectionEl) {
     metadataSubnav.className = 'gallery-subnav metadata-subnav';
     const metadataNavDefs = [
         ['app-info', 'App Information', GROUP_ICONS.info],
-        ['store-listing', 'Store Listing', GROUP_ICONS.store],
         ['release', 'Release', GROUP_ICONS.tag]
     ];
     for (const [subpage, titleKey, iconPaths] of metadataNavDefs) {
@@ -7474,7 +10225,7 @@ function updateProjectSelector() {
             <svg class="check lucide lucide-check" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M20 6 9 17l-5-5"/>
             </svg>`;
-        item.querySelector('.name').textContent = p.id === current.id ? p.name + ' ' + t('(Current Project)') : p.name;
+        item.querySelector('.name').textContent = p.id === current.id ? p.name + ' ' + t('(Current)') : p.name;
         if (p.id !== current.id) item.querySelector('.check').style.visibility = 'hidden';
         item.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -8828,7 +11579,7 @@ function updateFullscreenSidebarChrome() {
     const framelessFullscreen = !!placement &&
         placement.deviceClass === 'none' && placement.fullscreen === true;
     const lockedControls = [
-        'position-presets-section', 'screenshot-scale-section', 'screenshot-y-section',
+        'screenshot-scale-section', 'screenshot-y-section',
         'screenshot-x-section', 'shadow-toggle-section', 'shadow-options',
         'frame-toggle-section', 'frame-options',
         'divider-before-rotation', 'divider-before-shadow',
@@ -9007,10 +11758,9 @@ function syncUIWithState() {
     document.getElementById('rotation-3d-z').value = rotation3D.z;
     document.getElementById('rotation-3d-z-value').textContent = formatValue(rotation3D.z) + '°';
 
-    // Hide 2D-only settings in 3D mode, show 3D tip
+    // Hide 2D-only settings in 3D mode
     document.getElementById('2d-only-settings').style.display = use3D ? 'none' : 'block';
     document.getElementById('frame-color-section').style.display = use3D ? 'block' : 'none';
-    document.getElementById('3d-tip').style.display = use3D ? 'flex' : 'none';
 
     // Show/hide 3D renderer and switch model if needed
     if (typeof showThreeJS === 'function') {
@@ -9034,13 +11784,17 @@ function updateElementsList() {
     const emptyEl = document.getElementById('elements-empty');
     if (!listEl) return;
 
-    const elements = getElements();
+    // Text elements are managed exclusively by the Text tab's Auxiliary
+    // Text section (updateAuxElementsList) — the Elements list only ever
+    // shows graphic/emoji/icon.
+    const elements = getElements().filter(el => el.type !== 'text');
 
     // Remove old items (keep the empty message)
     listEl.querySelectorAll('.element-item').forEach(el => el.remove());
 
     if (elements.length === 0) {
         if (emptyEl) emptyEl.style.display = '';
+        updateAuxElementsList();
         return;
     }
 
@@ -9074,7 +11828,7 @@ function updateElementsList() {
         item.innerHTML = `
             <div class="element-item-thumb">${thumbContent}</div>
             <div class="element-item-info">
-                <div class="element-item-name" data-no-i18n>${el.type === 'text' ? (getElementText(el) || t('Text')) : el.type === 'emoji' ? `${el.emoji} ${el.name}` : el.name}</div>
+                <div class="element-item-name" data-no-i18n>${el.type === 'emoji' ? `${el.emoji} ${el.name}` : el.name}</div>
                 <div class="element-item-layer">${layerText}</div>
             </div>
             <div class="element-item-actions">
@@ -9117,6 +11871,113 @@ function updateElementsList() {
 
         listEl.appendChild(item);
     });
+
+    updateAuxElementsList();
+}
+
+// Text-only list for the Text tab's Auxiliary Text section — one compact
+// row per text element (click selects, buttons delete / reorder within the
+// layer). Content editing stays in the section textarea, typography in the
+// gear popover; every element mutation funnels through updateElementsList,
+// which calls this.
+function updateAuxElementsList() {
+    const listEl = document.getElementById('aux-elements-list');
+    if (!listEl) return;
+
+    const textElements = getElements().filter(el => el.type === 'text');
+
+    listEl.querySelectorAll('.element-item').forEach(el => el.remove());
+
+    if (textElements.length === 0) {
+        return;
+    }
+
+    const layerLabels = {
+        'behind-screenshot': 'Behind',
+        'above-screenshot': 'Middle',
+        'above-text': 'Front'
+    };
+
+    textElements.forEach(el => {
+        const item = document.createElement('div');
+        item.className = 'element-item' + (el.id === selectedElementId ? ' selected' : '');
+        item.dataset.elementId = el.id;
+        const layerText = layerLabels[el.layer] ? t(layerLabels[el.layer]) : el.layer;
+
+        item.innerHTML = `
+            <div class="element-item-thumb">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>
+                </svg>
+            </div>
+            <div class="element-item-info">
+                <div class="element-item-name" data-no-i18n>${getElementText(el) || t('Text')}</div>
+                <div class="element-item-layer">${layerText}</div>
+            </div>
+            <div class="element-item-actions">
+                <button class="element-item-btn" data-action="move-up" title="${t('Move up')}">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="18 15 12 9 6 15"/>
+                    </svg>
+                </button>
+                <button class="element-item-btn" data-action="move-down" title="${t('Move down')}">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                </button>
+                <button class="element-item-btn danger" data-action="delete" title="${t('Delete')}">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M18 6L6 18M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+        `;
+
+        item.addEventListener('click', (e) => {
+            if (e.target.closest('.element-item-btn')) return;
+            selectedElementId = el.id;
+            updateElementsList();
+            updateElementProperties();
+        });
+
+        item.querySelectorAll('.element-item-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const action = btn.dataset.action;
+                if (action === 'delete') deleteElement(el.id);
+                else if (action === 'move-up') moveElementLayer(el.id, 'up');
+                else if (action === 'move-down') moveElementLayer(el.id, 'down');
+            });
+        });
+
+        listEl.appendChild(item);
+    });
+}
+
+// Fill the text-element property controls for the auxiliary-text copies
+// in the Text tab (prefix 'aux' — content textarea, font picker, style
+// bar, alignment/line-height, frame).
+function populateTextElementInputs(prefix, el) {
+    document.getElementById(prefix + '-text-input').value = getElementText(el);
+    document.getElementById(prefix + '-font').value = el.font;
+    updateElementFontPickerPreview(el, prefix);
+    document.getElementById(prefix + '-font-size').value = el.fontSize;
+    document.getElementById(prefix + '-font-color').value = el.fontColor;
+    document.getElementById(prefix + '-font-weight').value = el.fontWeight;
+    document.getElementById(prefix + '-text-align').value =
+        ['left', 'center', 'right'].includes(el.textAlign) ? el.textAlign : 'center';
+    document.getElementById(prefix + '-line-height').value =
+        (typeof el.lineHeight === 'number' && el.lineHeight > 0) ? el.lineHeight : 1.05;
+    document.getElementById(prefix + '-italic-btn').classList.toggle('active', el.italic);
+    document.getElementById(prefix + '-frame').value = el.frame || 'none';
+    const frameOpts = document.getElementById(prefix + '-frame-options');
+    frameOpts.style.display = el.frame && el.frame !== 'none' ? '' : 'none';
+    if (el.frame && el.frame !== 'none') {
+        document.getElementById(prefix + '-frame-color').value = el.frameColor;
+        document.getElementById(prefix + '-frame-color-hex').value = el.frameColor;
+        document.getElementById(prefix + '-frame-scale').value = el.frameScale;
+        document.getElementById(prefix + '-frame-scale-value').textContent = formatValue(el.frameScale) + '%';
+    }
 }
 
 function updateElementProperties() {
@@ -9126,55 +11987,65 @@ function updateElementProperties() {
     const el = getSelectedElement();
     if (!el) {
         propsEl.style.display = 'none';
+        const auxProps = document.getElementById('aux-text-properties');
+        if (auxProps) auxProps.style.display = 'none';
+        const auxStyleProps = document.getElementById('aux-text-style-properties');
+        if (auxStyleProps) auxStyleProps.style.display = 'none';
+        const auxElementProps = document.getElementById('aux-element-properties');
+        if (auxElementProps) auxElementProps.style.display = 'none';
         return;
     }
 
-    propsEl.style.display = '';
-    const titleMap = { text: t('Text Element'), emoji: `${el.emoji} ${t('Emoji')}`, icon: t('Icon: {name}', { name: el.name }), graphic: el.name || t('Graphic') };
+    // Text elements are managed entirely in the Text tab's Auxiliary Text
+    // section — the Elements tab properties panel only serves non-text.
+    propsEl.style.display = el.type === 'text' ? 'none' : '';
+    const titleMap = { emoji: `${el.emoji} ${t('Emoji')}`, icon: t('Icon: {name}', { name: el.name }), graphic: el.name || t('Graphic') };
     document.getElementById('element-properties-title').textContent = titleMap[el.type] || el.name || t('Element');
 
-    document.getElementById('element-layer').value = el.layer;
-    document.getElementById('element-x').value = el.x;
-    document.getElementById('element-x-value').textContent = formatValue(el.x) + '%';
-    document.getElementById('element-y').value = el.y;
-    document.getElementById('element-y-value').textContent = formatValue(el.y) + '%';
-    document.getElementById('element-width').value = el.width;
-    document.getElementById('element-width-value').textContent = formatValue(el.width) + '%';
-    document.getElementById('element-rotation').value = el.rotation;
-    document.getElementById('element-rotation-value').textContent = formatValue(el.rotation) + '°';
-    document.getElementById('element-opacity').value = el.opacity;
-    document.getElementById('element-opacity-value').textContent = formatValue(el.opacity) + '%';
+    // Shared element controls: the Elements originals (non-text only) and
+    // the Text tab auxiliary copies (text only) — both write the same
+    // selected element.
+    const isText = el.type === 'text';
+    const sharedKeys = {
+        layer: '', x: '%', y: '%', width: '%', rotation: '°', opacity: '%'
+    };
+    const fillShared = (prefix) => {
+        Object.entries(sharedKeys).forEach(([key, suffix]) => {
+            const input = document.getElementById(prefix + '-' + key);
+            if (!input) return;
+            input.value = el[key];
+            const valueEl = document.getElementById(prefix + '-' + key + '-value');
+            if (valueEl) valueEl.textContent = formatValue(el[key]) + suffix;
+        });
+    };
+    if (isText) {
+        const auxElementProps = document.getElementById('aux-element-properties');
+        if (auxElementProps) {
+            auxElementProps.style.display = '';
+            fillShared('aux-element');
+        }
+    } else {
+        fillShared('element');
+    }
 
     // Type-specific properties
-    const textProps = document.getElementById('element-text-properties');
     const iconProps = document.getElementById('element-icon-properties');
+    const auxTextProps = document.getElementById('aux-text-properties');
+    const auxTextStyleProps = document.getElementById('aux-text-style-properties');
 
     // Hide all type-specific panels first
-    textProps.style.display = 'none';
     if (iconProps) iconProps.style.display = 'none';
+    if (auxTextProps) auxTextProps.style.display = 'none';
+    if (auxTextStyleProps) auxTextStyleProps.style.display = 'none';
 
     if (el.type === 'text') {
-        textProps.style.display = '';
-        document.getElementById('element-text-input').value = getElementText(el);
-        document.getElementById('element-font').value = el.font;
-        updateElementFontPickerPreview(el);
-        document.getElementById('element-font-size').value = el.fontSize;
-        document.getElementById('element-font-color').value = el.fontColor;
-        document.getElementById('element-font-weight').value = el.fontWeight;
-        document.getElementById('element-text-align').value =
-            ['left', 'center', 'right'].includes(el.textAlign) ? el.textAlign : 'center';
-        document.getElementById('element-line-height').value =
-            (typeof el.lineHeight === 'number' && el.lineHeight > 0) ? el.lineHeight : 1.05;
-        document.getElementById('element-italic-btn').classList.toggle('active', el.italic);
-        document.getElementById('element-frame').value = el.frame || 'none';
-        const frameOpts = document.getElementById('element-frame-options');
-        frameOpts.style.display = el.frame && el.frame !== 'none' ? '' : 'none';
-        if (el.frame && el.frame !== 'none') {
-            document.getElementById('element-frame-color').value = el.frameColor;
-            document.getElementById('element-frame-color-hex').value = el.frameColor;
-            document.getElementById('element-frame-scale').value = el.frameScale;
-            document.getElementById('element-frame-scale-value').textContent = formatValue(el.frameScale) + '%';
+        // The Text tab's auxiliary section mirrors the same element (the
+        // section-body textarea wrapper and the style popover block)
+        if (auxTextProps) {
+            auxTextProps.style.display = '';
+            populateTextElementInputs('aux', el);
         }
+        if (auxTextStyleProps) auxTextStyleProps.style.display = '';
     } else if (el.type === 'icon' && iconProps) {
         iconProps.style.display = '';
         document.getElementById('element-icon-color').value = el.iconColor || '#ffffff';
@@ -9224,10 +12095,10 @@ function setupElementEventListeners() {
         });
     }
 
-    // Add Text button
-    const addTextBtn = document.getElementById('add-text-element-btn');
-    if (addTextBtn) {
-        addTextBtn.addEventListener('click', () => addTextElement());
+    // Add Text button (Text tab auxiliary section)
+    const auxAddTextBtn = document.getElementById('aux-add-text-btn');
+    if (auxAddTextBtn) {
+        auxAddTextBtn.addEventListener('click', () => addTextElement());
     }
 
     // Add Emoji button
@@ -9357,10 +12228,15 @@ function setupElementEventListeners() {
     bindSlider('element-width', 'width', '%');
     bindSlider('element-rotation', 'rotation', '°');
     bindSlider('element-opacity', 'opacity', '%');
-    bindSlider('element-font-size', 'fontSize', '', parseInt);
-    bindSlider('element-frame-scale', 'frameScale', '%');
+    // Auxiliary-text copies of the shared sliders (Text tab; text elements
+    // only) — same setElementProperty channel as the originals
+    bindSlider('aux-element-x', 'x', '%');
+    bindSlider('aux-element-y', 'y', '%');
+    bindSlider('aux-element-width', 'width', '%');
+    bindSlider('aux-element-rotation', 'rotation', '°');
+    bindSlider('aux-element-opacity', 'opacity', '%');
 
-    // Layer dropdown
+    // Layer dropdowns (Elements originals + auxiliary-text copy)
     const layerSelect = document.getElementById('element-layer');
     if (layerSelect) {
         layerSelect.addEventListener('change', () => {
@@ -9369,100 +12245,145 @@ function setupElementEventListeners() {
             }
         });
     }
-
-    // Text input
-    const textInput = document.getElementById('element-text-input');
-    if (textInput) {
-        textInput.addEventListener('input', () => {
-            if (!selectedElementId) return;
-            const el = getSelectedElement();
-            if (!el) return;
-            if (!el.texts) el.texts = {};
-            el.texts[state.currentLanguage] = textInput.value;
-            el.text = textInput.value; // sync for backwards compat
-            scheduleCanvasRender();
-            updateElementsList();
-        });
-    }
-
-    // Font color
-    const fontColor = document.getElementById('element-font-color');
-    if (fontColor) {
-        fontColor.addEventListener('input', () => {
-            if (selectedElementId) setElementProperty(selectedElementId, 'fontColor', fontColor.value);
-        });
-    }
-
-    // Font weight
-    const fontWeight = document.getElementById('element-font-weight');
-    if (fontWeight) {
-        fontWeight.addEventListener('change', () => {
-            if (selectedElementId) setElementProperty(selectedElementId, 'fontWeight', fontWeight.value);
-        });
-    }
-
-    const textAlign = document.getElementById('element-text-align');
-    if (textAlign) {
-        textAlign.addEventListener('change', () => {
-            if (selectedElementId) setElementProperty(selectedElementId, 'textAlign', textAlign.value);
-        });
-    }
-
-    const lineHeight = document.getElementById('element-line-height');
-    if (lineHeight) {
-        lineHeight.addEventListener('change', () => {
-            if (!selectedElementId) return;
-            const value = parseFloat(lineHeight.value);
-            if (!Number.isFinite(value)) return;
-            const clamped = Math.min(3, Math.max(0.5, value));
-            lineHeight.value = clamped;
-            setElementProperty(selectedElementId, 'lineHeight', clamped);
-        });
-    }
-
-    // Italic button
-    const italicBtn = document.getElementById('element-italic-btn');
-    if (italicBtn) {
-        italicBtn.addEventListener('click', () => {
-            const el = getSelectedElement();
-            if (el) {
-                setElementProperty(el.id, 'italic', !el.italic);
-                italicBtn.classList.toggle('active', el.italic);
-            }
-        });
-    }
-
-    // Frame dropdown
-    const frameSelect = document.getElementById('element-frame');
-    if (frameSelect) {
-        frameSelect.addEventListener('change', () => {
+    const auxLayerSelect = document.getElementById('aux-element-layer');
+    if (auxLayerSelect) {
+        auxLayerSelect.addEventListener('change', () => {
             if (selectedElementId) {
-                setElementProperty(selectedElementId, 'frame', frameSelect.value);
-                document.getElementById('element-frame-options').style.display =
-                    frameSelect.value !== 'none' ? '' : 'none';
+                setElementProperty(selectedElementId, 'layer', auxLayerSelect.value);
             }
         });
     }
 
-    // Frame color
-    const frameColor = document.getElementById('element-frame-color');
-    const frameColorHex = document.getElementById('element-frame-color-hex');
-    if (frameColor) {
-        frameColor.addEventListener('input', () => {
-            if (selectedElementId) {
-                setElementProperty(selectedElementId, 'frameColor', frameColor.value);
-                if (frameColorHex) frameColorHex.value = frameColor.value;
-            }
-        });
-    }
-    if (frameColorHex) {
-        frameColorHex.addEventListener('change', () => {
-            if (selectedElementId && /^#[0-9a-fA-F]{6}$/.test(frameColorHex.value)) {
-                setElementProperty(selectedElementId, 'frameColor', frameColorHex.value);
-                if (frameColor) frameColor.value = frameColorHex.value;
-            }
-        });
-    }
+    // Text-element property controls (Text tab auxiliary section). Writes
+    // go to the selected element, then the aux panel repopulates.
+    const syncTextElementPanels = () => {
+        const el = getSelectedElement();
+        if (!el) return;
+        populateTextElementInputs('aux', el);
+    };
+    const bindTextElementControls = (prefix) => {
+        const textInput = document.getElementById(prefix + '-text-input');
+        if (textInput) {
+            textInput.addEventListener('input', () => {
+                if (!selectedElementId) return;
+                const el = getSelectedElement();
+                if (!el) return;
+                if (!el.texts) el.texts = {};
+                el.texts[state.currentLanguage] = textInput.value;
+                el.text = textInput.value; // sync for backwards compat
+                scheduleCanvasRender();
+                updateElementsList();
+            });
+        }
+
+        const fontSizeInput = document.getElementById(prefix + '-font-size');
+        if (fontSizeInput) {
+            fontSizeInput.addEventListener('input', () => {
+                if (selectedElementId) {
+                    setElementProperty(selectedElementId, 'fontSize', parseInt(fontSizeInput.value) || 0);
+                    syncTextElementPanels();
+                }
+            });
+        }
+
+        const fontColor = document.getElementById(prefix + '-font-color');
+        if (fontColor) {
+            fontColor.addEventListener('input', () => {
+                if (selectedElementId) {
+                    setElementProperty(selectedElementId, 'fontColor', fontColor.value);
+                    syncTextElementPanels();
+                }
+            });
+        }
+
+        const fontWeight = document.getElementById(prefix + '-font-weight');
+        if (fontWeight) {
+            fontWeight.addEventListener('change', () => {
+                if (selectedElementId) {
+                    setElementProperty(selectedElementId, 'fontWeight', fontWeight.value);
+                    syncTextElementPanels();
+                }
+            });
+        }
+
+        const textAlign = document.getElementById(prefix + '-text-align');
+        if (textAlign) {
+            textAlign.addEventListener('change', () => {
+                if (selectedElementId) {
+                    setElementProperty(selectedElementId, 'textAlign', textAlign.value);
+                    syncTextElementPanels();
+                }
+            });
+        }
+
+        const lineHeight = document.getElementById(prefix + '-line-height');
+        if (lineHeight) {
+            lineHeight.addEventListener('change', () => {
+                if (!selectedElementId) return;
+                const value = parseFloat(lineHeight.value);
+                if (!Number.isFinite(value)) return;
+                const clamped = Math.min(3, Math.max(0.5, value));
+                lineHeight.value = clamped;
+                setElementProperty(selectedElementId, 'lineHeight', clamped);
+                syncTextElementPanels();
+            });
+        }
+
+        const italicBtn = document.getElementById(prefix + '-italic-btn');
+        if (italicBtn) {
+            italicBtn.addEventListener('click', () => {
+                const el = getSelectedElement();
+                if (el) {
+                    setElementProperty(el.id, 'italic', !el.italic);
+                    syncTextElementPanels();
+                }
+            });
+        }
+
+        const frameSelect = document.getElementById(prefix + '-frame');
+        if (frameSelect) {
+            frameSelect.addEventListener('change', () => {
+                if (selectedElementId) {
+                    setElementProperty(selectedElementId, 'frame', frameSelect.value);
+                    document.getElementById(prefix + '-frame-options').style.display =
+                        frameSelect.value !== 'none' ? '' : 'none';
+                    syncTextElementPanels();
+                }
+            });
+        }
+
+        const frameColor = document.getElementById(prefix + '-frame-color');
+        const frameColorHex = document.getElementById(prefix + '-frame-color-hex');
+        if (frameColor) {
+            frameColor.addEventListener('input', () => {
+                if (selectedElementId) {
+                    setElementProperty(selectedElementId, 'frameColor', frameColor.value);
+                    if (frameColorHex) frameColorHex.value = frameColor.value;
+                    syncTextElementPanels();
+                }
+            });
+        }
+        if (frameColorHex) {
+            frameColorHex.addEventListener('change', () => {
+                if (selectedElementId && /^#[0-9a-fA-F]{6}$/.test(frameColorHex.value)) {
+                    setElementProperty(selectedElementId, 'frameColor', frameColorHex.value);
+                    if (frameColor) frameColor.value = frameColorHex.value;
+                    syncTextElementPanels();
+                }
+            });
+        }
+
+        const frameScale = document.getElementById(prefix + '-frame-scale');
+        if (frameScale) {
+            frameScale.addEventListener('input', () => {
+                if (selectedElementId) {
+                    setElementProperty(selectedElementId, 'frameScale', parseFloat(frameScale.value));
+                    syncTextElementPanels();
+                }
+            });
+        }
+    };
+    bindTextElementControls('aux');
 
     // Canvas drag interaction for elements
     setupElementCanvasDrag();
@@ -9616,9 +12537,9 @@ function setupElementCanvasDrag() {
     // resizingSelection: active handle drag on the current selection.
     //   device    → corner handles map to the scale setting (aspect locked,
     //               opposite corner stays fixed)
-    //   textblock → corner handles scale headlineSize / subheadlineSize
-    //               (vertical ratio; explicit x/y blocks anchor on their
-    //               centre, legacy blocks on the layout-pinned edge)
+    //   textblock → same scheme as text elements: corners scale wrap width
+    //               AND font size together (opposite corner anchored), w/e
+    //               handles change the wrap width only, rotate rotates
     //   element   → corners zoom width+fontSize together (text) or width
     //               alone (emoji/icon/graphic); w/e handles change the wrap
     //               width of a text element and re-flow it
@@ -9675,30 +12596,28 @@ function setupElementCanvasDrag() {
         } else if (selectedTextBlock) {
             const text = getTextSettings();
             const isHeadline = selectedTextBlock === 'headline';
-            // An explicitly positioned block (independent x/y) grows around
-            // its own centre. Legacy blocks keep the layout-pinned edge:
-            // top when the text sits at the top, bottom when at the bottom;
-            // the legacy subheadline always grows downward from its top edge.
             const layoutSettings = getEffectiveLayout(text, getTextLayoutLanguage(text));
-            const independent = isHeadline
-                ? (typeof layoutSettings.headlineX === 'number' &&
-                   typeof layoutSettings.headlineY === 'number')
-                : (typeof layoutSettings.subheadlineX === 'number' &&
-                   typeof layoutSettings.subheadlineY === 'number');
-            const anchorY = independent
-                ? rect.cy
-                : ((!isHeadline || layoutSettings.position === 'top') ? rect.y : rect.y + rect.h);
+            // Elements-text scheme: w/e handles change the wrap width only,
+            // corners scale wrap width AND font size together (line breaks
+            // stay stable), rotate rotates. Effective wrap width percent:
+            // the explicit per-language field, or the legacy 84% full width
+            // (canvas minus the 8% layout padding on each side).
+            const widthPct = isHeadline
+                ? (typeof layoutSettings.headlineW === 'number' ? layoutSettings.headlineW : 84)
+                : (typeof layoutSettings.subheadlineW === 'number' ? layoutSettings.subheadlineW : 84);
             resizingSelection = {
                 kind: 'textblock',
                 handle,
                 blockKind: selectedTextBlock,
                 center,
                 rotation,
-                anchorY,
-                startCornerY: handle.includes('n') ? rect.y : rect.y + rect.h,
+                signX,
+                signY,
+                startWidthPct: widthPct,
                 startSize: isHeadline
                     ? getEffectiveLayout(text, text.currentHeadlineLang || 'en-US').headlineSize
                     : getEffectiveLayout(text, text.currentSubheadlineLang || 'en-US').subheadlineSize,
+                startW: rect.w,
                 startH: rect.h,
                 lang: isHeadline
                     ? (text.currentHeadlineLang || 'en-US')
@@ -9849,22 +12768,44 @@ function setupElementCanvasDrag() {
         }
 
         if (r.kind === 'textblock') {
-            let ratio;
-            if (rotation) {
-                // A rotated headline is not tied to an axis-aligned layout
-                // edge; scale its font around the visible block centre.
+            const keyPrefix = r.blockKind === 'headline' ? 'headline' : 'subheadline';
+            // Wrap-width side handles: keep the centre, re-flow at the new
+            // width — same semantics as text elements. Writes the explicit
+            // per-language width (legacy blocks materialize on first drag).
+            if (r.handle === 'w' || r.handle === 'e') {
                 const local = getFrameLocalPoint(coords, center, rotation);
-                ratio = Math.abs(local.y) / Math.max(r.startH / 2, 1);
-            } else {
-                // Vertical ratio only: the wrap width is layout-defined.
-                ratio = Math.abs(coords.y - r.anchorY) /
-                    Math.max(Math.abs(r.startCornerY - r.anchorY), 1);
+                const widthPct = Math.max(2, Math.min(100,
+                    (Math.abs(local.x) * 2 / dims.width) * 100));
+                setTextLanguageValue(keyPrefix + 'W', widthPct);
+                updateCanvas();
+                return;
             }
+            // Corner handles: wrap width AND font size scale together so
+            // the line breaks stay stable, anchored on the opposite corner
+            const local = getFrameLocalPoint(coords, center, rotation);
+            const ratioX = Math.abs(local.x - r.signX * r.startW / 2) / Math.max(r.startW, 1);
+            const ratioY = Math.abs(local.y - r.signY * r.startH / 2) / Math.max(r.startH, 1);
+            const ratio = Math.max(ratioX, ratioY);
+            const widthPct = Math.max(2, Math.min(100, r.startWidthPct * ratio));
             const newSize = Math.min(r.max, Math.max(12, Math.round(r.startSize * ratio)));
-            const key = r.blockKind === 'headline' ? 'headlineSize' : 'subheadlineSize';
-            setTextLanguageValue(key, newSize, r.lang);
+            // Width and size scale by the same ratio, so the wrapped line
+            // breaks hold and the block height scales by it too
+            const newW = dims.width * widthPct / 100;
+            const newH = r.startH * ratio;
+            const anchor = getRotatedPoint(center, rotation, r.signX * r.startW / 2, r.signY * r.startH / 2);
+            const [ox, oy] = rotateScreenVector(r.signX * newW / 2, r.signY * newH / 2, rotation);
+            const newCx = anchor.x - ox;
+            const newCy = anchor.y - oy;
+            // Materialize the explicit per-language layout fields. X/Y/W
+            // follow the layout language; font size keeps the existing
+            // content-language channel (r.lang).
+            setTextLanguageValue(keyPrefix + 'W', widthPct);
+            setTextLanguageValue(keyPrefix + 'X', Math.max(0, Math.min(100, (newCx / dims.width) * 100)));
+            setTextLanguageValue(keyPrefix + 'Y', Math.max(0, Math.min(100, (newCy / dims.height) * 100)));
+            setTextLanguageValue(keyPrefix + 'Size', newSize, r.lang);
             const input = document.getElementById(r.blockKind === 'headline' ? 'headline-size' : 'subheadline-size');
             if (input) input.value = newSize;
+            syncTextBlockPositionInputs();
             updateCanvas();
             return;
         }
@@ -10070,9 +13011,10 @@ function setupElementCanvasDrag() {
             canvasWrapper.classList.add('element-dragging');
             if (needsRedraw) updateCanvas({ skipStateSave: true });
 
-            const popoutsTab = document.querySelector('.tab[data-tab="popouts"]');
-            if (popoutsTab && !popoutsTab.classList.contains('active')) {
-                popoutsTab.click();
+            // Popouts are managed inside the Mockups tab now
+            const mockupsTab = document.querySelector('.app-toolbar .tab[data-tab="screenshot"]');
+            if (mockupsTab && !mockupsTab.classList.contains('active')) {
+                mockupsTab.click();
             }
             return;
         }
@@ -10102,9 +13044,12 @@ function setupElementCanvasDrag() {
             canvasWrapper.classList.add('element-dragging');
             if (needsRedraw) updateCanvas({ skipStateSave: true });
 
-            const elementsTab = document.querySelector('.tab[data-tab="elements"]');
-            if (elementsTab && !elementsTab.classList.contains('active')) {
-                elementsTab.click();
+            // Text elements are managed in the Text tab's Auxiliary Text
+            // section; everything else lands on the Elements tab
+            const targetTab = document.querySelector(
+                `.app-toolbar .tab[data-tab="${hit.type === 'text' ? 'text' : 'elements'}"]`);
+            if (targetTab && !targetTab.classList.contains('active')) {
+                targetTab.click();
             }
             return;
         }
@@ -10829,17 +13774,23 @@ function drawPlacementPlaceholder(context, dims, placement) {
         context.translate(-center.x, -center.y);
     }
     context.beginPath();
-    context.roundRect(rect.x, rect.y, rect.w, rect.h, 24 * (rect.w / 400));
+    if (placement.deviceClass === 'auto' || placement.deviceClass === 'none') {
+        // Auto-assigned / frameless devices have no device shape: the
+        // dashed stand-in is a plain square-cornered rectangle.
+        context.rect(rect.x, rect.y, rect.w, rect.h);
+    } else {
+        context.roundRect(rect.x, rect.y, rect.w, rect.h, 24 * (rect.w / 400));
+    }
     context.stroke();
     context.restore();
 }
 
 // Rects of the screenshot-level headline / subheadline blocks, mirroring
 // drawText's layout math exactly (wrap, lineHeight, top/bottom baselines).
-// Also returns the layout position/offsetY the body drag writes back to.
 // A block with explicit headlineX/Y / subheadlineX/Y (0-100 percent,
-// block-centre anchored) is fully independent; blocks without them keep
-// the legacy shared anchor (offsetY/position) so old projects render
+// block-centre anchored) and headlineW / subheadlineW (0-100 percent wrap
+// width) is fully independent; blocks without them keep the legacy shared
+// anchor (offsetY/position) and full wrap width so old projects render
 // unchanged until they are dragged.
 let _textBlockRectsMemoKey = null;
 let _textBlockRectsMemo = null;
@@ -10872,7 +13823,8 @@ function computeTextBlockRects(text, dims) {
         layoutSettings.position, layoutSettings.offsetY, layoutSettings.lineHeight,
         layoutSettings.headlineRotation || 0, layoutSettings.subheadlineRotation || 0,
         layoutSettings.headlineX, layoutSettings.headlineY,
-        layoutSettings.subheadlineX, layoutSettings.subheadlineY
+        layoutSettings.subheadlineX, layoutSettings.subheadlineY,
+        layoutSettings.headlineW, layoutSettings.subheadlineW
     ].join('\u0001');
     if (_textBlockRectsMemo && memoKey === _textBlockRectsMemoKey) return _textBlockRectsMemo;
 
@@ -10881,7 +13833,7 @@ function computeTextBlockRects(text, dims) {
         ? dims.height * (layoutSettings.offsetY / 100)
         : dims.height * (1 - layoutSettings.offsetY / 100);
 
-    const result = { position: layoutSettings.position, offsetY: layoutSettings.offsetY, headline: null, sub: null };
+    const result = { headline: null, sub: null };
     let currentY = textY;
 
     const hasHeadlineXY = typeof layoutSettings.headlineX === 'number' &&
@@ -10898,25 +13850,28 @@ function computeTextBlockRects(text, dims) {
         ctx.save();
         const fontStyle = text.headlineItalic ? 'italic' : 'normal';
         ctx.font = `${fontStyle} ${text.headlineWeight} ${headlineLayout.headlineSize}px ${text.headlineFont}`;
-        const lines = wrapText(ctx, headline, dims.width - padding * 2);
+        const blockW = typeof layoutSettings.headlineW === 'number'
+            ? dims.width * Math.max(2, Math.min(100, layoutSettings.headlineW)) / 100
+            : dims.width - padding * 2;
+        const lines = wrapText(ctx, headline, blockW);
         ctx.restore();
         const lineHeight = headlineLayout.headlineSize * (layoutSettings.lineHeight / 100);
-        const blockW = dims.width - padding * 2;
         const blockH = (lines.length - 1) * lineHeight + headlineLayout.headlineSize;
+        // Horizontal centre: the explicit x, or the layout centre for
+        // legacy blocks (identical to the old full-width x = padding)
+        const cx = hasHeadlineXY ? dims.width * layoutSettings.headlineX / 100 : dims.width / 2;
+        let top;
         if (hasHeadlineXY) {
             // Independent block: centre the measured box on its own x/y
-            result.headline = {
-                x: dims.width * layoutSettings.headlineX / 100 - blockW / 2,
-                y: dims.height * layoutSettings.headlineY / 100 - blockH / 2,
-                w: blockW, h: blockH, rotation: headlineRotation
-            };
+            top = dims.height * layoutSettings.headlineY / 100 - blockH / 2;
         } else if (layoutSettings.position === 'top') {
             // baseline 'top': first line's top edge sits at textY
-            result.headline = { x: padding, y: textY, w: blockW, h: blockH, rotation: headlineRotation };
+            top = textY;
         } else {
             // baseline 'bottom': last line's bottom edge sits at textY
-            result.headline = { x: padding, y: textY - blockH, w: blockW, h: blockH, rotation: headlineRotation };
+            top = textY - blockH;
         }
+        result.headline = { x: cx - blockW / 2, y: top, w: blockW, h: blockH, rotation: headlineRotation };
         result.headline.cx = result.headline.x + result.headline.w / 2;
         result.headline.cy = result.headline.y + result.headline.h / 2;
         // Where a legacy-stacked subheadline starts: the headline's drawn
@@ -10933,20 +13888,23 @@ function computeTextBlockRects(text, dims) {
         const subFontStyle = text.subheadlineItalic ? 'italic' : 'normal';
         const subWeight = text.subheadlineWeight || '400';
         ctx.font = `${subFontStyle} ${subWeight} ${subheadlineLayout.subheadlineSize}px ${text.subheadlineFont || text.headlineFont}`;
-        const lines = wrapText(ctx, subheadline, dims.width - padding * 2);
+        const subW = typeof layoutSettings.subheadlineW === 'number'
+            ? dims.width * Math.max(2, Math.min(100, layoutSettings.subheadlineW)) / 100
+            : dims.width - padding * 2;
+        const lines = wrapText(ctx, subheadline, subW);
         ctx.restore();
-        const subW = dims.width - padding * 2;
         const blockH = (lines.length - 1) * subLineHeight + subheadlineLayout.subheadlineSize;
+        const subCx = hasSubXY ? dims.width * layoutSettings.subheadlineX / 100 : dims.width / 2;
         if (hasSubXY) {
             // Independent block: centre the measured box on its own x/y
             result.sub = {
-                x: dims.width * layoutSettings.subheadlineX / 100 - subW / 2,
+                x: subCx - subW / 2,
                 y: dims.height * layoutSettings.subheadlineY / 100 - blockH / 2,
                 w: subW, h: blockH, rotation: subheadlineRotation
             };
         } else {
             // Subheadline always draws downward from currentY (top baseline)
-            result.sub = { x: padding, y: currentY, w: subW, h: blockH, rotation: subheadlineRotation };
+            result.sub = { x: subCx - subW / 2, y: currentY, w: subW, h: blockH, rotation: subheadlineRotation };
         }
         result.sub.cx = result.sub.x + result.sub.w / 2;
         result.sub.cy = result.sub.y + result.sub.h / 2;
@@ -11013,6 +13971,10 @@ function getSelectionHandles() {
         const el = getSelectedElement();
         if (el && el.type === 'text') return ['nw', 'ne', 'sw', 'se', 'w', 'e', 'rotate'];
     }
+    // Screenshot-level headline / subheadline blocks use the same scheme
+    // as text elements: corners + left/right wrap-width handles + rotate.
+    // No top/bottom mid handles — those would imply font-size scaling.
+    if (selectedTextBlock) return ['nw', 'ne', 'sw', 'se', 'w', 'e', 'rotate'];
     // Surface render mode AND model mode without a three.js model (e.g.
     // Mac): the visible device is the flat 2D frame, so the frame rotates
     // on the canvas — rotate handle above it. Model placements rotate via
@@ -11116,6 +14078,21 @@ function hideCanvasSelectionOverlay() {
 // The SVG tracks the canvas rect (view zoom included) with a rAF loop for
 // as long as it is visible. Exports render through their own pipeline and
 // never see any of this.
+// Per-corner rounded rectangle as an SVG path — a <rect> can only carry
+// one radius for all four corners. r = [tl, tr, br, bl].
+function roundedRectPathD(x, y, w, h, r) {
+    const cap = Math.min(w, h) / 2;
+    const [tl, tr, br, bl] = r.map(v => Math.max(0, Math.min(v, cap)));
+    return `M${x + tl} ${y} L${x + w - tr} ${y}` +
+        ` A${tr} ${tr} 0 0 1 ${x + w} ${y + tr}` +
+        ` L${x + w} ${y + h - br}` +
+        ` A${br} ${br} 0 0 1 ${x + w - br} ${y + h}` +
+        ` L${x + bl} ${y + h}` +
+        ` A${bl} ${bl} 0 0 1 ${x} ${y + h - bl}` +
+        ` L${x} ${y + tl}` +
+        ` A${tl} ${tl} 0 0 1 ${x + tl} ${y} Z`;
+}
+
 function drawSelectionOverlay() {
     const overlay = document.getElementById('canvas-selection-overlay');
     if (!overlay) return;
@@ -11144,6 +14121,10 @@ function drawSelectionOverlay() {
     // match the canvas silhouette's corner radius, and use a heavier stroke
     // so the selected state stays readable without resize handles.
     let frameRadius = 0;
+    // Per-corner radii [tl, tr, br, bl] in canvas units when the canvas
+    // silhouette is asymmetric (the folded Duo mask) — a <rect> can only
+    // carry one radius, so those switch the frame to a <path>.
+    let frameRadii = null;
     let strokeW = Math.max(1, 1.5 / scale);
     if (fullscreenFrameless) {
         strokeW = Math.max(1, 3 / scale);
@@ -11154,7 +14135,17 @@ function drawSelectionOverlay() {
         const cssRadii = ['borderTopLeftRadius', 'borderTopRightRadius',
             'borderBottomRightRadius', 'borderBottomLeftRadius']
             .map(k => parseFloat(cs[k]) || 0);
-        frameRadius = Math.max(12, ...cssRadii) / baseScale;
+        const maxR = Math.max(12, ...cssRadii);
+        if (cssRadii.some(r => Math.abs(maxR - r) > 0.5)) {
+            // The wrapper carries the folded Duo's per-corner mask radii
+            // (tight hinge corners, big free-edge arc). Collapsing them to
+            // the max left the frame's small corners overshooting the real
+            // content edge — mirror the silhouette corner by corner.
+            frameRadii = cssRadii.map(r => Math.max(12, r) / baseScale);
+            frameRadius = Math.max(...frameRadii);
+        } else {
+            frameRadius = maxR / baseScale;
+        }
     }
     const pts = getSelectionHandlePositions(rect, dims);
     const handleIds = getSelectionHandles();
@@ -11171,17 +14162,25 @@ function drawSelectionOverlay() {
     // The stub line above the top edge only exists when there is a rotate
     // handle to connect to (3D models have no rotate handle)
     const hasRotateHandle = handleIds.includes('rotate');
-    const structureMatches = !!frameEl && (!!rotateLineEl === hasRotateHandle) &&
+    const frameIsPath = !!frameRadii;
+    const structureMatches = !!frameEl &&
+        frameEl.tagName.toLowerCase() === (frameIsPath ? 'path' : 'rect') &&
+        (!!rotateLineEl === hasRotateHandle) &&
         overlay.dataset.handleSize === sizeKey &&
         existing.length === handleIds.length &&
         [...existing].every((el, i) => el.getAttribute('data-selection-handle') === handleIds[i]);
 
     if (!structureMatches) {
         overlay.dataset.handleSize = sizeKey;
-        let svg = `<rect class="selection-frame" x="${frame.x}" y="${frame.y}" width="${frame.w}" height="${frame.h}"
+        const frameSvg = frameIsPath
+            ? `<path class="selection-frame" d="${roundedRectPathD(frame.x, frame.y, frame.w, frame.h, frameRadii)}"
+            fill="none" stroke="rgba(10, 132, 255, 0.9)" stroke-width="${strokeW}"
+            stroke-dasharray="${6 / scale} ${4 / scale}" pointer-events="none"/>`
+            : `<rect class="selection-frame" x="${frame.x}" y="${frame.y}" width="${frame.w}" height="${frame.h}"
             rx="${frameRadius}" ry="${frameRadius}"
             fill="none" stroke="rgba(10, 132, 255, 0.9)" stroke-width="${strokeW}"
             stroke-dasharray="${6 / scale} ${4 / scale}" pointer-events="none"/>`;
+        let svg = frameSvg;
         if (hasRotateHandle) {
             svg += `<line class="selection-rotate-line" stroke="rgba(10, 132, 255, 0.65)"
                 stroke-width="${Math.max(1, strokeW * 0.5)}" pointer-events="none"/>`;
@@ -11214,12 +14213,16 @@ function drawSelectionOverlay() {
 
     // Update frame geometry + rotation (+ stroke stays constant in
     // screen px as the view scales)
-    frameEl.setAttribute('x', frame.x);
-    frameEl.setAttribute('y', frame.y);
-    frameEl.setAttribute('width', frame.w);
-    frameEl.setAttribute('height', frame.h);
-    frameEl.setAttribute('rx', frameRadius);
-    frameEl.setAttribute('ry', frameRadius);
+    if (frameIsPath) {
+        frameEl.setAttribute('d', roundedRectPathD(frame.x, frame.y, frame.w, frame.h, frameRadii));
+    } else {
+        frameEl.setAttribute('x', frame.x);
+        frameEl.setAttribute('y', frame.y);
+        frameEl.setAttribute('width', frame.w);
+        frameEl.setAttribute('height', frame.h);
+        frameEl.setAttribute('rx', frameRadius);
+        frameEl.setAttribute('ry', frameRadius);
+    }
     frameEl.setAttribute('stroke-width', strokeW);
     frameEl.setAttribute('stroke-dasharray', fullscreenFrameless
         ? 'none'
@@ -11454,15 +14457,18 @@ window.__snapDeviceToCenter = function (ss) {
 
 function updatePopoutsList() {
     const listEl = document.getElementById('popouts-list');
-    const emptyEl = document.getElementById('popouts-empty');
     const addBtn = document.getElementById('add-popout-btn');
     if (!listEl) return;
 
+    // Popouts attach to a mockup: with no placement on this screenshot the
+    // add button stays disabled (no empty-state text — the section is just
+    // blank until a popout exists).
+    const placement = getActivePlacement();
     const popouts = getPopouts();
     const screenshot = getCurrentScreenshot();
-    const hasImage = screenshot && getScreenshotImage(screenshot);
+    const hasImage = !!(placement && screenshot && getScreenshotImage(screenshot));
 
-    // Disable add button when no screenshot image
+    // Disable add button when no mockup or no screenshot image
     if (addBtn) {
         addBtn.disabled = !hasImage;
         addBtn.style.opacity = hasImage ? '' : '0.4';
@@ -11471,11 +14477,7 @@ function updatePopoutsList() {
     // Remove old items
     listEl.querySelectorAll('.popout-item').forEach(el => el.remove());
 
-    if (popouts.length === 0) {
-        if (emptyEl) emptyEl.style.display = '';
-        return;
-    }
-    if (emptyEl) emptyEl.style.display = 'none';
+    if (!placement || popouts.length === 0) return;
 
     popouts.forEach((p, idx) => {
         const item = document.createElement('div');
@@ -11641,8 +14643,13 @@ function updateCropPreview() {
     if (!previewCanvas) return;
     const p = getSelectedPopout();
     const screenshot = getCurrentScreenshot();
-    if (!p || !screenshot) return;
-    const img = getScreenshotImage(screenshot);
+    const placement = getActivePlacement();
+    if (!p || !screenshot || !placement) return;
+    // The crop operates on the PLACEMENT's own capture — the same image
+    // drawPopouts crops from (shot-level image would crop the wrong source
+    // on multi-mockup shots).
+    const cap = getPlacementCaptureImage(screenshot, placement);
+    const img = cap?.image || null;
     if (!img) return;
 
     // Resize canvas to match sidebar width while keeping image aspect
@@ -11687,8 +14694,10 @@ function updateCropPreview() {
     ctx2.lineWidth = 2;
     ctx2.strokeRect(rx, ry, rw, rh);
 
-    // Corner handles (vector editor style)
-    const handleSize = 8;
+    // Corner handles (vector editor style) — same on-screen size as the
+    // canvas selection handles (9 CSS px; the preview renders at 2x)
+    const cssScale = previewCanvas.width / (containerWidth || previewCanvas.width);
+    const handleSize = 9 * cssScale;
     const handles = [
         { x: rx, y: ry },                     // top-left
         { x: rx + rw, y: ry },                // top-right
@@ -11710,10 +14719,28 @@ function updateCropPreview() {
         ctx2.fillRect(h.x - handleSize / 2, h.y - handleSize / 2, handleSize, handleSize);
         ctx2.strokeRect(h.x - handleSize / 2, h.y - handleSize / 2, handleSize, handleSize);
     });
+
+    // Horizontal snap guide while a crop drag is snapped (centre/boundary)
+    if (cropSnapLinePct !== null) {
+        ctx2.save();
+        ctx2.strokeStyle = '#30d158';
+        ctx2.lineWidth = 1.5;
+        ctx2.setLineDash([4, 3]);
+        const lineX = drawX + (cropSnapLinePct / 100) * drawW;
+        ctx2.beginPath();
+        ctx2.moveTo(lineX, drawY);
+        ctx2.lineTo(lineX, drawY + drawH);
+        ctx2.stroke();
+        ctx2.restore();
+    }
 }
 
 // ===== Interactive crop preview drag =====
 let cropDragState = null;
+// Horizontal snap guide while a crop drag is active (percent of the crop
+// space: 50 = horizontal centre, 0/100 = left/right image boundary); drawn
+// by updateCropPreview, cleared on drag end.
+let cropSnapLinePct = null;
 
 function setupCropPreviewDrag() {
     const previewCanvas = document.getElementById('popout-crop-preview');
@@ -11721,9 +14748,11 @@ function setupCropPreviewDrag() {
 
     function getCropCanvasCoords(e) {
         const rect = previewCanvas.getBoundingClientRect();
-        const __dims = getCanvasDimensions();
-        const scaleX = __dims.width / rect.width;
-        const scaleY = __dims.height / rect.height;
+        // Map to the CROP PREVIEW's own backing pixels — handle rects are
+        // computed in previewCanvas.width/height space (getCropPreviewLayout),
+        // NOT the main canvas' logical dims.
+        const scaleX = previewCanvas.width / rect.width;
+        const scaleY = previewCanvas.height / rect.height;
         const clientX = e.touches ? e.touches[0].clientX : e.clientX;
         const clientY = e.touches ? e.touches[0].clientY : e.clientY;
         return {
@@ -11735,8 +14764,10 @@ function setupCropPreviewDrag() {
     function hitTestCropHandle(coords) {
         const p = getSelectedPopout();
         const screenshot = getCurrentScreenshot();
-        if (!p || !screenshot) return null;
-        const img = getScreenshotImage(screenshot);
+        const placement = getActivePlacement();
+        if (!p || !screenshot || !placement) return null;
+        const cap = getPlacementCaptureImage(screenshot, placement);
+        const img = cap?.image || null;
         if (!img) return null;
 
         const layout = getCropPreviewLayout(previewCanvas, img);
@@ -11746,7 +14777,11 @@ function setupCropPreviewDrag() {
         const rw = (p.cropWidth / 100) * drawW;
         const rh = (p.cropHeight / 100) * drawH;
 
-        const hitR = 12; // hit radius
+        // Hit radius matches the canvas selection handle feel (14 CSS px),
+        // scaled into the preview's backing pixels
+        const cssScale = previewCanvas.width /
+            (previewCanvas.getBoundingClientRect().width || previewCanvas.width);
+        const hitR = 14 * cssScale;
         const tests = [
             { x: rx, y: ry, handle: 'top-left' },
             { x: rx + rw, y: ry, handle: 'top-right' },
@@ -11807,8 +14842,10 @@ function setupCropPreviewDrag() {
         const coords = getCropCanvasCoords(e);
         const p = getSelectedPopout();
         const screenshot = getCurrentScreenshot();
-        if (!p || !screenshot) return;
-        const img = getScreenshotImage(screenshot);
+        const placement = getActivePlacement();
+        if (!p || !screenshot || !placement) return;
+        const cap = getPlacementCaptureImage(screenshot, placement);
+        const img = cap?.image || null;
         if (!img) return;
 
         const layout = getCropPreviewLayout(previewCanvas, img);
@@ -11832,15 +14869,42 @@ function setupCropPreviewDrag() {
             if (h.includes('top')) { newY = orig.origCropY + dyPct; newH = orig.origCropH - dyPct; }
             if (h.includes('bottom') || h === 'bottom') { newH = orig.origCropH + dyPct; }
 
-            // Enforce minimums
-            if (newW < 5) { if (h.includes('left')) newX = orig.origCropX + orig.origCropW - 5; newW = 5; }
-            if (newH < 5) { if (h.includes('top')) newY = orig.origCropY + orig.origCropH - 5; newH = 5; }
+        // Enforce minimums
+        if (newW < 5) { if (h.includes('left')) newX = orig.origCropX + orig.origCropW - 5; newW = 5; }
+        if (newH < 5) { if (h.includes('top')) newY = orig.origCropY + orig.origCropH - 5; newH = 5; }
 
-            // Clamp to canvas bounds
-            newX = Math.max(0, newX);
-            newY = Math.max(0, newY);
-            if (newX + newW > 100) newW = 100 - newX;
-            if (newY + newH > 100) newH = 100 - newY;
+        // Clamp to canvas bounds
+        newX = Math.max(0, newX);
+        newY = Math.max(0, newY);
+        if (newX + newW > 100) newW = 100 - newX;
+        if (newY + newH > 100) newH = 100 - newY;
+
+        // Horizontal snapping (crop centre + image boundaries), per spec.
+        // Tolerance = 8 screen px converted to crop-percent of the image.
+        const cssWidth = previewCanvas.getBoundingClientRect().width || 1;
+        const tolPct = (8 / cssWidth) / drawW * 100;
+        cropSnapLinePct = null;
+        if (h === 'move') {
+            const center = newX + newW / 2;
+            if (Math.abs(center - 50) <= tolPct) {
+                newX = 50 - newW / 2;
+                cropSnapLinePct = 50;
+            } else if (Math.abs(newX) <= tolPct) {
+                newX = 0;
+                cropSnapLinePct = 0;
+            } else if (Math.abs(newX + newW - 100) <= tolPct) {
+                newX = 100 - newW;
+                cropSnapLinePct = 100;
+            }
+        } else if (h.includes('left') && Math.abs(newX) <= tolPct) {
+            // Left edge snaps to the image boundary; the right edge stays put
+            newW += newX;
+            newX = 0;
+            cropSnapLinePct = 0;
+        } else if ((h.includes('right') || h === 'right') && Math.abs(newX + newW - 100) <= tolPct) {
+            newW = 100 - newX;
+            cropSnapLinePct = 100;
+        }
         }
 
         p.cropX = newX;
@@ -11854,6 +14918,10 @@ function setupCropPreviewDrag() {
 
     function endCropDrag() {
         cropDragState = null;
+        if (cropSnapLinePct !== null) {
+            cropSnapLinePct = null;
+            updateCropPreview();
+        }
     }
 
     previewCanvas.addEventListener('mousedown', startCropDrag);
@@ -12168,28 +15236,6 @@ function setupEventListeners() {
         }
     });
 
-    // Language picker events
-    document.getElementById('language-btn').addEventListener('click', (e) => {
-        e.stopPropagation();
-        const btn = e.currentTarget;
-        const menu = document.getElementById('language-menu');
-        menu.classList.toggle('visible');
-        if (menu.classList.contains('visible')) {
-            // Position menu below the button, right-aligned to the toolbar edge
-            const rect = btn.getBoundingClientRect();
-            menu.style.top = (rect.bottom + 4) + 'px';
-            menu.style.left = Math.max(8, rect.right - menu.offsetWidth) + 'px';
-            updateLanguageMenu();
-        }
-    });
-
-    // Close language menu when clicking outside
-    document.addEventListener('click', (e) => {
-        if (!e.target.closest('.language-picker')) {
-            document.getElementById('language-menu').classList.remove('visible');
-        }
-    });
-
     // Preview strip popover: shows the popover-sized thumbnails produced by
     // refreshScreenshotThumbnails (shared cache) — opening is instant. Shots
     // without a cached thumb render on the spot, one per macrotask. Closes
@@ -12480,32 +15526,6 @@ function setupEventListeners() {
         }).observe(previewStrip);
     }
 
-    // While the language menu is open, suspend the sidebar resize grips:
-    // the popover overlaps the inspector divider, and hovering it must not
-    // highlight the grip or start a drag. Observed so every open/close
-    // path (button, outside click, item select, translate) stays in sync.
-    {
-        const langMenuEl = document.getElementById('language-menu');
-        const syncLangMenuState = () => {
-            document.body.classList.toggle('lang-menu-open', langMenuEl.classList.contains('visible'));
-        };
-        new MutationObserver(syncLangMenuState).observe(langMenuEl, {
-            attributes: true,
-            attributeFilter: ['class']
-        });
-    }
-
-    // Edit Languages button
-    document.getElementById('edit-languages-btn').addEventListener('click', () => {
-        openLanguagesModal();
-    });
-
-    // Translate All button
-    document.getElementById('translate-all-btn').addEventListener('click', () => {
-        document.getElementById('language-menu').classList.remove('visible');
-        translateAllText();
-    });
-
     // Magical Titles button (in header)
     document.getElementById('magical-titles-btn').addEventListener('click', () => {
         dismissMagicalTitlesTooltip();
@@ -12556,7 +15576,7 @@ function setupEventListeners() {
         openTranslateModal('subheadline');
     });
 
-    document.getElementById('translate-element-btn').addEventListener('click', () => {
+    document.getElementById('aux-translate-btn').addEventListener('click', () => {
         openTranslateModal('element');
     });
 
@@ -13176,8 +16196,9 @@ function setupEventListeners() {
             tabBtn.classList.add('active');
             document.getElementById('tab-' + savedTab).classList.add('active');
             updatePanelHeader(savedTab);
-        } else if (savedTab === 'library') {
-            // The old Captures tab was replaced by the Gallery.
+        } else if (savedTab === 'library' || savedTab === 'popouts') {
+            // The old Captures tab became the Gallery; the Popouts tab
+            // moved into the Mockups tab.
             localStorage.setItem('activeTab', 'background');
         }
     }
@@ -13225,17 +16246,22 @@ function setupEventListeners() {
     // Position preset dropdown toggle
     const positionPresetDropdown = document.getElementById('position-preset-dropdown');
     const positionPresetTrigger = document.getElementById('position-preset-trigger');
-    positionPresetTrigger.addEventListener('click', (e) => {
-        e.stopPropagation();
-        positionPresetDropdown.classList.toggle('open');
-    });
+    // The position-preset dropdown is optional: the current placement UI
+    // no longer renders it. Guard it so the rest of setupEventListeners
+    // (including the sidebar resize grips) still runs.
+    if (positionPresetDropdown && positionPresetTrigger) {
+        positionPresetTrigger.addEventListener('click', (e) => {
+            e.stopPropagation();
+            positionPresetDropdown.classList.toggle('open');
+        });
 
-    // Close position preset dropdown when clicking outside
-    document.addEventListener('click', (e) => {
-        if (!positionPresetDropdown.contains(e.target)) {
-            positionPresetDropdown.classList.remove('open');
-        }
-    });
+        // Close position preset dropdown when clicking outside
+        document.addEventListener('click', (e) => {
+            if (!positionPresetDropdown.contains(e.target)) {
+                positionPresetDropdown.classList.remove('open');
+            }
+        });
+    }
 
     // Close screenshot menus when clicking outside
     document.addEventListener('click', (e) => {
@@ -13570,6 +16596,46 @@ function setupEventListeners() {
         updateCanvas();
     });
 
+    // Floating style-settings window for the three Text-tab sections
+    // (Headline / Subheadline / Auxiliary Text). One container; the gear
+    // button in each section header swaps the visible block. Controls
+    // inside keep their original ids, so every binding and state sync
+    // written elsewhere keeps working — edits apply immediately.
+    const stylePopover = document.getElementById('text-style-popover');
+    const closeTextStylePopover = () => {
+        if (stylePopover) stylePopover.classList.remove('open');
+    };
+    const openTextStylePopover = (section, anchorBtn) => {
+        if (!stylePopover) return;
+        if (stylePopover.classList.contains('open') && stylePopover.dataset.section === section) {
+            closeTextStylePopover();
+            return;
+        }
+        stylePopover.dataset.section = section;
+        stylePopover.querySelectorAll('.text-style-popover-section').forEach(block => {
+            block.classList.toggle('active', block.dataset.section === section);
+        });
+        stylePopover.classList.add('open');
+        positionFixedMenu(stylePopover, anchorBtn, 280);
+    };
+    [['headline-style-btn', 'headline'],
+     ['subheadline-style-btn', 'subheadline']].forEach(([btnId, section]) => {
+        const btn = document.getElementById(btnId);
+        if (!btn) return;
+        btn.addEventListener('click', (e) => {
+            // The gear lives inside the collapsible toggle-row — stop the
+            // collapse toggle from firing
+            e.stopPropagation();
+            e.preventDefault();
+            openTextStylePopover(section, btn);
+        });
+    });
+    document.addEventListener('click', (e) => {
+        if (!stylePopover || !stylePopover.classList.contains('open')) return;
+        if (e.target.closest('#text-style-popover') || e.target.closest('.section-style-btn')) return;
+        closeTextStylePopover();
+    });
+
     // Per-language layout toggle
     document.getElementById('per-language-layout-toggle').addEventListener('click', function () {
         this.classList.toggle('active');
@@ -13588,11 +16654,14 @@ function setupEventListeners() {
                     lineHeight: text.lineHeight || 110,
                     headlineRotation: text.headlineRotation || 0,
                     subheadlineRotation: text.subheadlineRotation || 0,
-                    // Explicit per-block positions ride along when set
+                    // Explicit per-block positions and wrap widths ride
+                    // along when set
                     headlineX: typeof text.headlineX === 'number' ? text.headlineX : undefined,
                     headlineY: typeof text.headlineY === 'number' ? text.headlineY : undefined,
+                    headlineW: typeof text.headlineW === 'number' ? text.headlineW : undefined,
                     subheadlineX: typeof text.subheadlineX === 'number' ? text.subheadlineX : undefined,
-                    subheadlineY: typeof text.subheadlineY === 'number' ? text.subheadlineY : undefined
+                    subheadlineY: typeof text.subheadlineY === 'number' ? text.subheadlineY : undefined,
+                    subheadlineW: typeof text.subheadlineW === 'number' ? text.subheadlineW : undefined
                 };
             });
         }
@@ -13800,51 +16869,99 @@ function isPerScreenshotTextMode() {
     return true;
 }
 
-// Global language picker functions
-function updateLanguageMenu() {
-    const container = document.getElementById('language-menu-items');
-    container.innerHTML = '';
-    const meta = metadataWorkspaceActive();
-    const langs = meta ? metadataAvailableLanguages() : state.projectLanguages;
-    const current = meta ? (metadataSelectedLocale || metadataLocaleForDisplay()) : state.currentLanguage;
+// ===== App-toolbar language selector =================================
+// One segmented capsule shared by the Release page (metadata locale) and the
+// screenshots workspace (screenshot display language). It lives in the app
+// toolbar, centred on the same row as the workspace title.
+function buildAppLanguageSelector(slot, options) {
+    if (!slot) return;
+    slot.innerHTML = '';
+    const opts = options || {};
+    const langs = sortLanguagesForUi(
+        Array.isArray(state.projectLanguages) ? state.projectLanguages : [],
+        state.defaultLocale);
+    if (!langs.length) return;
 
-    langs.forEach(lang => {
-        const btn = document.createElement('button');
-        btn.className = 'language-menu-item' + (lang === current ? ' active' : '');
-        btn.innerHTML = `<span class="name">${getLanguageDisplayName(lang)}</span>`;
-        btn.onclick = () => {
-            document.getElementById('language-menu').classList.remove('visible');
-            if (meta) {
-                metadataSelectedLocale = lang;
-                _languageWarning.metadata = false;
-                updateLanguageButton();
-                updateLanguageMenu();
+    const segs = document.createElement('div');
+    segs.className = 'metadata-lang-segments';
+    for (const loc of langs) {
+        const seg = document.createElement('button');
+        seg.type = 'button';
+        seg.className = 'metadata-lang-segment' + (loc === opts.current ? ' active' : '') +
+            (loc === opts.current && opts.warning ? ' language-warning' : '');
+        const name = getLanguageDisplayName(loc);
+        seg.textContent = name;
+        seg.title = name;
+        seg.setAttribute('aria-label', name);
+        seg.addEventListener('click', () => {
+            if (typeof opts.onSelect === 'function') opts.onSelect(loc);
+        });
+        segs.appendChild(seg);
+    }
+
+    slot.appendChild(segs);
+
+    // Language settings gear, right beside the capsule. It also opens the
+    // Project Languages window.
+    const settings = document.createElement('button');
+    settings.type = 'button';
+    settings.className = 'metadata-lang-settings';
+    settings.innerHTML = '<svg class="lucide lucide-settings-2" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>';
+    settings.title = t('Edit Languages...');
+    settings.setAttribute('aria-label', t('Edit Languages...'));
+    settings.addEventListener('click', () => {
+        if (typeof openLanguagesModal === 'function') openLanguagesModal();
+    });
+    slot.appendChild(settings);
+}
+
+// Decide which language the app-toolbar capsule represents for the current
+// workspace and rebuild it. Called whenever the workspace or language list
+// changes (renderMetadataPage, workspace switches, language edits).
+function renderAppToolbarLanguage() {
+    const slot = document.getElementById('app-toolbar-language');
+    if (!slot) return;
+    if (typeof accountPageActive !== 'undefined' && accountPageActive) {
+        slot.innerHTML = '';
+        return;
+    }
+    if (metadataWorkspaceActive()) {
+        // App Information is app-level (not localized); only Release carries
+        // the metadata language selector.
+        if (gallerySubpage !== 'release') {
+            slot.innerHTML = '';
+            return;
+        }
+        buildAppLanguageSelector(slot, {
+            current: metadataLocaleForDisplay(),
+            warning: !!_languageWarning.metadata,
+            onSelect: (loc) => {
+                if (_metadataTranslating || metadataSelectedLocale === loc) return;
+                metadataSelectedLocale = loc;
                 renderMetadataPage();
-                saveState();
-            } else {
-                _languageWarning.screenshots = false;
-                switchGlobalLanguage(lang);
-                updateLanguageButton();
             }
-        };
-        container.appendChild(btn);
+        });
+        return;
+    }
+    buildAppLanguageSelector(slot, {
+        current: state.currentLanguage,
+        warning: !!_languageWarning.screenshots,
+        onSelect: (loc) => {
+            if (loc === state.currentLanguage) return;
+            _languageWarning.screenshots = false;
+            switchGlobalLanguage(loc);
+        }
     });
 }
 
+// Backwards-compatible UI refresh hooks: these used to repaint the old
+// dropdown picker, and now repaint the shared toolbar selector.
+function updateLanguageMenu() {
+    renderAppToolbarLanguage();
+}
+
 function updateLanguageButton() {
-    // Text-only label (no flag), shown in the toolbar next to the tab pills
-    const label = document.getElementById('language-btn-label');
-    const meta = metadataWorkspaceActive();
-    const lang = meta ? (metadataSelectedLocale || metadataLocaleForDisplay()) : state.currentLanguage;
-    if (label) label.textContent = getLanguageDisplayName(lang);
-    const btn = document.getElementById('language-btn');
-    if (btn) {
-        const warn = meta ? !!_languageWarning.metadata : !!_languageWarning.screenshots;
-        btn.classList.toggle('language-warning', warn);
-        btn.title = warn
-            ? t('Not available here — showing the default language.')
-            : t('Language');
-    }
+    renderAppToolbarLanguage();
 }
 
 function switchGlobalLanguage(lang) {
@@ -13860,6 +16977,10 @@ function switchGlobalLanguage(lang) {
     // Update UI
     updateLanguageButton();
     syncUIWithState();
+    // Element list rows / selected-element inputs show per-language text —
+    // refresh so a selected auxiliary text element follows the new language
+    updateElementsList();
+    updateElementProperties();
     updateCanvas();
     if (typeof renderLibraryList === 'function') renderLibraryList();
     saveState();
@@ -13868,7 +16989,6 @@ function switchGlobalLanguage(lang) {
 // Project Languages lives in its own window (like New Project). The main
 // window hands over the current list and applies the returned result.
 function openLanguagesModal() {
-    document.getElementById('language-menu')?.classList.remove('visible');
     try {
         // Count screenshots that actually have a localized image per language
         // (used for the "3 screenshots / No screenshots" subtitle on cards).
@@ -13948,6 +17068,14 @@ function addProjectLanguage(lang) {
             if (!screenshot.text.subheadlines) screenshot.text.subheadlines = { 'en-US': '' };
             screenshot.text.subheadlines[lang] = '';
         }
+        // Element text is emitted as a textBinding for every language Set, so
+        // adding a project language must seed an entry here too. Otherwise the
+        // new language has a Set but no Strings key for this element.
+        (screenshot.elements || []).forEach(el => {
+            if (el.type !== 'text') return;
+            if (!el.texts) el.texts = {};
+            if (typeof el.texts[lang] !== 'string') el.texts[lang] = '';
+        });
     });
 
     // Also update defaults
@@ -13990,6 +17118,9 @@ function removeProjectLanguage(lang) {
                 screenshot.text.subheadlineLanguages.splice(sIndex, 1);
                 delete screenshot.text.subheadlines[lang];
             }
+            (screenshot.elements || []).forEach(el => {
+                if (el.type === 'text' && el.texts) delete el.texts[lang];
+            });
             if (screenshot.text.currentHeadlineLang === lang) {
                 screenshot.text.currentHeadlineLang = state.projectLanguages[0];
             }
@@ -14112,7 +17243,7 @@ function updateSubheadlineLanguageUI() {
 let currentTranslateTarget = null;
 
 const languageNames = {
-    'en-US': 'English (US)', 'en-GB': 'English (UK)', 'de-DE': 'German', 'fr-FR': 'French',
+    'en-US': 'English', 'en-GB': 'English (UK)', 'de-DE': 'German', 'fr-FR': 'French',
     'es-ES': 'Spanish', 'it-IT': 'Italian', 'pt-BR': 'Portuguese',
     'nl-NL': 'Dutch', 'ru-RU': 'Russian', 'ja-JP': 'Japanese', 'ko-KR': 'Korean',
     'zh-Hans': 'Chinese (Simplified)', 'zh-Hant': 'Chinese (Traditional)', 'ar-SA': 'Arabic',
@@ -14128,6 +17259,58 @@ const languageNames = {
 function getLanguageDisplayName(lang) {
     const code = toBCP47Locale(lang);
     return t(languageNames[code] || String(code).toUpperCase());
+}
+
+// Language ordering for every UI list of languages. When the UI language is
+// Chinese, Japanese or Korean, languages follow the fixed CJK-friendly
+// order (English, Spanish, French, Simplified Chinese, Traditional Chinese,
+// Japanese, Korean, Russian, German, then the rest); with a Western UI
+// language they sort alphabetically by their display name.
+const UI_LANGUAGE_ORDER_CJK = ['en', 'es', 'fr', 'zh-hans', 'zh-hant', 'ja', 'ko', 'ru', 'de'];
+
+function uiLanguageIsCjk() {
+    const lang = (window.I18n && typeof window.I18n.getLang === 'function')
+        ? String(window.I18n.getLang()).toLowerCase() : 'en';
+    return lang.startsWith('zh') || lang.startsWith('ja') || lang.startsWith('ko');
+}
+
+function uiLanguageSortCategory(code) {
+    const norm = toBCP47Locale(code).toLowerCase();
+    const exact = UI_LANGUAGE_ORDER_CJK.indexOf(norm);
+    if (exact >= 0) return exact;
+    if (norm.startsWith('zh')) {
+        return /hant|-tw|-hk|-mo/.test(norm)
+            ? UI_LANGUAGE_ORDER_CJK.indexOf('zh-hant')
+            : UI_LANGUAGE_ORDER_CJK.indexOf('zh-hans');
+    }
+    const base = norm.split('-')[0];
+    const byBase = UI_LANGUAGE_ORDER_CJK.findIndex(entry => entry.split('-')[0] === base);
+    return byBase >= 0 ? byBase : UI_LANGUAGE_ORDER_CJK.length;
+}
+
+function sortLanguagesForUi(locales, defaultLocale) {
+    const list = Array.isArray(locales) ? locales.slice() : [];
+    const sorted = list.sort((a, b) => {
+        if (uiLanguageIsCjk()) {
+            const ca = uiLanguageSortCategory(a);
+            const cb = uiLanguageSortCategory(b);
+            if (ca !== cb) return ca - cb;
+            if (ca === UI_LANGUAGE_ORDER_CJK.length) {
+                return getLanguageDisplayName(a)
+                    .localeCompare(getLanguageDisplayName(b), undefined, { sensitivity: 'base' });
+            }
+            return 0;
+        }
+        return getLanguageDisplayName(a)
+            .localeCompare(getLanguageDisplayName(b), undefined, { sensitivity: 'base' });
+    });
+    // The default language (when present in the list) is pinned first; the
+    // rest keep the ordering rule above.
+    const defKey = defaultLocale ? String(defaultLocale).toLowerCase() : '';
+    if (!defKey) return sorted;
+    const head = sorted.find(code => String(code).toLowerCase() === defKey);
+    if (!head) return sorted;
+    return [head, ...sorted.filter(code => String(code).toLowerCase() !== defKey)];
 }
 
 function openTranslateModal(target) {
@@ -14214,7 +17397,8 @@ function applyTranslations() {
             el.texts[lang] = textarea.value;
         });
         el.text = getElementText(el); // sync for backwards compat
-        document.getElementById('element-text-input').value = getElementText(el);
+        const auxTextInput = document.getElementById('aux-text-input');
+        if (auxTextInput) auxTextInput.value = getElementText(el);
     } else {
         const text = getTextSettings();
         const isHeadline = currentTranslateTarget === 'headline';
@@ -15645,6 +18829,22 @@ function cachedThumbCanvas(shot, dims) {
     return cv;
 }
 
+// Content changes repaint the main canvas immediately. Snapshot it into the
+// selected shot's cache right away too, so switching screenshot before the
+// debounced thumbnail refresh runs cannot replay the previous composition.
+function cacheActiveThumbFromMain() {
+    const shot = getCurrentScreenshot();
+    const main = document.getElementById('preview-canvas');
+    if (!shot || !main || !main.width || !main.height) return;
+    const dims = shotThumbCanvasDimensions(shot);
+    const cached = cachedThumbCanvas(shot, dims);
+    const cc = cached.getContext('2d');
+    cc.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in cc) cc.imageSmoothingQuality = 'high';
+    cc.clearRect(0, 0, cached.width, cached.height);
+    cc.drawImage(main, 0, 0, cached.width, cached.height);
+}
+
 function refreshScreenshotThumbnails(selectedOnly = false) {
     const thumbs = document.querySelectorAll('.screenshot-thumb-canvas');
     if (!thumbs.length) return;
@@ -15665,13 +18865,23 @@ function refreshScreenshotThumbnails(selectedOnly = false) {
             // canvas — it already holds the exact composition, so this is
             // a cheap drawImage with no extra 3D render.
             if (selectedOnly !== false && isActive && main.width > 0) {
-                const w = cachedThumbCanvas(shot, dims).width;
-                const h = cachedThumbCanvas(shot, dims).height;
+                const cached = cachedThumbCanvas(shot, dims);
+                const w = cached.width;
+                const h = cached.height;
                 cv.width = w; cv.height = h;
                 const c2 = cv.getContext('2d');
                 c2.imageSmoothingEnabled = true;
                 if ('imageSmoothingQuality' in c2) c2.imageSmoothingQuality = 'high';
                 c2.drawImage(main, 0, 0, w, h);
+                // Keep the per-shot cache in step with the selected row.
+                // Rebuilt rows paint from this cache synchronously; without
+                // this the card flashes the pre-change composition until
+                // IndexedDB hydration delivers the new frame.
+                const cc = cached.getContext('2d');
+                cc.imageSmoothingEnabled = true;
+                if ('imageSmoothingQuality' in cc) cc.imageSmoothingQuality = 'high';
+                cc.clearRect(0, 0, w, h);
+                cc.drawImage(main, 0, 0, w, h);
                 stashPopoverThumb(key, main, dims); // preview strip cache
                 idbSaveThumb(key, cv.toDataURL('image/png'));
                 return;
@@ -15841,7 +19051,7 @@ function updateScreenshotList(selectionOnlyRefresh = false) {
             thumbCanvas._thumbDims = shotThumbCanvasDimensions(screenshot);
             thumbCanvas._thumbDevice = state.outputDevice;
             paintCachedThumb(thumbCanvas, screenshot);  // already per-shot oriented
-            hydrateThumbFromIdb(thumbCanvas, thumbCacheKey(screenshot));
+            if (!_thumbCanvasCache.has(screenshot)) hydrateThumbFromIdb(thumbCanvas, thumbCacheKey(screenshot));
         }
         markDuoFoldedThumb(item.querySelector('.screenshot-thumb'), screenshot);
 
@@ -16759,6 +19969,7 @@ function updateCanvas(options) {
     // zooms never re-render anything; content changes refresh only the
     // SELECTED row (a cheap copy of the drawn canvas) — other rows keep
     // their cached thumbs until their own content actually changes.
+    cacheActiveThumbFromMain();
     updateScreenshotListTitles();
     scheduleThumbnailRefresh(true);
 }
@@ -17205,7 +20416,12 @@ function drawTextToContext(context, dims, txt) {
         context.save();
         rotateContextAroundTextBlock(context, textBlocks?.headline);
 
-        const lines = wrapText(context, headline, dims.width - padding * 2);
+        // Same effective wrap width computeTextBlockRects measured with
+        // (explicit per-block width, or the legacy full-width minus padding)
+        const headlineWrapW = typeof layoutSettings.headlineW === 'number'
+            ? dims.width * Math.max(2, Math.min(100, layoutSettings.headlineW)) / 100
+            : dims.width - padding * 2;
+        const lines = wrapText(context, headline, headlineWrapW);
         const lineHeight = headlineLayout.headlineSize * (layoutSettings.lineHeight / 100);
 
         // Explicit block: first line's top edge is the rect's top edge
@@ -17270,7 +20486,10 @@ function drawTextToContext(context, dims, txt) {
         context.save();
         rotateContextAroundTextBlock(context, textBlocks?.sub);
 
-        const lines = wrapText(context, subheadline, dims.width - padding * 2);
+        const subWrapW = typeof layoutSettings.subheadlineW === 'number'
+            ? dims.width * Math.max(2, Math.min(100, layoutSettings.subheadlineW)) / 100
+            : dims.width - padding * 2;
+        const lines = wrapText(context, subheadline, subWrapW);
         const subLineHeight = subheadlineLayout.subheadlineSize * 1.4;
 
         // Legacy: subheadline starts after the headline with the gap
@@ -18518,9 +21737,15 @@ function initAppStoreConnect() {
 
     async function buildJwt(creds) {
         const c = creds || asc;
+        if (!c || !c.privateKey || !c.keyId) {
+            throw new Error(t('App Store Connect is not connected. Sign in with an API key first.'));
+        }
         const d = p256ScalarFromP8(c.privateKey);
         let dB = 0n;
         for (const byte of d) dB = (dB << 8n) + BigInt(byte);
+        if (!dB) {
+            throw new Error(t('The App Store Connect API key could not be read. Choose the .p8 file again.'));
+        }
         const Q = p256Mul(dB, [P256_GX, P256_GY]);
         const jwk = {
             kty: 'EC', crv: 'P-256',
@@ -18730,6 +21955,55 @@ function initAppStoreConnect() {
     };
 }
 initAppStoreConnect();
+initAccountTitleEdit();
+
+// The account page heading doubles as the local App Store Connect account
+// label. The pencil appears on hover; clicking it swaps the heading for an
+// inline text field (Enter/blur saves, Escape cancels).
+let _ascNameEditing = false;
+function initAccountTitleEdit() {
+    const title = document.getElementById('account-title');
+    const editBtn = document.getElementById('account-title-edit');
+    const input = document.getElementById('account-title-input');
+    if (!title || !editBtn || !input) return;
+
+    const currentName = () => {
+        const api = window.DeerWorksASC;
+        if (!api || typeof api.getCreds !== 'function') return '';
+        try { return String((api.getCreds() || {}).apiKeyName || '').trim(); }
+        catch (e) { return ''; }
+    };
+    const finish = (save) => {
+        if (!_ascNameEditing) return;
+        _ascNameEditing = false;
+        input.hidden = true;
+        title.hidden = false;
+        editBtn.hidden = false;
+        const next = input.value.trim();
+        if (save && next !== currentName() && window.DeerWorksASC) {
+            window.DeerWorksASC.setApiKeyName(next);
+        } else if (typeof renderAccountPage === 'function') {
+            renderAccountPage();
+        }
+    };
+
+    editBtn.addEventListener('click', () => {
+        if (_ascNameEditing) return;
+        _ascNameEditing = true;
+        input.value = currentName();
+        title.hidden = true;
+        editBtn.hidden = true;
+        input.hidden = false;
+        input.focus();
+        input.select();
+    });
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+    window.cancelAccountTitleEdit = () => finish(false);
+}
 
 // ---- App Store Connect API client used by the account page ----
 let _ascJwtCache = null;
@@ -18790,6 +22064,29 @@ async function ascApiGetPaged(path) {
         pages++;
     }
     return out;
+}
+
+// Write helper for the small number of App Store Connect mutations the
+// Release form needs (creating a version / updating its localizations).
+async function ascApiSend(method, path, payload) {
+    const jwt = await ascGetJwt();
+    const res = await window.__TAURI__.core.invoke('appstore_connect_send', {
+        jwt,
+        method,
+        path,
+        body: payload == null ? null : JSON.stringify(payload)
+    });
+    let json = null;
+    try { json = JSON.parse((res && res.body) || 'null'); } catch (e) { json = null; }
+    if (!res || res.status >= 400) {
+        const first = json && json.errors && json.errors[0];
+        const detail = first ? (first.detail || first.title || '') : '';
+        const err = new Error(detail || ('HTTP ' + (res ? res.status : 0)));
+        err.status = res ? res.status : 0;
+        err.errors = (json && json.errors) || [];
+        throw err;
+    }
+    return json || {};
 }
 
 
@@ -18855,8 +22152,10 @@ function setAccountPage(on) {
     if (on === accountPageActive) { if (on) renderAccountPage(); return; }
     accountPageActive = on;
     document.body.classList.toggle('account-mode', on);
+    if (typeof renderAppToolbarLanguage === 'function') renderAppToolbarLanguage();
     const page = document.getElementById('account-page');
     if (page) page.setAttribute('aria-hidden', on ? 'false' : 'true');
+    if (!on && typeof window.cancelAccountTitleEdit === 'function') window.cancelAccountTitleEdit();
     const sd = document.getElementById('statusbar-device');
     if (sd) sd.textContent = workspaceStatusLabel();
     if (on) {
@@ -19046,6 +22345,7 @@ function renderAccountPage() {
 function ascAppPlatformLabel(p) {
     if (p === 'IOS') return 'iOS';
     if (p === 'MAC_OS') return 'macOS';
+    if (p === 'WATCH_OS') return 'watchOS';
     if (p === 'TV_OS') return 'tvOS';
     if (p === 'VISION_OS') return 'visionOS';
     return p || '';
@@ -19089,7 +22389,7 @@ async function ascLoadAppIcon(app, img) {
 }
 
 function ascBindOptionLabel(p) {
-    return p.id === currentProjectId ? p.name + ' ' + t('(Current Project)') : p.name;
+    return p.id === currentProjectId ? p.name + ' ' + t('(Current)') : p.name;
 }
 
 function ascBuildBindDropdown(app, bound) {
@@ -19193,7 +22493,18 @@ function buildAscAppRow(app) {
     nm.textContent = app.name || app.bundleId || app.id;
     const meta = document.createElement('div');
     meta.className = 'account-app-meta';
-    meta.textContent = [app.bundleId, app.versionString].filter(Boolean).join(' · ');
+    if (app.bundleId) {
+        const bundleEl = document.createElement('div');
+        bundleEl.className = 'account-app-bundle';
+        bundleEl.textContent = app.bundleId;
+        meta.appendChild(bundleEl);
+    }
+    if (app.versionString) {
+        const versionEl = document.createElement('div');
+        versionEl.className = 'account-app-version';
+        versionEl.textContent = app.versionString;
+        meta.appendChild(versionEl);
+    }
     text.append(nm, meta);
     ident.append(img, text);
     row.appendChild(ident);
@@ -19243,14 +22554,18 @@ function ascRenderAppList() {
     const host = document.getElementById('account-apps-list');
     if (!host) return;
     const subEl = document.getElementById('account-apps-sub');
-    if (subEl) subEl.textContent = t('{n} in App Store Connect', { n: st.apps.length });
+    const initialLoading = st.loading && !st.apps.length;
+    if (subEl) {
+        subEl.textContent = initialLoading
+            ? t('Loading…')
+            : t('{n} in App Store Connect', { n: st.apps.length });
+    }
+    host.setAttribute('aria-busy', initialLoading ? 'true' : 'false');
     host.innerHTML = '';
     // Only show the loading placeholder when there is nothing cached yet;
     // a background refresh keeps the previous list on screen.
-    if (st.loading && !st.apps.length) {
-        const d = document.createElement('div'); d.className = 'account-apps-empty';
-        d.textContent = t('Loading…');
-        host.appendChild(d);
+    if (initialLoading) {
+        host.appendChild(buildAccountAppsLoading());
         return;
     }
     if (st.error) {
@@ -19279,6 +22594,38 @@ function ascRenderAppList() {
         return;
     }
     for (const a of apps) host.appendChild(buildAscAppRow(a));
+}
+
+function buildAccountAppsLoading() {
+    const loading = document.createElement('div');
+    loading.className = 'account-apps-loading';
+    loading.setAttribute('role', 'status');
+    loading.setAttribute('aria-live', 'polite');
+
+    const visual = document.createElement('div');
+    visual.className = 'account-apps-loader';
+    visual.setAttribute('aria-hidden', 'true');
+
+    const halo = document.createElement('span');
+    halo.className = 'account-apps-loader-halo';
+    const ring = document.createElement('span');
+    ring.className = 'account-apps-loader-ring';
+    const icon = document.createElement('img');
+    icon.className = 'account-apps-loader-icon';
+    icon.src = 'img/app-icon.png';
+    icon.alt = '';
+    icon.draggable = false;
+    visual.append(halo, ring, icon);
+
+    const title = document.createElement('div');
+    title.className = 'account-apps-loading-title';
+    title.textContent = t('Loading apps…');
+    const description = document.createElement('div');
+    description.className = 'account-apps-loading-desc';
+    description.textContent = t('Syncing apps, versions, and project links…');
+
+    loading.append(visual, title, description);
+    return loading;
 }
 
 function ascLoadProjectSummaries() {
@@ -19729,6 +23076,24 @@ function ascApplyBundleToMetadata(am, languages, bundle) {
         state: (platformState && platformState.state) || bundle.app.state || '',
         screenshotsVersion: bundle.screenshotsVersion ? (bundle.screenshotsVersion.versionString || '') : ''
     };
+    // A metadata sync is the natural moment to invalidate the view-only
+    // version-history cache; the Release page will then query fresh data.
+    if (am.release) {
+        am.release.ascVersionId = bundle.version.id || am.release.ascVersionId || null;
+        am.release.platform = bundle.version.platform || am.release.platform || '';
+        delete am.release.pendingVersionId;
+        delete am.release.pendingPlatform;
+    }
+    if (bundle.app && bundle.app.id) {
+        // Snapshot the freshly synced App Info: the name/subtitle at this
+        // moment becomes the historical record for releases from now on.
+        const snapshotLocales = {};
+        for (const info of (bundle.infoLocalizations || [])) {
+            snapshotLocales[info.locale] = { name: info.name || '', subtitle: info.subtitle || '' };
+        }
+        metadataCaptureAppInfoSnapshot(bundle.app.id, 'asc-sync', bundle.version || null, snapshotLocales);
+        clearMetadataReleaseHistoryCache(bundle.app.id);
+    }
 }
 
 function closeAscDownloadModal() {

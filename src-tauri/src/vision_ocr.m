@@ -3,6 +3,7 @@
 #import <Foundation/Foundation.h>
 #import <Vision/Vision.h>
 #import <ImageIO/ImageIO.h>
+#import <NaturalLanguage/NaturalLanguage.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -138,6 +139,25 @@ int deerworks_vision_recognize_text(
                     [observation topCandidates:3];
                 VNRecognizedText *best = candidates.firstObject;
                 if (!best) continue;
+                NSString *recognizedText = best.string ?: @"";
+                NSString *detectedLanguage = @"";
+                double detectedLanguageConfidence = 0;
+                if (recognizedText.length) {
+                    // Vision exposes the recognized text but not the language
+                    // that produced it. Run Apple's Natural Language recognizer
+                    // on each line so callers can offer a language suggestion
+                    // based on what is actually written in the image.
+                    NLLanguageRecognizer *languageRecognizer =
+                        [[NLLanguageRecognizer alloc] init];
+                    [languageRecognizer processString:recognizedText];
+                    if (languageRecognizer.dominantLanguage.length) {
+                        detectedLanguage = languageRecognizer.dominantLanguage;
+                        NSDictionary *hypotheses =
+                            [languageRecognizer languageHypothesesWithMaximum:3];
+                        detectedLanguageConfidence =
+                            [hypotheses[detectedLanguage] doubleValue];
+                    }
+                }
                 NSMutableArray *candidateRows = [NSMutableArray array];
                 for (VNRecognizedText *candidate in candidates) {
                     [candidateRows addObject:@{
@@ -147,8 +167,10 @@ int deerworks_vision_recognize_text(
                 }
                 CGRect box = observation.boundingBox;
                 [observations addObject:@{
-                    @"text": best.string ?: @"",
+                    @"text": recognizedText,
                     @"confidence": @(best.confidence),
+                    @"language": detectedLanguage,
+                    @"languageConfidence": @(detectedLanguageConfidence),
                     @"rect": @{
                         @"x": @(box.origin.x),
                         @"y": @(box.origin.y),

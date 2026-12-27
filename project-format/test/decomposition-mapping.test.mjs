@@ -111,3 +111,55 @@ test('frameless multi-capture design keeps one Capture per placement and its Ful
     assert.equal(JSON.stringify(restored.contractMap.captureIds), JSON.stringify(contractMap.captureIds));
     assert.equal(design.extensions.deerworks.framelessPlacements[0].fullscreen, true);
 });
+
+test('a text element missing one language still gets a Strings key and passes validation', async () => {
+    const w = loadSandbox();
+    const engine = w.DeerWorksEngine;
+    const mapping = w.ContractMapping;
+    const record = buildSampleRecord();
+    const shot = record.deviceGroups['iphone-di-large'].screenshots[0];
+    shot.elements = [{
+        id: 'text-el-locale', type: 'text', x: 50, y: 20, width: 50, rotation: 0,
+        opacity: 100, layer: 'above-text', image: null, src: null,
+        name: 'Element', text: 'Element label', texts: { en: 'Element label' },
+        font: "-apple-system, BlinkMacSystemFont, 'SF Pro Display'",
+        fontSize: 60, fontWeight: '600', fontColor: '#ffffff', italic: false,
+        frame: 'none', frameColor: '#ffffff', frameScale: 100,
+        textAlign: 'center', lineHeight: 1.08
+    }];
+    const { docs, binaries } = await mapping.serializeProject(record, {
+        name: 'Demo', fileCreatedAt: '2026-12-13T00:00:00Z'
+    });
+    const zhStrings = docs['Localizations/zh-Hans/strings.json'].strings;
+    assert.equal(zhStrings['s0_elem_0'], '',
+        'the missing zh-Hans translation must still emit the textBinding key');
+    const adapter = engine.createMemoryAdapter('mem', { ...docs, ...binaries });
+    const result = await engine.validateProject('mem', adapter);
+    assert.equal(result.errors.some(error => error.code === 'TEXT_KEY_NOT_FOUND'), false,
+        JSON.stringify(result.errors.filter(error => error.code === 'TEXT_KEY_NOT_FOUND')));
+});
+
+test('project-capture Gallery labels use a schema-valid ULID source only in the contract and round-trip', async () => {
+    const w = loadSandbox();
+    const engine = w.DeerWorksEngine;
+    const mapping = w.ContractMapping;
+    const record = buildSampleRecord();
+    record.galleryLabels = {
+        '__deerworks_project_captures__': {
+            cap_1: { locale: 'en', contentHash: 'a'.repeat(64) }
+        }
+    };
+    const { docs, binaries } = await mapping.serializeProject(record, { name: 'Demo' });
+    const labelDoc = docs['Gallery/labels/01ARZ3NDEKTSV4RRFFQ69G5FAV.json'];
+    assert.ok(labelDoc, 'project-capture labels must use a ULID filename in the package');
+    assert.equal(labelDoc.sourceId, '01ARZ3NDEKTSV4RRFFQ69G5FAV');
+    assert.equal(docs['Gallery/labels/__deerworks_project_captures__.json'], undefined);
+
+    const adapter = engine.createMemoryAdapter('mem', { ...docs, ...binaries });
+    const result = await engine.validateProject('mem', adapter);
+    assert.deepEqual([...result.errors], [], JSON.stringify(result.errors));
+
+    const restored = mapping.deserializePackage(result.project, binaries);
+    assert.equal(JSON.stringify(restored.record.galleryLabels), JSON.stringify(record.galleryLabels));
+    assert.equal(restored.record.galleryLabels['__deerworks_project_captures__'].cap_1.locale, 'en');
+});

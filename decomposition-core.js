@@ -555,6 +555,42 @@
         };
     }
 
+    // Candidate rect after dragging one edge until it matches a width/height
+    // ratio. Used by Decompose's cheap aspect guide (both the source ratio and
+    // its reciprocal — the latter is a landscape device made from the same
+    // portrait screenshot). Returns null when the current edge is not close
+    // enough, would leave the drag workspace, or would collapse the rect.
+    function snapAspectEdge(rect, handleName, ratio, tolerance, bounds = null) {
+        if (!rect || !(ratio > 0) || !['n', 's', 'e', 'w'].includes(handleName)) return null;
+        const x = rect.x, y = rect.y, width = rect.width, height = rect.height;
+        let snapped, edge;
+        if (handleName === 'n' || handleName === 's') {
+            const targetHeight = width / ratio;
+            edge = handleName === 'n' ? y + height - targetHeight : y + targetHeight;
+            snapped = {
+                x, width, height: targetHeight,
+                y: handleName === 'n' ? edge : y
+            };
+        } else {
+            const targetWidth = height * ratio;
+            edge = handleName === 'w' ? x + width - targetWidth : x + targetWidth;
+            snapped = {
+                y, height, width: targetWidth,
+                x: handleName === 'w' ? edge : x
+            };
+        }
+        if (!Number.isFinite(edge) || Math.abs(edge - {
+            n: y, s: y + height, w: x, e: x + width
+        }[handleName]) > tolerance) return null;
+        if (snapped.width < 6 || snapped.height < 6) return null;
+        if (bounds) {
+            if (handleName === 'n' || handleName === 's') {
+                if (edge < bounds.top || edge > bounds.bottom) return null;
+            } else if (edge < bounds.left || edge > bounds.right) return null;
+        }
+        return { rect: snapped, edge };
+    }
+
     // Select likely device screens from Vision's broad rectangle candidates.
     // The registry ratios are passed in so device categories stay owned by
     // DeerWorks rather than becoming hard-coded aspect-sniffing rules here.
@@ -1855,7 +1891,7 @@
         computeCanvasFit, placementSettingsForRect, quadrilateralOutputSize, fitFontSizeToWidth,
         solveLinearSystem, homographyBetween, applyHomography, warpImageDataToQuad,
         fitBackground, filterScreenCandidates, mergeStackedScreenHalves, extendClippedScreenCandidate, detectScreenFromEdges,
-        suggestScreenCornerRadius, completeClippedScreen,
+        suggestScreenCornerRadius, completeClippedScreen, snapAspectEdge,
         refineScreenCandidate, measureScreenCornerRadius, visionOcrLanguagesForLocales,
         fitRotatedScreenEdges
     };

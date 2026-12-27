@@ -93,6 +93,7 @@
     let _captureThumbTimer = null;
     let _visionWarmupPromise = null;
     let _visionWarmupPending = false;
+    let _visionReady = false;
     let _textMeasureContext = null;
     let _backdropPan = null;
     const session = {
@@ -347,7 +348,11 @@
     function workPadding() {
         if (!(session.width > 0) || !(session.height > 0)) return { x: 0, y: 0 };
         return {
-            x: Math.max(64, Math.round(session.width * 0.25)),
+            // Extra horizontal room lets the edge-drag aspect guide reach a
+            // landscape screen completion (its boundary can sit well beyond
+            // a portrait source's right edge).
+            x: Math.max(64, Math.round(session.width * 0.25),
+                Math.round(session.height * 0.25)),
             y: Math.max(64, Math.round(session.height * 0.25))
         };
     }
@@ -357,6 +362,20 @@
         return {
             left: -pad.x, top: -pad.y,
             right: session.width + pad.x, bottom: session.height + pad.y
+        };
+    }
+
+    // Resize drags may need to go beyond the usual work area to reach a
+    // landscape-device aspect guide (for a cropped horizontal screen the
+    // completion boundary can sit well right of the source image). Give
+    // edge drags one more max-dimension of room; normal moves still use the
+    // tight workBounds so captures cannot be shoved arbitrarily far away.
+    function dragBounds() {
+        const wb = workBounds();
+        const extra = Math.max(session.width, session.height);
+        return {
+            left: wb.left - extra, top: wb.top - extra,
+            right: wb.right + extra, bottom: wb.bottom + extra
         };
     }
 
@@ -393,17 +412,16 @@
         scroll.scrollTop = Math.max(0, (scroll.scrollHeight - scroll.clientHeight) / 2);
     }
 
-    function eventPoint(event) {
+    function eventPoint(event, clampBounds = workBounds()) {
         const rect = dom['decomposition-canvas'].getBoundingClientRect();
         const pad = workPadding();
-        const bounds = workBounds();
         const totalW = session.width + pad.x * 2;
         const totalH = session.height + pad.y * 2;
         return {
             x: clamp((event.clientX - rect.left) / rect.width * totalW - pad.x,
-                bounds.left, bounds.right),
+                clampBounds.left, clampBounds.right),
             y: clamp((event.clientY - rect.top) / rect.height * totalH - pad.y,
-                bounds.top, bounds.bottom)
+                clampBounds.top, clampBounds.bottom)
         };
     }
 
@@ -736,7 +754,7 @@
     }
 
     function resizeRect(startRect, name, dx, dy) {
-        const wb = workBounds();
+        const wb = dragBounds();
         let left = startRect.x;
         let top = startRect.y;
         let right = startRect.x + startRect.width;
@@ -800,40 +818,27 @@
         if (!['n', 's', 'e', 'w'].includes(handleName)) return;
         if (!(session.width > 0) || !(session.height > 0)) return;
         const rect = capture.rect;
-        const wb = workBounds();
+        const wb = dragBounds();
         const tolerance = ASPECT_SNAP_TOLERANCE_PX / Math.max(session.displayScale, 0.0001);
         const currentEdge = { n: rect.y, s: rect.y + rect.height,
             w: rect.x, e: rect.x + rect.width }[handleName];
-        let snapped = null;
-        let edge = 0;
-        if (handleName === 'n' || handleName === 's') {
-            // Match the frame's height/width to the image's height/width;
-            // the opposite horizontal edge stays fixed
-            const target = handleName === 'n'
-                ? rect.y + rect.height - rect.width * (session.height / session.width)
-                : rect.y + rect.width * (session.height / session.width);
-            if (target < wb.top || target > wb.bottom) return;
-            if (Math.abs(currentEdge - target) > tolerance) return;
-            snapped = {
-                x: rect.x, width: rect.width,
-                y: handleName === 'n' ? target : rect.y,
-                height: handleName === 'n' ? rect.y + rect.height - target : target - rect.y
-            };
-            edge = target;
-        } else {
-            const target = handleName === 'w'
-                ? rect.x + rect.width - rect.height * (session.width / session.height)
-                : rect.x + rect.height * (session.width / session.height);
-            if (target < wb.left || target > wb.right) return;
-            if (Math.abs(currentEdge - target) > tolerance) return;
-            snapped = {
-                y: rect.y, height: rect.height,
-                x: handleName === 'w' ? target : rect.x,
-                width: handleName === 'w' ? rect.x + rect.width - target : target - rect.x
-            };
-            edge = target;
+        // A horizontal (landscape) screen is the same device rotated 90°, so
+        // its boundary uses the reciprocal of the source aspect. Try both
+        // orientations and keep the closest edge that falls in the wider
+        // resize workspace.
+        const sourceAspect = session.width / session.height;
+        const ratios = [sourceAspect];
+        if (Math.abs(sourceAspect - 1) > 1e-6) ratios.push(1 / sourceAspect);
+        let best = null;
+        for (const ratio of ratios) {
+            const candidate = Core.snapAspectEdge(rect, handleName, ratio, tolerance, wb);
+            if (!candidate) continue;
+            const distance = Math.abs(candidate.edge - currentEdge);
+            if (!best || distance < best.distance) best = { ...candidate, distance };
         }
-        if (snapped.width < 6 || snapped.height < 6) return;
+        if (!best) return;
+        const snapped = best.rect;
+        const edge = best.edge;
         capture.rect = snapped;
         // Label the device whose screen proportions the matched ratio
         // reconstructs; fall back to the plain ratio when nothing matches.
@@ -936,7 +941,7 @@
             scroll.scrollTop = drag.startScrollTop - (event.clientY - drag.startClientY);
             return;
         }
-        const point = eventPoint(event);
+        const point = eventPoint(event, drag.mode === 'resize' ? dragBounds() : undefined);
         if (drag.mode === 'draw-rect' || drag.mode === 'draw-text') {
             drag.current = point;
             redraw();
@@ -1163,7 +1168,7 @@
         _visionWarmupPromise = window.__TAURI__.core.invoke('vision_recognize_text', {
             imageBase64: canvas.toDataURL('image/png'),
             languages: ocrLanguages()
-        }).then(() => true).catch(() => false).finally(() => {
+        }).then(() => { _visionReady = true; return true; }).catch(() => false).finally(() => {
             _visionWarmupPending = false;
             updateWarmupNotice();
         });
@@ -1301,6 +1306,7 @@
             return null;
         }
         if (generation !== session.generation) return null;
+        _visionReady = true;
         session.ocrBusy = false;
         const incoming = Array.isArray(result && result.observations) ? result.observations : [];
         session.observations = incoming
@@ -2018,6 +2024,10 @@
                 const widthPx = Math.max(4, rect.width);
                 if (group.alignment === 'left') anchorX = rect.x + widthPx / 2;
                 else if (group.alignment === 'right') anchorX = rect.x + rect.width - widthPx / 2;
+                const texts = {};
+                (state.projectLanguages && state.projectLanguages.length
+                    ? state.projectLanguages : [lang]).forEach(language => { texts[language] = ''; });
+                texts[lang] = group.text;
                 const element = {
                     id: crypto.randomUUID(),
                     type: 'text',
@@ -2031,7 +2041,7 @@
                     src: null,
                     name: group.text.trim().replace(/\s+/g, ' ').slice(0, 40) || T('Text'),
                     text: group.text,
-                    texts: { [lang]: group.text },
+                    texts,
                     font: group.fontFamily || DEFAULT_FONT,
                     fontSize: group.fontSize || 24,
                     fontWeight: String(group.fontWeight || '600'),
@@ -2442,6 +2452,23 @@
             if (window.__TAURI__ && window.__TAURI__.core) void prewarmVision();
         }, 2500);
     }
+
+    // Readiness is false until the launch-time prewarm succeeds. Other
+    // workspaces (Gallery language suggestions) check this before asking
+    // Vision to OCR an image, so they never trigger a slow one-time model
+    // setup in the middle of a click.
+    window.DeerWorksVision = {
+        isReady() { return _visionReady; },
+        recognizeText(imageBase64, languages) {
+            if (!window.__TAURI__ || !window.__TAURI__.core) {
+                return Promise.reject(new Error(T('Apple Vision OCR is available in the macOS DeerWorks app.')));
+            }
+            return window.__TAURI__.core.invoke('vision_recognize_text', {
+                imageBase64,
+                languages: (Array.isArray(languages) && languages.length) ? languages : ocrLanguages()
+            });
+        }
+    };
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();

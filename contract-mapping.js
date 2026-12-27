@@ -69,6 +69,13 @@ function bytesToBase64(bytes) {
 const MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 const EXT_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
 
+// Virtual in-app Gallery source for captures produced by Decompose. Its
+// state key is intentionally readable, but Gallery/labels/*.json requires a
+// ULID sourceId and matching filename. Map it only at the contract boundary:
+// existing app state (and the UI label lookup key) stays unchanged.
+const PROJECT_CAPTURE_GALLERY_SOURCE_ID = '__deerworks_project_captures__';
+const PROJECT_CAPTURE_GALLERY_SOURCE_ULID = '01ARZ3NDEKTSV4RRFFQ69G5FAV';
+
 function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
 
 function isoNow() { return new Date().toISOString(); }
@@ -720,7 +727,10 @@ async function serializeProject(record, meta) {
         for (const key of Object.keys(bindings)) {
             for (const b of bindings[key]) {
                 const value = b.values[lang];
-                if (typeof value === 'string') strings[b.key] = value;
+                // Every textBinding in a language's Set needs a Strings key.
+                // A missing translation is an empty string, not an absent key
+                // (element text objects can be sparse after language changes).
+                strings[b.key] = typeof value === 'string' ? value : '';
             }
         }
         if (!Object.keys(strings).length) continue; // minProperties: 1
@@ -823,7 +833,9 @@ async function serializeProject(record, meta) {
                     return item;
                 })
                 .sort((a, b) => a.path.localeCompare(b.path));
-            docs[`Gallery/labels/${sid}.json`] = { sourceId: sid, items };
+            const contractSourceId = sid === PROJECT_CAPTURE_GALLERY_SOURCE_ID
+                ? PROJECT_CAPTURE_GALLERY_SOURCE_ULID : sid;
+            docs[`Gallery/labels/${contractSourceId}.json`] = { sourceId: contractSourceId, items };
         }
     }
 
@@ -1167,7 +1179,8 @@ function deserializePackage(project, binaries) {
         : [];
     const labelMap = {};
     for (const entry of (project.galleryLabels || [])) {
-        const srcId = entry.doc.sourceId;
+        const srcId = entry.doc.sourceId === PROJECT_CAPTURE_GALLERY_SOURCE_ULID
+            ? PROJECT_CAPTURE_GALLERY_SOURCE_ID : entry.doc.sourceId;
         if (!labelMap[srcId]) labelMap[srcId] = {};
         for (const item of (entry.doc.items || [])) {
             labelMap[srcId][item.path] = item.contentHash
